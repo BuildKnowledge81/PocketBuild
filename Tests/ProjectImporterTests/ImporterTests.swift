@@ -198,7 +198,7 @@ final class ImporterTests: XCTestCase {
         try FileManager.default.removeItem(at: folder.appendingPathComponent("Demo/Old/Classic.swift"))
         let p = try plan()
         XCTAssertEqual(p.worst, .blocked)
-        XCTAssertEqual(p.issues.map(\.title), ["Missing files", "Storyboards", "Swift packages", "Swift macros",
+        XCTAssertEqual(p.issues.map(\.title), ["Missing files", "Storyboards", "Packages to download", "Swift macros",
                                                "Build scripts", "Launch screen", "Extensions left out"])
         XCTAssertEqual(p.packageProducts, ["LocalKit"])
         XCTAssertFalse(p.resources.contains("Demo/Demo/LaunchScreen.storyboard"))
@@ -365,5 +365,92 @@ final class ImporterTests: XCTestCase {
         XCTAssertTrue(source.contains("static var brand: Color"))
         XCTAssertFalse(source.contains("static var red:"))
         if let path = ProcessInfo.processInfo.environment["ASSET_SOURCE"] { try Data(source.utf8).write(to: URL(fileURLWithPath: path)) }
+    }
+
+    // MARK: Packages
+
+    func testPackageManifest() throws {
+        let m = try PackageManifest(source: """
+        // swift-tools-version: 5.9
+        import PackageDescription
+        let shared: [Target.Dependency] = ["Core", .product(name: "Log", package: "swift-log")]
+        let package = Package(
+            name: "Kit", /* a comment */ platforms: [.iOS(.v17)],
+            products: [.library(name: "Kit", type: .static, targets: ["Kit", "Core"])],
+            dependencies: [
+                .package(url: "https://example.com/swift-log.git", from: "1.2.0"),
+                .package(url: "https://example.com/b", .upToNextMajor(from: "2.0.0")),
+                .package(url: "https://example.com/c", "3.0.0"..<"4.0.0"),
+                .package(path: "../Local"),
+            ],
+            targets: [
+                .target(name: "Core", path: "Src/Core", exclude: ["a.md"], resources: [.process("Res"), .copy("x.json")],
+                        swiftSettings: [.define("X", .when(configuration: .debug))]),
+                Target.target(name: "Kit", dependencies: shared + [.target(name: "Extra"),
+                    .product(name: "Glibc", package: "g", condition: .when(platforms: [.linux]))]),
+                .testTarget(name: "KitTests", dependencies: ["Kit"]),
+            ]
+        )
+        for target in package.targets { target.swiftSettings = [] }
+        """)
+        XCTAssertEqual(m.name, "Kit")
+        XCTAssertEqual(m.products, ["Kit": ["Kit", "Core"]])
+        XCTAssertEqual(m.packages.map(\.version), ["1.2.0", "2.0.0", "3.0.0", nil])
+        XCTAssertEqual(m.packages.map(\.isLocal), [false, false, false, true])
+        XCTAssertEqual(m.targets.map(\.name), ["Core", "Kit", "KitTests"])
+        XCTAssertEqual(m.targets[0].path, "Src/Core")
+        XCTAssertEqual(m.targets[0].resources, ["Res", "x.json"])
+        XCTAssertEqual(m.targets[1].dependencies.map(\.name), ["Core", "Log", "Extra"])
+        XCTAssertEqual(m.notUnderstood, [])
+    }
+
+    func testPackageManifestAdmitsWhatItCannotRead() throws {
+        let m = try PackageManifest(source: #"""
+        let package = Package(name: "K", targets: [.target(name: "A", dependencies: useX ? ["X"] : [])] + makeTargets())
+        """#)
+        XCTAssertEqual(m.targets.map(\.name), ["A"])
+        XCTAssertEqual(m.notUnderstood, ["targets", "dependencies of A"])
+        let changed = try PackageManifest(source: """
+        let package = Package(name: "K", targets: [])
+        if local { package.dependencies += [.package(path: "x")] } else { package.targets.append(.target(name: "B")) }
+        for target in package.targets { target.swiftSettings = [] }
+        """)
+        XCTAssertEqual(changed.notUnderstood, ["changes to dependencies", "changes to targets"])
+        XCTAssertThrowsError(try PackageManifest(source: "let x = 1"))
+        for broken in ["let package = Package(", "let package = Package(name: [", "let a = \"", "let a = " + String(repeating: "(", count: 5000)] {
+            _ = try? PackageManifest(source: broken) // Must not crash or hang.
+        }
+    }
+
+    func testPackageResolver() throws {
+        try write("App/Kit/Package.swift", """
+        let package = Package(name: "Kit", products: [.library(name: "Kit", targets: ["Kit"])],
+            dependencies: [.package(path: "../Core"), .package(url: "https://example.com/net", from: "1.0.0")],
+            targets: [.target(name: "Kit", dependencies: ["Kit-Help", .product(name: "Core", package: "Core"), .product(name: "Net", package: "net")],
+                              exclude: ["Old"], resources: [.process("Res")]),
+                      .target(name: "Kit-Help", path: "Help"),
+                      .target(name: "Escape", path: "../../../..")])
+        """)
+        try write("App/Kit/Sources/Kit/A.swift")
+        try write("App/Kit/Sources/Kit/Sub/B.swift")
+        try write("App/Kit/Sources/Kit/Old/C.swift")
+        try write("App/Kit/Sources/Kit/Res/data.json")
+        try write("App/Kit/Help/H.swift")
+        try write("App/Core/Package.swift", #"let package = Package(name: "Core", products: [.library(name: "Core", targets: ["Core"]), .library(name: "Esc", targets: ["Esc"])], targets: [.target(name: "Core"), .target(name: "Esc", path: "../../.."), .macro(name: "M")])"#)
+        try write("App/Core/Sources/Core/core.c")
+
+        let r = PackageResolver(products: ["Kit"], importedFolder: folder)
+        XCTAssertEqual(r.modules.map(\.name), ["Kit_Help", "Core", "Kit"])
+        XCTAssertEqual(r.missing, ["Net"])
+        XCTAssertEqual(r.problems, [])
+        let kit = try XCTUnwrap(r.modules.last)
+        XCTAssertEqual(kit.swiftFiles, ["App/Kit/Sources/Kit/A.swift", "App/Kit/Sources/Kit/Sub/B.swift"])
+        XCTAssertEqual(kit.resources, ["App/Kit/Sources/Kit/Res"])
+        XCTAssertEqual(kit.dependencies, ["Kit_Help", "Core"])
+        XCTAssertEqual(r.modules[1].clangFiles, ["App/Core/Sources/Core/core.c"])
+
+        let outside = PackageResolver(products: ["Esc"], importedFolder: folder)
+        XCTAssertEqual(outside.modules, [])
+        XCTAssertEqual(outside.problems, ["Core: the files for Esc are missing"])
     }
 }

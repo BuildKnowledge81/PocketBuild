@@ -31,13 +31,15 @@ public struct BuildPlan: Codable {
     /// Package products the app links, and where the project's packages come from.
     public var packageProducts: [String] = []
     public var packages: [String] = []
+    /// Package modules that came with the project, in the order they need compiling.
+    public var packageModules: [PackageModule] = []
     public var issues: [Issue] = []
     /// Xcode's build settings, used to fill in Info.plist. Left out of the JSON because it's long.
     public var settings: [String: String] = [:]
 
     private enum CodingKeys: String, CodingKey {
         case project, target, bundleID, minimumOS, swiftVersion, swiftFiles, clangFiles, resources
-        case infoPlist, entitlements, imports, macros, packageProducts, packages, issues
+        case infoPlist, entitlements, imports, macros, packageProducts, packages, packageModules, issues
     }
 
     /// The app's asset catalogs, converted.
@@ -160,7 +162,17 @@ public enum ProjectImporter {
             if !files.isEmpty { add(.blocked, title, "\(list(files)): these \(why).") }
         }
         if !plan.packageProducts.isEmpty {
-            add(.blocked, "Swift packages", "Not supported yet: \(list(plan.packageProducts)).")
+            let resolved = PackageResolver(products: plan.packageProducts, importedFolder: importedFolder)
+            plan.packageModules = resolved.modules
+            if !resolved.missing.isEmpty {
+                add(.blocked, "Packages to download", "Not included in the project: \(list(resolved.missing)).")
+            }
+            if !resolved.problems.isEmpty {
+                add(.blocked, "Packages that can't be built", list(resolved.problems, limit: 3) + ".")
+            }
+            if !resolved.modules.isEmpty {
+                add(.blocked, "Swift packages", "Found in the project, but can't be compiled yet: \(list(resolved.modules.map(\.name))).")
+            }
         }
         let podfile = exists(project.root.appendingPathComponent("Podfile"))
         if podfile { add(.blocked, "CocoaPods", "This project uses a Podfile, which isn't supported.") }

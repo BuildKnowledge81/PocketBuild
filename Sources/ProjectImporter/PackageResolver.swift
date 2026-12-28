@@ -1,0 +1,157 @@
+import Foundation
+
+/// One module from a Swift package, ready to be compiled.
+public struct PackageModule: Codable, Equatable {
+    public var name: String
+    public var package: String
+    /// Paths are relative to the imported folder.
+    public var swiftFiles: [String] = []
+    public var clangFiles: [String] = []
+    public var resources: [String] = []
+    /// Modules that must be compiled before this one.
+    public var dependencies: [String] = []
+}
+
+/// Works out which modules an app needs from the packages that came with its project.
+struct PackageResolver {
+    private struct Package { let name: String; let folder: URL; let manifest: PackageManifest }
+
+    /// In the order they need compiling.
+    private(set) var modules: [PackageModule] = []
+    /// Products that aren't in the imported folder, so they'd need downloading.
+    private(set) var missing: [String] = []
+    /// Reasons that a package in the folder can't be used.
+    private(set) var problems: [String] = []
+
+    private let base: String
+    private var packages: [Package] = []
+    private var visited: Set<String> = []
+
+    init(products: [String], importedFolder: URL) {
+        base = importedFolder.standardizedFileURL.resolvingSymlinksInPath().path
+        guard !products.isEmpty else { return }
+        for folder in Self.findPackages(in: URL(fileURLWithPath: base)) {
+            guard let data = try? Data(contentsOf: folder.appendingPathComponent("Package.swift")) else { continue }
+            do {
+                let manifest = try PackageManifest(source: String(decoding: data, as: UTF8.self))
+                packages.append(Package(name: manifest.name, folder: folder, manifest: manifest))
+            } catch {
+                problems.append("\(folder.lastPathComponent): its Package.swift can't be read")
+            }
+        }
+        for product in products { addProduct(product) }
+    }
+
+    private static func findPackages(in folder: URL, depth: Int = 0) -> [URL] {
+        guard depth < 6 else { return [] }
+        let skip: Set<String> = ["Pods", "Carthage", "node_modules", "DerivedData", "build"]
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted()
+        var found = names.contains("Package.swift") ? [folder] : []
+        for name in names where !name.hasPrefix(".") && !skip.contains(name) && !name.contains(".xc") {
+            found += findPackages(in: folder.appendingPathComponent(name), depth: depth + 1)
+        }
+        return found
+    }
+
+    private mutating func addProduct(_ name: String) {
+        guard let package = packages.first(where: { $0.manifest.products[name] != nil }) else {
+            if !missing.contains(name) { missing.append(name) }
+            return
+        }
+        for target in package.manifest.products[name] ?? [] { addTarget(target, in: package) }
+    }
+
+    private mutating func addTarget(_ name: String, in package: Package) {
+        guard visited.insert(package.folder.path + "\n" + name).inserted else { return }
+        guard let target = package.manifest.targets.first(where: { $0.name == name }) else {
+            report("\(package.name): \(name) isn't described in a way PocketBuild can read")
+            return
+        }
+        switch target.kind {
+        case .target, .executableTarget: break
+        case .macro: report("\(name) is a macro, which has to run while compiling"); return
+        case .plugin: report("\(name) is a build plugin, which has to run while compiling"); return
+        case .binaryTarget: report("\(name) is already compiled, and that isn't supported yet"); return
+        case .systemLibrary, .testTarget: report("\(name) is a kind of package that isn't supported yet"); return
+        }
+        for part in package.manifest.notUnderstood where part.hasSuffix(" of \(name)") || part.hasPrefix("changes to") {
+            report("\(package.name): can't fully read the \(part)")
+        }
+        for dependency in target.dependencies {
+            if dependency.package == nil, package.manifest.targets.contains(where: { $0.name == dependency.name }) {
+                addTarget(dependency.name, in: package)
+            } else {
+                addProduct(dependency.name)
+            }
+        }
+        guard let folder = sourceFolder(of: target, in: package) else {
+            report("\(package.name): the files for \(name) are missing")
+            return
+        }
+        var module = PackageModule(name: Self.moduleName(name), package: package.name)
+        module.dependencies = target.dependencies.flatMap { moduleNames(for: $0, in: package) }
+        collect(target, in: folder, into: &module)
+        if module.swiftFiles.isEmpty && module.clangFiles.isEmpty { report("\(package.name): \(name) has no code in it") }
+        modules.append(module)
+    }
+
+    private mutating func report(_ problem: String) {
+        if !problems.contains(problem) { problems.append(problem) }
+    }
+
+    /// Swift module names can't contain characters such as "-".
+    private static func moduleName(_ target: String) -> String {
+        String(target.map { $0.isLetter || $0.isNumber || $0 == "_" ? $0 : "_" })
+    }
+
+    private func moduleNames(for dependency: PackageManifest.Dependency, in package: Package) -> [String] {
+        if dependency.package == nil, package.manifest.targets.contains(where: { $0.name == dependency.name }) {
+            return [Self.moduleName(dependency.name)]
+        }
+        let owner = packages.first { $0.manifest.products[dependency.name] != nil }
+        return (owner?.manifest.products[dependency.name] ?? []).map(Self.moduleName)
+    }
+
+    private func isInside(_ url: URL, _ folder: String) -> Bool { url.path == folder || url.path.hasPrefix(folder + "/") }
+
+    private func sourceFolder(of target: PackageManifest.Target, in package: Package) -> URL? {
+        let choices = target.path.map { [$0] } ?? ["Sources", "Source", "src", "srcs"].map { "\($0)/\(target.name)" }
+        for choice in choices {
+            // A package mustn't reach files outside the folder the person imported.
+            let folder = package.folder.appendingPathComponent(choice).standardizedFileURL.resolvingSymlinksInPath()
+            var isFolder: ObjCBool = false
+            if isInside(folder, base), FileManager.default.fileExists(atPath: folder.path, isDirectory: &isFolder), isFolder.boolValue {
+                return folder
+            }
+        }
+        return nil
+    }
+
+    private func collect(_ target: PackageManifest.Target, in folder: URL, into module: inout PackageModule) {
+        func paths(_ names: [String]) -> [String] { names.map { folder.appendingPathComponent($0).standardizedFileURL.path } }
+        let excluded = paths(target.exclude), sources = paths(target.sources), resources = paths(target.resources)
+        func matches(_ url: URL, _ list: [String]) -> Bool { list.contains { isInside(url, $0) } }
+
+        var pending = [folder]
+        while let current = pending.popLast() {
+            let names = ((try? FileManager.default.contentsOfDirectory(atPath: current.path)) ?? []).sorted()
+            for name in names where !name.hasPrefix(".") {
+                let url = current.appendingPathComponent(name)
+                guard !matches(url, excluded) else { continue }
+                let type = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType
+                let path = String(url.path.dropFirst(base.count + 1)), ext = url.pathExtension.lowercased()
+                if resources.contains(url.path) || ["xcassets", "xcstrings"].contains(ext) {
+                    module.resources.append(path)
+                } else if type == .typeDirectory {
+                    pending.append(url)
+                } else if type == .typeRegular, sources.isEmpty || matches(url, sources) {
+                    if ext == "swift" { module.swiftFiles.append(path) }
+                    if ["m", "mm", "c", "cc", "cpp", "cxx", "s"].contains(ext) { module.clangFiles.append(path) }
+                }
+            }
+        }
+        module.swiftFiles.sort()
+        module.clangFiles.sort()
+        module.resources.sort()
+    }
+}
