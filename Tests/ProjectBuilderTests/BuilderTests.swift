@@ -1,5 +1,5 @@
 import XCTest
-import ProjectImporter
+@testable import ProjectImporter
 @testable import ProjectBuilder
 
 final class BuilderTests: XCTestCase {
@@ -24,6 +24,31 @@ final class BuilderTests: XCTestCase {
     func testMissingSDKIsExplained() throws {
         try Data("import SwiftUI".utf8).write(to: folder.appendingPathComponent("Hello/HelloPhone/App.swift"))
         XCTAssertEqual(ProjectBuilder.obstacle(for: try plan(), sdk: miniSDK)?.contains("needs SwiftUI"), true)
+    }
+
+    func testInstallsAnSDK() throws {
+        func zip(_ canonicalName: String, _ root: String) throws -> Data {
+            var zip = ZipWriter()
+            let settings = ["Version": "26.5", "CanonicalName": canonicalName]
+            try zip.add(root + "SDKSettings.plist", PropertyListSerialization.data(fromPropertyList: settings, format: .xml, options: 0))
+            for path in ["usr/lib/swift/Swift.swiftmodule/arm64-apple-ios.swiftinterface", "usr/share/man/a.1"] {
+                try zip.add(root + path, Data("x".utf8))
+            }
+            return try zip.finish()
+        }
+        let place = folder.appendingPathComponent("Support/SDK/iPhoneOS.sdk")
+        let good = try zip("iphoneos26.5", "iPhoneOS.sdk/")
+        let location = try XCTUnwrap(PhoneSDK.location(inZip: good))
+        XCTAssertEqual(try PhoneSDK.install(zip: good, location: location, to: place).version, "26.5")
+        let module = place.appendingPathComponent("usr/lib/swift/Swift.swiftmodule")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: module.path), ["arm64-apple-ios.swiftinterface"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: place.appendingPathComponent("usr/share").path))
+        // A wrong one is refused, and the good one stays.
+        XCTAssertThrowsError(try PhoneSDK.install(zip: try zip("macosx26.5", "MacOSX.sdk/"), location: "MacOSX.sdk/", to: place))
+        XCTAssertEqual(PhoneSDK(folder: place)?.version, "26.5")
+        var project = ZipWriter()
+        try project.add("App/App.xcodeproj/project.pbxproj", Data("x".utf8))
+        XCTAssertNil(try PhoneSDK.location(inZip: project.finish()))
     }
 
     func testLanguageModes() {
@@ -59,6 +84,10 @@ final class BuilderTests: XCTestCase {
             try? files.removeItem(atPath: keep)
             try files.copyItem(atPath: output.path, toPath: keep)
         }
+        try (Data(contentsOf: repo.appendingPathComponent("Examples/HelloSwift/HelloSwift/Message.swift")) + Data("\n#Preview { Missing() }\n".utf8))
+            .write(to: folder.appendingPathComponent("Hello/HelloSwift/Message.swift"))
+        log = try build()
+        XCTAssertTrue(log.contains("Done in"), log)
         try Data("func broken() -> Int { return \"text\" }".utf8).write(to: folder.appendingPathComponent("Hello/HelloSwift/Message.swift"))
         log = try build()
         XCTAssertTrue(log.contains("Hello/HelloSwift/Message.swift:1:31: error: cannot convert return expression"), log)

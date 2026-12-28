@@ -21,7 +21,7 @@ public struct ProjectBuilder {
     /// Why this version can't build the project, or nil if it can try.
     public static func obstacle(for plan: BuildPlan, sdk: URL) -> String? {
         let missing = plan.imports.filter { !hasModule($0, in: sdk) }
-        if !missing.isEmpty { return "This project needs \(missing.joined(separator: ", ")), which comes with Apple's SDK. PocketBuild can't use that yet." }
+        if !missing.isEmpty { return "This project needs \(missing.joined(separator: ", ")), which comes with Apple's SDK. Import your copy of iPhoneOS.sdk as a zip." }
         let other = plan.clangFiles.filter { !$0.lowercased().hasSuffix(".c") }
         if let first = other.first { return "Only plain C files can be compiled so far, not \(URL(fileURLWithPath: first).lastPathComponent)." }
         return plan.issues.first { $0.level == .blocked }.map { "\($0.title): \($0.detail)" }
@@ -45,7 +45,8 @@ public struct ProjectBuilder {
         func url(_ path: String) -> URL { path.hasPrefix("/") ? URL(fileURLWithPath: path) : importedFolder.appendingPathComponent(path) }
         // Compiler messages include the long path of the project folder, which only gets in the way.
         func tidy(_ text: String) {
-            log(text.replacingOccurrences(of: importedFolder.path + "/", with: "").replacingOccurrences(of: scratch.path + "/", with: ""))
+            log([importedFolder.path + "/", scratch.appendingPathComponent("Prepared").path + "/", scratch.path + "/", sdk.path + "/"]
+                .reduce(text) { $0.replacingOccurrences(of: $1, with: "") })
         }
         let minimumOS = plan.minimumOS.isEmpty ? "15.0" : plan.minimumOS
         let includes = Set(plan.clangFiles.map { url($0).deletingLastPathComponent().path }).sorted()
@@ -55,12 +56,17 @@ public struct ProjectBuilder {
             log("Compiling \(url(file).lastPathComponent) (\(number + 1) of \(plan.clangFiles.count))\n")
             // Files in different folders can share a name.
             let object = scratch.appendingPathComponent("\(number).o").path
+            // The bundled SDK has no headers, so files that work with it declare everything themselves.
+            let headers = sdk.appendingPathComponent("usr/include").path
+            let system = files.fileExists(atPath: headers) ? [
+                "-internal-isystem", swiftResources.appendingPathComponent("clang/include").path, "-internal-externc-isystem", headers,
+            ] : ["-ffreestanding"]
             var arguments = [
                 "-triple", "arm64-apple-ios\(minimumOS)", "-emit-obj", "-mrelocation-model", "pic", "-pic-level", "2",
-                "-mframe-pointer=non-leaf", "-ffreestanding", "-target-cpu", "apple-a12", "-target-abi", "darwinpcs",
+                "-mframe-pointer=non-leaf", "-target-cpu", "apple-a12", "-target-abi", "darwinpcs",
                 "-Os", "-Werror=implicit-function-declaration", "-ferror-limit", "10", "-fblocks",
                 "-stack-protector", "1", "-fmax-type-align=16", "-isysroot", sdk.path,
-            ]
+            ] + system
             for folder in includes { arguments += ["-iquote", folder] }
             arguments += ["-main-file-name", url(file).lastPathComponent, "-o", object, "-x", "c", url(file).path]
             guard engine.clang(arguments, log: tidy) else { throw ImportError("\(url(file).lastPathComponent) didn't compile") }
@@ -70,7 +76,8 @@ public struct ProjectBuilder {
         if !plan.swiftFiles.isEmpty {
             log("Compiling \(plan.swiftFiles.count) Swift \(plan.swiftFiles.count == 1 ? "file" : "files")\n")
             let object = scratch.appendingPathComponent("swift.o").path
-            guard engine.swift(swiftArguments(plan, files: plan.swiftFiles.map { url($0).path }, minimumOS: minimumOS, object: object), log: tidy) else {
+            let sources = try swiftSources(plan, importedFolder: importedFolder, scratch: scratch)
+            guard engine.swift(swiftArguments(plan, files: sources, minimumOS: minimumOS, object: object), log: tidy) else {
                 throw ImportError("The Swift code didn't compile")
             }
             objects.append(object)
@@ -80,7 +87,7 @@ public struct ProjectBuilder {
         log("Linking\n")
         let program = scratch.appendingPathComponent("program")
         var arguments = [
-            "-arch", "arm64", "-platform_version", "ios", minimumOS, "17.0", "-headerpad", "0x1000", "-dead_strip",
+            "-arch", "arm64", "-platform_version", "ios", minimumOS, PhoneSDK.version(of: sdk) ?? "17.0", "-headerpad", "0x1000", "-dead_strip",
             "-syslibroot", sdk.path, "-o", program.path,
         ] + objects + ["-L" + sdk.appendingPathComponent("usr/lib/swift").path, "-lSystem", "-lobjc"]
         for framework in Self.frameworks(in: plan.settings["OTHER_LDFLAGS"] ?? "") { arguments += ["-framework", framework] }
@@ -93,14 +100,41 @@ public struct ProjectBuilder {
         log(String(format: "Done in %.1f seconds\n", Date().timeIntervalSince(start)))
     }
 
+    /// The files to compile. Ones that need changes are copied, so the project itself stays as it was.
+    func swiftSources(_ plan: BuildPlan, importedFolder: URL, scratch: URL) throws -> [String] {
+        let prepared = scratch.appendingPathComponent("Prepared")
+        func save(_ text: String, as path: String) throws -> String {
+            let file = prepared.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: file)
+            return file.path
+        }
+        var result: [String] = []
+        for path in plan.swiftFiles {
+            let file = path.hasPrefix("/") ? URL(fileURLWithPath: path) : importedFolder.appendingPathComponent(path)
+            guard let data = try? Data(contentsOf: file) else { throw ImportError("Can't read \(path)") }
+            if !path.hasPrefix("/"), let text = BuildPlan.prepared(String(decoding: data, as: UTF8.self)) {
+                result.append(try save(text, as: path))
+            } else { result.append(file.path) }
+        }
+        let assets = try plan.assets(importedFolder: importedFolder, includingIcon: false)
+        if plan.imports.contains("SwiftUI"), assets.needsSwiftSource {
+            result.append(try save(assets.swiftSource, as: "PocketBuildAssets.swift"))
+        }
+        return result
+    }
+
     /// Compiles all the files together, which uses less memory than one at a time and needs no helper programs.
     func swiftArguments(_ plan: BuildPlan, files: [String], minimumOS: String, object: String) -> [String] {
         let name = String((plan.settings["PRODUCT_MODULE_NAME"] ?? plan.target).map { $0.isLetter || $0.isNumber ? $0 : "_" })
         var arguments = [
             "-c", "-target", "arm64-apple-ios\(minimumOS)", "-sdk", sdk.path, "-resource-dir", swiftResources.path,
             "-module-name", name, "-module-cache-path", moduleCache.path, "-swift-version", Self.languageMode(plan.swiftVersion),
+            // The helper code for older versions of iOS comes with Xcode, not with the SDK.
+            "-runtime-compatibility-version", "none",
             "-O", "-enable-objc-interop", "-diagnostic-style", "llvm", "-no-color-diagnostics",
         ]
+        if let version = PhoneSDK.version(of: sdk) { arguments += ["-target-sdk-version", version] }
         // Only main.swift may have code outside functions.
         if !files.contains(where: { $0.hasSuffix("/main.swift") }) { arguments.append("-parse-as-library") }
         for module in ["_Concurrency", "_StringProcessing"] where !Self.hasModule(module, in: sdk) {
@@ -142,7 +176,8 @@ public struct ProjectBuilder {
             let thread = Thread {
                 do { try work(); continuation.resume() } catch { continuation.resume(throwing: error) }
             }
-            thread.stackSize = 16 << 20
+            // Apple's modules import each other many levels deep.
+            thread.stackSize = 64 << 20
             thread.start()
         }
     }

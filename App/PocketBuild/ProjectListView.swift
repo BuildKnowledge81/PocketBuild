@@ -23,11 +23,17 @@ struct ProjectListView: View {
                         }
                     }
                 }
+                if let version = library.sdkVersion {
+                    Section("Apple's SDK") {
+                        LabeledContent("iPhone SDK", value: version)
+                            .swipeActions { Button("Delete", role: .destructive) { attempt { try library.deleteSDK() } } }
+                    }
+                }
             }
             .overlay {
                 if library.isImporting {
                     ProgressView("Importing…")
-                } else if library.projects.isEmpty && library.waitingZips.isEmpty {
+                } else if library.projects.isEmpty && library.waitingZips.isEmpty && library.sdkVersion == nil {
                     ContentUnavailableView {
                         Label("No Projects", systemImage: "shippingbox")
                     } description: {

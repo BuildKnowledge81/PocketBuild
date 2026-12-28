@@ -138,6 +138,7 @@ public struct AssetCatalog {
 
     /// Swift code to compile into the app, standing in for the color lookups and names that Xcode provides.
     /// Its `Color("Name")` is chosen over SwiftUI's own because it's declared inside the app.
+    public var needsSwiftSource: Bool { !colors.isEmpty || !images.isEmpty }
     public var swiftSource: String {
         func literal(_ text: String) -> String {
             "\"" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""

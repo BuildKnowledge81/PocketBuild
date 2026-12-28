@@ -14,7 +14,8 @@ final class BuildModel: ObservableObject {
     let project: SavedProject
     var plan: BuildPlan? { plans.indices.contains(selected) ? plans[selected] : nil }
 
-    static let sdk = Bundle.main.bundleURL.appendingPathComponent("MiniSDK")
+    /// The person's own SDK if they've imported one, or the small one that comes with PocketBuild.
+    static var sdk: URL { ProjectLibrary.importedSDK?.folder ?? Bundle.main.bundleURL.appendingPathComponent("MiniSDK") }
 
     /// Loaded once, because the compiler can't be unloaded.
     private nonisolated static let engine = Result {

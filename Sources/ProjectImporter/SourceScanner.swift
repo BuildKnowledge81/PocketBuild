@@ -37,7 +37,56 @@ enum SourceScanner {
         return (imports, found)
     }
 
-    /// Blanks out comments and string literals. Code inside `\( )` is dropped too, which is fine for this purpose.
+    /// Removes `#Preview { ... }`, which only Xcode uses and which needs a macro. Line numbers stay the same.
+    static func removingPreviews(_ source: String) -> String {
+        var bytes = Array(source.utf8)
+        let code = Array(strip(source).utf8), word = Array("#Preview".utf8)
+        let newline = UInt8(ascii: "\n"), space = UInt8(ascii: " ")
+        func isBlank(_ c: UInt8) -> Bool { c == space || c == newline || c == 9 || c == 13 }
+        func isWord(_ c: UInt8) -> Bool { c == 95 || (48...57).contains(c) || (65...90).contains(c) || (97...122).contains(c) }
+        /// Returns the index just after the bracket that closes the one at `start`.
+        func close(_ start: Int, _ open: UInt8, _ end: UInt8) -> Int? {
+            var level = 0
+            for i in start..<code.count {
+                if code[i] == open { level += 1 }
+                if code[i] == end { level -= 1; if level == 0 { return i + 1 } }
+            }
+            return nil
+        }
+        var i = 0
+        while i + word.count < code.count {
+            guard code[i] == word[0], Array(code[i..<(i + word.count)]) == word, !isWord(code[i + word.count]) else { i += 1; continue }
+            var end = i + word.count
+            func skipBlanks() { while end < code.count, isBlank(code[end]) { end += 1 } }
+            skipBlanks()
+            if end < code.count, code[end] == UInt8(ascii: "(") {
+                guard let after = close(end, UInt8(ascii: "("), UInt8(ascii: ")")) else { break }
+                end = after
+                skipBlanks()
+            }
+            guard end < code.count, code[end] == UInt8(ascii: "{"), let after = close(end, UInt8(ascii: "{"), UInt8(ascii: "}")) else { i += 1; continue }
+            // An @available line just before it would otherwise apply to whatever comes next.
+            var start = i
+            while let line = attributeLine(before: start, in: code) { start = line }
+            for j in start..<after where bytes[j] != newline { bytes[j] = space }
+            i = after
+        }
+        return String(decoding: bytes, as: UTF8.self)
+    }
+
+    /// Where the line before `position` starts, if there's nothing on it but an `@available`.
+    private static func attributeLine(before position: Int, in code: [UInt8]) -> Int? {
+        let blanks: Set<UInt8> = [32, 9, 13, 10]
+        var end = position
+        while end > 0, blanks.contains(code[end - 1]) { end -= 1 }
+        var start = end
+        while start > 0, code[start - 1] != UInt8(ascii: "\n") { start -= 1 }
+        let line = String(decoding: code[start..<end], as: UTF8.self).trimmingCharacters(in: .whitespaces)
+        return line.hasPrefix("@available(") && line.hasSuffix(")") ? start : nil
+    }
+
+    /// Blanks out comments and string literals, keeping everything else at the same position.
+    /// Code inside `\( )` is dropped too, which is fine for this purpose.
     static func strip(_ source: String) -> String {
         let s = Array(source.utf8)
         var out: [UInt8] = []
@@ -73,26 +122,31 @@ enum SourceScanner {
             return s.count
         }
 
+        func blank(_ range: Range<Int>) { for j in range { out.append(s[j] == newline ? newline : 32) } }
+
         var i = 0
         while i < s.count {
+            let start = i
             if s[i] == slash, at(i + 1) == slash {
                 while i < s.count, s[i] != newline { i += 1 }
+                blank(start..<i)
             } else if s[i] == slash, at(i + 1) == star {
                 var level = 1
                 i += 2
                 while i < s.count, level > 0 {
                     if s[i] == slash, at(i + 1) == star { level += 1; i += 2 }
                     else if s[i] == star, at(i + 1) == slash { level -= 1; i += 2 }
-                    else { if s[i] == newline { out.append(newline) }; i += 1 }
+                    else { i += 1 }
                 }
-                out.append(32)
+                i = min(i, s.count)
+                blank(start..<i)
             } else if s[i] == quote {
-                i = endOfString(i, hashes: 0)
-                out.append(32)
+                i = min(endOfString(i, hashes: 0), s.count)
+                blank(start..<i)
             } else if s[i] == hash {
                 var n = 0
                 while at(i + n) == hash { n += 1 }
-                if at(i + n) == quote { i = endOfString(i + n, hashes: n); out.append(32) }
+                if at(i + n) == quote { i = min(endOfString(i + n, hashes: n), s.count); blank(start..<i) }
                 else { out += s[i..<(i + n)]; i += n }
             } else { out.append(s[i]); i += 1 }
         }

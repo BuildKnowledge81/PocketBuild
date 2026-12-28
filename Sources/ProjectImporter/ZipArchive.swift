@@ -1,9 +1,13 @@
 import Foundation
 
 /// Minimal zip reader in plain Swift, because iOS has no public unzip API.
-/// Rejects entries that would land outside the destination, and skips symlinks.
+/// Rejects entries that would land outside the destination. Symlinks are skipped unless asked for.
 public enum ZipArchive {
-    public static func extract(_ data: Data, to destination: URL, maxTotalSize: Int = 1 << 30) throws {
+    /// - Parameters:
+    ///   - keepingLinks: also makes the symlinks that point to something inside the destination.
+    ///   - include: decides which paths to unpack.
+    public static func extract(_ data: Data, to destination: URL, maxTotalSize: Int = 1 << 30, keepingLinks: Bool = false,
+                               include: (String) -> Bool = { _ in true }) throws {
         let bytes = [UInt8](data)
         func u16(_ o: Int) throws -> Int {
             guard o >= 0, o + 2 <= bytes.count else { throw ImportError("Zip file is cut short") }
@@ -17,9 +21,19 @@ public enum ZipArchive {
         while end >= lowest, try u32(end) != 0x0605_4b50 { end -= 1 }
         guard end >= lowest else { throw ImportError("This is not a zip file") }
 
-        let count = try u16(end + 10)
+        var count = try u16(end + 10)
         var entry = try u32(end + 16)
-        guard count != 0xFFFF, entry != 0xFFFF_FFFF else { throw ImportError("Zip64 files are not supported yet") }
+        if count == 0xFFFF || entry == 0xFFFF_FFFF {
+            // Zips with very many files keep the real numbers in a second index.
+            guard end >= 20, try u32(end - 20) == 0x0706_4b50 else { throw ImportError("Zip file index is damaged") }
+            let record = try u32(end - 12)
+            guard try u32(record) == 0x0606_4b50, try u32(record + 36) == 0, try u32(record + 52) == 0 else {
+                throw ImportError("Zip file is too large")
+            }
+            count = try u32(record + 32)
+            entry = try u32(record + 48)
+        }
+        var links: [(place: [Substring], target: String)] = []
         var total = 0
         for _ in 0..<count {
             guard try u32(entry) == 0x0201_4b50 else { throw ImportError("Zip file index is damaged") }
@@ -36,10 +50,12 @@ public enum ZipArchive {
                 throw ImportError("Zip contains an unsafe path: \(name)")
             }
             if parts.isEmpty || parts.first == "__MACOSX" || parts.last == ".DS_Store" { continue }
-            if mode & 0xF000 == 0xA000 { continue }
+            guard include(name) else { continue }
+            let isLink = mode & 0xF000 == 0xA000
+            if isLink && !keepingLinks { continue }
 
             let target = parts.reduce(destination) { $0.appendingPathComponent(String($1)) }
-            if name.hasSuffix("/") {
+            if name.hasSuffix("/") && !isLink {
                 try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
                 continue
             }
@@ -59,9 +75,24 @@ public enum ZipArchive {
             guard contents.count == size, crc32(contents) == UInt32(crc) else {
                 throw ImportError("\(name) is corrupted in the zip")
             }
+            if isLink { links.append((parts, String(decoding: contents, as: UTF8.self))); continue }
             try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data(contents).write(to: target)
         }
+        // Links come last, so nothing can be written through one.
+        for link in links where staysInside(link.target, from: link.place.count - 1) {
+            let place = link.place.reduce(destination) { $0.appendingPathComponent(String($1)) }
+            try FileManager.default.createDirectory(at: place.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.createSymbolicLink(atPath: place.path, withDestinationPath: link.target)
+        }
+    }
+
+    /// Whether a link in a folder `depth` levels down points to something inside the top folder.
+    /// `..` is only allowed at the start, where it can't be confused by another link.
+    private static func staysInside(_ target: String, from depth: Int) -> Bool {
+        let parts = target.split(separator: "/")
+        let ups = parts.prefix { $0 == ".." }.count
+        return !target.isEmpty && !target.hasPrefix("/") && !target.contains("\0") && ups <= depth && !parts.dropFirst(ups).contains("..")
     }
 
     private static let crcTable: [UInt32] = (0..<256).map { i in

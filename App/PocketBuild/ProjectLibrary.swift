@@ -1,4 +1,5 @@
 import Foundation
+import ProjectBuilder
 import ProjectImporter
 
 /// One imported project, kept in its own folder inside the app's Documents.
@@ -19,7 +20,17 @@ final class ProjectLibrary: ObservableObject {
         URL.documentsDirectory.appendingPathComponent("Projects", isDirectory: true)
     }
 
+    @Published private(set) var sdkVersion: String?
+
+    private nonisolated static var sdkFolder: URL { URL.applicationSupportDirectory.appendingPathComponent("SDK/iPhoneOS.sdk") }
+    nonisolated static var importedSDK: PhoneSDK? { PhoneSDK(folder: sdkFolder) }
+
     init() { reload() }
+
+    func deleteSDK() throws {
+        try FileManager.default.removeItem(at: Self.sdkFolder)
+        reload()
+    }
 
     func reload() {
         try? FileManager.default.createDirectory(at: Self.root, withIntermediateDirectories: true)
@@ -29,6 +40,7 @@ final class ProjectLibrary: ObservableObject {
             .map { SavedProject(folder: $0.standardizedFileURL) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         let files = (try? FileManager.default.contentsOfDirectory(at: .documentsDirectory, includingPropertiesForKeys: nil)) ?? []
+        sdkVersion = Self.importedSDK?.version
         waitingZips = files.filter { $0.pathExtension.lowercased() == "zip" }
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
     }
@@ -38,7 +50,7 @@ final class ProjectLibrary: ObservableObject {
         reload()
     }
 
-    /// Copies in a zip or folder. Nothing is kept if it has no Xcode project.
+    /// Copies in a zip or folder. A zip can also hold Apple's SDK. Nothing is kept if it has no Xcode project.
     func add(_ source: URL) async throws {
         isImporting = true
         defer { isImporting = false; reload() }
@@ -54,8 +66,17 @@ final class ProjectLibrary: ObservableObject {
             if isDirectory.boolValue {
                 try files.copyItem(at: source, to: temporary)
             } else {
+                let data = try Data(contentsOf: source, options: .mappedIfSafe)
+                if let location = try PhoneSDK.location(inZip: data) {
+                    var folder = try PhoneSDK.install(zip: data, location: location, to: Self.sdkFolder).folder
+                    // It can be imported again, so it doesn't belong in backups.
+                    var values = URLResourceValues()
+                    values.isExcludedFromBackup = true
+                    try? folder.setResourceValues(values)
+                    return
+                }
                 try files.createDirectory(at: temporary, withIntermediateDirectories: true)
-                try ZipArchive.extract(Data(contentsOf: source, options: .mappedIfSafe), to: temporary)
+                try ZipArchive.extract(data, to: temporary)
             }
             guard let project = ProjectImporter.findProjects(in: temporary).first else {
                 throw ImportError("There's no .xcodeproj in there. Zip the whole project folder, then try again.")

@@ -49,6 +49,13 @@ public struct BuildPlan: Codable {
         return try AssetCatalog(catalogs: catalogs, icon: includingIcon ? settings["ASSETCATALOG_COMPILER_APPICON_NAME"] : nil)
     }
 
+    /// A Swift file as it should be compiled, or nil if it can be used as it is.
+    public static func prepared(_ source: String) -> String? {
+        guard source.contains("#Preview") else { return nil }
+        let result = SourceScanner.removingPreviews(source)
+        return result == source ? nil : result
+    }
+
     /// The most serious issue level, or nil if there are no issues.
     public var worst: Issue.Level? {
         [.blocked, .risky, .note].first { level in issues.contains { $0.level == level } }
@@ -185,8 +192,12 @@ public enum ProjectImporter {
         }
 
         // Risky
-        if !macros.isEmpty {
-            add(.risky, "Swift macros", "Uses \(list(plan.macros)). Macros on the phone are unproven.")
+        if macros.contains("#Preview") {
+            add(.note, "Previews left out", "#Preview is only used inside Xcode.")
+        }
+        let needed = plan.macros.filter { $0 != "#Preview" }
+        if !needed.isEmpty {
+            add(.risky, "Swift macros", "Uses \(list(needed)). Macros on the phone are unproven.")
         }
         if let problems = try? plan.assets(importedFolder: importedFolder, includingIcon: false).problems, !problems.isEmpty {
             add(.note, "Images and colors", "Some will look different: \(list(problems)).")

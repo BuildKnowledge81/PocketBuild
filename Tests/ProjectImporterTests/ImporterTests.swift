@@ -453,4 +453,37 @@ final class ImporterTests: XCTestCase {
         XCTAssertEqual(outside.modules, [])
         XCTAssertEqual(outside.problems, ["Core: the files for Esc are missing"])
     }
+
+    func testPreviewsAreLeftOut() {
+        let source = """
+        // #Preview { in a comment }
+        struct A { let text = "#Preview { }" }
+        #Preview("One } name", traits: .landscapeLeft) {
+            A(text: "}") // }
+        }
+        @available(iOS 18, *)
+        #Preview { A() }
+        struct B {}
+        #PreviewSomething { }
+        """
+        let result = SourceScanner.removingPreviews(source)
+        let lines = result.components(separatedBy: "\n"), before = source.components(separatedBy: "\n")
+        XCTAssertEqual(lines.count, before.count)
+        XCTAssertEqual(lines[0...1], before[0...1])
+        XCTAssertEqual(lines[2...6].map { $0.trimmingCharacters(in: .whitespaces) }, ["", "", "", "", ""])
+        XCTAssertEqual(lines[7...8], before[7...8])
+        XCTAssertNil(BuildPlan.prepared("struct A {}"))
+        for broken in ["#Preview", "#Preview {", "#Preview(", "#Preview \"\"\"", "/* #Preview {}"] { _ = SourceScanner.removingPreviews(broken) }
+    }
+
+    func testSafeLinksCanBeKept() throws {
+        func links(_ name: String, _ target: String) throws -> Bool {
+            let place = folder.appendingPathComponent(UUID().uuidString)
+            try ZipArchive.extract(zip(name: name, body: Array(target.utf8), mode: 0o120777), to: place, keepingLinks: true)
+            return (try? FileManager.default.destinationOfSymbolicLink(atPath: place.appendingPathComponent(name).path)) == target
+        }
+        XCTAssertTrue(try links("A.framework/A.tbd", "Versions/Current/A.tbd"))
+        XCTAssertTrue(try links("a/b/c", "../../d"))
+        for bad in ["/etc/passwd", "../../../etc", "x/../../../../etc", ""] { XCTAssertFalse(try links("a/b/c", bad), bad) }
+    }
 }
