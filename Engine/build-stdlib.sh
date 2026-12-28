@@ -35,7 +35,7 @@ module="$output/lib/Swift.swiftmodule/arm64-apple-ios"
     -disable-implicit-concurrency-module-import -disable-implicit-string-processing-module-import \
     -enable-experimental-concise-pound-file -target-min-inlining-version min -experimental-skip-non-inlinable-function-bodies \
     -group-info-path $core/GroupInfo.json -previous-module-installname-map-file $core/PreviousModuleInstallName.json \
-    -plugin-path "$swift/lib/swift/host/plugins" -Xcc -DswiftCore_EXPORTS -DSWIFT_ENABLE_REFLECTION @std/flags.rsp @std/files.rsp \
+    -plugin-path "$swift/lib/swift/host/plugins" -Xcc -DswiftCore_EXPORTS -DSWIFT_ENABLE_REFLECTION -DSWIFT_RUNTIME_OS_VERSIONING @std/flags.rsp @std/files.rsp \
     -module-cache-path std/cache -tbd-install_name /usr/lib/swift/libswiftCore.dylib -emit-tbd-path std/libswiftCore.tbd \
     -emit-module-interface-path "$module.swiftinterface" -o "$module.swiftmodule"
 python3 "$here/stdlib.py" stub swiftsrc std/libswiftCore.tbd "$output/lib/libswiftCore.tbd"

@@ -31,7 +31,7 @@ exports:
                 _rint, _rintf, _rmdir, _round, _roundf, _setenv, _setjmp, _signal, _sin, _sinf, _sinh, _sinhf, _sleep,
                 _snprintf, _sprintf, _sqrt, _sqrtf, _srand, _srandom, _sscanf, _stat, _strcasecmp, _strcat, _strchr,
                 _strcmp, _strcpy, _strdup, _strerror, _strftime, _strlcat, _strlcpy, _strlen, _strncasecmp, _strncat,
-                _strncmp, _strncpy, _strndup, _strnlen, _strrchr, _strstr, _strtod, _strtof, _strtok, _strtok_r,
+                _strncmp, _strncpy, _strndup, _strnlen, _strrchr, _sysctlbyname, _strstr, _strtod, _strtof, _strtok, _strtok_r,
                 _strtol, _strtoll, _strtoul, _strtoull, _tan, _tanf, _tanh, _tanhf, _time, _trunc, _truncf, _unlink,
                 _usleep, _vasprintf, _vfprintf, _vprintf, _vsnprintf, _write, dyld_stub_binder ]
 ...

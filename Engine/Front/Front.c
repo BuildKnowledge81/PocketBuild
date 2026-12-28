@@ -1,0 +1,88 @@
+// Stands in front of the compiler library and adjusts the arguments before passing them on.
+// It's plain C with no system headers, so fixes here can be built on Linux, without a Mac. See build.sh.
+#include <stdarg.h>
+#include <stddef.h>
+#include "../Engine.h"
+
+#define EXPORT __attribute__((visibility("default")))
+
+typedef int (*tool)(const char *const *, int, pb_log, void *);
+typedef struct { const char *file; void *base; const char *symbol; void *address; } image_info;
+void *dlopen(const char *, int);
+void *dlsym(void *, const char *);
+void *malloc(size_t);
+void free(void *);
+char *strrchr(const char *, int);
+int strcmp(const char *, const char *);
+int access(const char *, int);
+int snprintf(char *, size_t, const char *, ...);
+
+#ifdef __APPLE__
+#define ANYWHERE ((void *)-2)
+#else
+#define ANYWHERE ((void *)0)
+#endif
+
+static tool find(const char *name) {
+    static void *library;
+    if (!library) library = dlopen(COMPILER, 2);
+    return library ? (tool)dlsym(library, name) : NULL;
+}
+
+static int run(const char *name, const char *const *arguments, int count, pb_log log, void *context) {
+    tool found = find(name);
+    if (found) return found(arguments, count, log, context);
+    log(context, "Part of the compiler couldn't be loaded\n");
+    return 0;
+}
+
+/// The app's folder, found from where this library is: <app>/Frameworks/BuildEngine.framework/BuildEngine.
+static int app_folder(char *path, size_t size) {
+    int (*locate)(const void *, image_info *) = (int (*)(const void *, image_info *))dlsym(ANYWHERE, "dladdr");
+    image_info info;
+    if (!locate || !locate((const void *)app_folder, &info) || !info.file) return 0;
+    if (snprintf(path, size, "%s", info.file) >= (int)size) return 0;
+    for (int i = 0; i < 3; i++) {
+        char *slash = strrchr(path, '/');
+        if (!slash) return 0;
+        *slash = 0;
+    }
+    return 1;
+}
+
+EXPORT int pb_clang(const char *const *arguments, int count, pb_log log, void *context) {
+    return run("pb_clang", arguments, count, log, context);
+}
+
+EXPORT int pb_swift(const char *const *arguments, int count, pb_log log, void *context) {
+    size_t (*available)(void) = (size_t (*)(void))dlsym(ANYWHERE, "os_proc_available_memory");
+    if (available) {
+        char text[80];
+        snprintf(text, sizeof text, "  Memory left before starting: %d MB\n", (int)(available() >> 20));
+        log(context, text);
+    }
+    return run("pb_swift", arguments, count, log, context);
+}
+
+EXPORT int pb_link(const char *const *arguments, int count, pb_log log, void *context) {
+    char folder[1024], runtime[1100], frameworks[1100];
+    const char **all = malloc((count + 2) * sizeof *all);
+    if (!all) return 0;
+    int total = 0;
+    for (; total < count; total++) all[total] = arguments[total];
+    // Xcode adds a library like this to every app.
+    if (app_folder(folder, sizeof folder)) {
+        snprintf(runtime, sizeof runtime, "%s/SwiftResources/libPocketRuntime.a", folder);
+        if (access(runtime, 4) == 0) all[total++] = runtime;
+    }
+    // Some parts of UIKit are in a second folder of frameworks.
+    for (int i = 0; i + 1 < count; i++) {
+        if (strcmp(arguments[i], "-syslibroot") != 0) continue;
+        snprintf(frameworks, sizeof frameworks, "-F%s/System/Library/SubFrameworks", arguments[i + 1]);
+        if (access(frameworks + 2, 4) == 0) all[total++] = frameworks;
+        break;
+    }
+    int result = run("pb_link", all, total, log, context);
+    free(all);
+    return result;
+}

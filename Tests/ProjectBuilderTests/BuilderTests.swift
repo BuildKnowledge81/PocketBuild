@@ -84,8 +84,11 @@ final class BuilderTests: XCTestCase {
             try? files.removeItem(atPath: keep)
             try files.copyItem(atPath: output.path, toPath: keep)
         }
-        try (Data(contentsOf: repo.appendingPathComponent("Examples/HelloSwift/HelloSwift/Message.swift")) + Data("\n#Preview { Missing() }\n".utf8))
-            .write(to: folder.appendingPathComponent("Hello/HelloSwift/Message.swift"))
+        // Checking for a newer iOS needs a function that Xcode normally adds to apps.
+        let message = try String(contentsOf: repo.appendingPathComponent("Examples/HelloSwift/HelloSwift/Message.swift"), encoding: .utf8)
+            .replacingOccurrences(of: "    var i = 0\n", with: "    var i = 0\n    if #available(iOS 18, *) { buffer[0] = 65 }\n")
+        XCTAssertTrue(message.contains("#available"))
+        try Data((message + "\n#Preview { Missing() }\n").utf8).write(to: folder.appendingPathComponent("Hello/HelloSwift/Message.swift"))
         log = try build()
         XCTAssertTrue(log.contains("Done in"), log)
         // Apple's SDK says its version, and only comes with a text description of each module, sometimes just for arm64e.

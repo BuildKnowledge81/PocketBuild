@@ -132,6 +132,8 @@ jobs:
           cp -r Engine/MiniSDK $app/MiniSDK
           cp -r stdlib/lib $app/MiniSDK/usr/lib/swift
           cp -r stdlib/resources $app/SwiftResources
+          sudo apt-get update -q && sudo apt-get install -y -q clang-18 lld-18 llvm-18
+          Engine/Front/build.sh $app
           cp -r Examples/HelloPhone Examples/HelloSwift $app/
           rm -rf $app/HelloPhone/build.sh $app/HelloPhone/stubs
           zip -qr9 PocketBuild.ipa Payload
