@@ -28,4 +28,5 @@ T
 "$(tool clang)" -target arm64-apple-ios12.0 -ffreestanding -fno-builtin -Os -Wall -Werror -c "$here/Runtime.c" -o "$work/runtime.o"
 rm -f "$app/SwiftResources/libPocketRuntime.a"
 "$(tool llvm-ar)" --format=darwin rcs "$app/SwiftResources/libPocketRuntime.a" "$work/runtime.o"
+cp "$here/PocketBuildImages.swift" "$app/SwiftResources/"
 echo "Added to $app"

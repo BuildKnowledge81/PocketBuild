@@ -61,12 +61,22 @@ EXPORT int pb_swift(const char *const *arguments, int count, pb_log log, void *c
         snprintf(text, sizeof text, "  Memory left before starting: %d MB\n", (int)(available() >> 20));
         log(context, text);
     }
-    const char **all = malloc((count + 1) * sizeof *all);
+    const char **all = malloc((count + 2) * sizeof *all);
     if (!all) return 0;
-    for (int i = 0; i < count; i++) all[i] = arguments[i];
+    char folder[1024], images[1100];
+    int total = 0, has_assets = 0;
+    for (; total < count; total++) {
+        all[total] = arguments[total];
+        const char *name = strrchr(arguments[total], '/');
+        if (name && strcmp(name, "/PocketBuildAssets.swift") == 0) has_assets = 1;
+    }
+    if (has_assets && app_folder(folder, sizeof folder)) {
+        snprintf(images, sizeof images, "%s/SwiftResources/PocketBuildImages.swift", folder);
+        if (access(images, 4) == 0) all[total++] = images;
+    }
     // Some things only exist when two modules are used together, such as PhotosPicker with PhotosUI and SwiftUI.
-    all[count] = "-enable-cross-import-overlays";
-    int result = run("pb_swift", all, count + 1, log, context);
+    all[total++] = "-enable-cross-import-overlays";
+    int result = run("pb_swift", all, total, log, context);
     free(all);
     return result;
 }
