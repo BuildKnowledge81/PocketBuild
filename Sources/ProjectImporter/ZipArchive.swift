@@ -69,7 +69,12 @@ public enum ZipArchive {
     }
 
     static func crc32(_ bytes: [UInt8]) -> UInt32 {
-        ~bytes.reduce(~UInt32(0)) { crcTable[Int(($0 ^ UInt32($1)) & 0xFF)] ^ ($0 >> 8) }
+        var crc = ~UInt32(0)
+        for byte in bytes {
+            let index = Int(truncatingIfNeeded: crc ^ UInt32(byte)) & 0xFF
+            crc = crcTable[index] ^ (crc >> 8)
+        }
+        return ~crc
     }
 }
 

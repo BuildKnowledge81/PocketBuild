@@ -185,14 +185,17 @@ public enum ProjectImporter {
         if byType["atlas"] != nil {
             add(.risky, "Sprite atlas", "Game sprites need packing without Apple's TextureAtlas tool.")
         }
-        let frameworkNames = phases.filter { $0["isa"]?.string == "PBXFrameworksBuildPhase" }
-            .flatMap { $0["files"]?.strings ?? [] }
-            .compactMap { project.objects[$0]?["fileRef"]?.string }
-            .filter { project.objects[$0]?["sourceTree"]?.string != "BUILT_PRODUCTS_DIR" }
-            .compactMap(project.url(for:))
-            .filter { ["framework", "xcframework", "a"].contains($0.pathExtension) && !$0.path.hasPrefix("/System/") }
+        var frameworkNames: [String] = []
+        for phase in phases where phase["isa"]?.string == "PBXFrameworksBuildPhase" {
+            for file in phase["files"]?.strings ?? [] {
+                guard let ref = project.objects[file]?["fileRef"]?.string,
+                      project.objects[ref]?["sourceTree"]?.string != "BUILT_PRODUCTS_DIR",
+                      let url = project.url(for: ref), !url.path.hasPrefix("/System/") else { continue }
+                if ["framework", "xcframework", "a"].contains(url.pathExtension) { frameworkNames.append(url.lastPathComponent) }
+            }
+        }
         if !frameworkNames.isEmpty {
-            add(.risky, "Prebuilt libraries", "Must include an iPhone version: \(list(frameworkNames.map(\.lastPathComponent))).")
+            add(.risky, "Prebuilt libraries", "Must include an iPhone version: \(list(frameworkNames)).")
         }
         let scripts = phases.filter { $0["isa"]?.string == "PBXShellScriptBuildPhase" }
             .map { $0["name"]?.string ?? "Run Script" }
