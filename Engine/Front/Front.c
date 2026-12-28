@@ -15,6 +15,10 @@ void free(void *);
 char *strrchr(const char *, int);
 int strcmp(const char *, const char *);
 int access(const char *, int);
+int mkdir(const char *, int);
+int symlink(const char *, const char *);
+int unlink(const char *);
+int strncmp(const char *, const char *, size_t);
 int snprintf(char *, size_t, const char *, ...);
 
 #ifdef __APPLE__
@@ -52,9 +56,39 @@ static int app_folder(char *path, size_t size) {
     return 1;
 }
 
+/// Macs don't care about capitals in file names, but iPhones do. So a library that's in "Libavcodec.framework" and asks for
+/// <libavcodec/version.h> only works on a Mac. This makes a folder where each .xcframework also has a lowercase name.
+static int lowercase_names(const char *const *arguments, int count, const char *cache, char *folder, size_t size) {
+    int made = 0;
+    if (snprintf(folder, size, "%s/Lowercase", cache) >= (int)size) return 0;
+    for (int i = 0; i < count; i++) {
+        // -F<path>/<Name>.xcframework/<kind>, in one part or two.
+        const char *path = arguments[i];
+        if (strncmp(path, "-F", 2) == 0) path += 2;
+        char name[256], target[1100], link[1400];
+        if (path[0] != '/' || snprintf(target, sizeof target, "%s", path) >= (int)sizeof target) continue;
+        char *kind = strrchr(target, '/');
+        if (!kind || kind == target) continue;
+        *kind = 0;
+        char *start = strrchr(target, '/'), *dot = strrchr(target, '.');
+        if (!start || !dot || dot < start || strcmp(dot, ".xcframework") != 0) continue;
+        *dot = 0;
+        if (snprintf(name, sizeof name, "%s", start + 1) >= (int)sizeof name) continue;
+        if (snprintf(target, sizeof target, "%s/%s.framework", path, name) >= (int)sizeof target || access(target, 4) != 0) continue;
+        int changed = 0;
+        for (char *c = name; *c; c++) if (*c >= 'A' && *c <= 'Z') { *c += 'a' - 'A'; changed = 1; }
+        if (!changed) continue;
+        if (!made) { mkdir(cache, 0755); mkdir(folder, 0755); }
+        if (snprintf(link, sizeof link, "%s/%s.framework", folder, name) >= (int)sizeof link) continue;
+        unlink(link);
+        if (symlink(target, link) == 0) made = 1;
+    }
+    return made;
+}
+
 EXPORT int pb_clang(const char *const *arguments, int count, pb_log log, void *context) {
-    char frameworks[1100], more[1100];
-    const char **all = malloc((count + 5) * sizeof *all);
+    char frameworks[1100], more[1100], names[1100];
+    const char **all = malloc((count + 7) * sizeof *all);
     if (!all) return 0;
     int total = 0;
     for (; total < count; total++) all[total] = arguments[total];
@@ -71,6 +105,14 @@ EXPORT int pb_clang(const char *const *arguments, int count, pb_log log, void *c
         all[total++] = "-fcompatibility-qualified-id-block-type-checking";
         break;
     }
+    for (int i = 0; i < count; i++) {
+        if (strncmp(arguments[i], "-fmodules-cache-path=", 21) != 0) continue;
+        if (lowercase_names(arguments, count, arguments[i] + 21, names, sizeof names)) {
+            all[total++] = "-F";
+            all[total++] = names;
+        }
+        break;
+    }
     int result = run("pb_clang", all, total, log, context);
     free(all);
     return result;
@@ -83,9 +125,9 @@ EXPORT int pb_swift(const char *const *arguments, int count, pb_log log, void *c
         snprintf(text, sizeof text, "  Memory left before starting: %d MB\n", (int)(available() >> 20));
         log(context, text);
     }
-    const char **all = malloc((count + 6) * sizeof *all);
+    const char **all = malloc((count + 8) * sizeof *all);
     if (!all) return 0;
-    char folder[1024], images[1100], macros[1100], loader[1100];
+    char folder[1024], names[1100], images[1100], macros[1100], loader[1100];
     int total = 0, has_assets = 0;
     for (; total < count; total++) {
         all[total] = arguments[total];
@@ -107,6 +149,14 @@ EXPORT int pb_swift(const char *const *arguments, int count, pb_log log, void *c
             all[total++] = "-plugin-path";
             all[total++] = macros;
         }
+    }
+    for (int i = 0; i + 1 < count; i++) {
+        if (strcmp(arguments[i], "-module-cache-path") != 0) continue;
+        if (lowercase_names(arguments, count, arguments[i + 1], names, sizeof names)) {
+            all[total++] = "-F";
+            all[total++] = names;
+        }
+        break;
     }
     // Some things only exist when two modules are used together, such as PhotosPicker with PhotosUI and SwiftUI.
     all[total++] = "-enable-cross-import-overlays";
