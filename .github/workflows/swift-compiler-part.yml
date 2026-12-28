@@ -9,12 +9,12 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 355
     outputs:
       finished: ${{ steps.build.outputs.finished }}
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 4G
       CCACHE_COMPILERCHECK: content
@@ -24,7 +24,7 @@ jobs:
       - name: Make room and install tools
         run: |
           df -h /System/Volumes/Data | tail -1
-          keep=$(cd /Applications/Xcode_27.app && pwd -P)
+          keep=$(cd /Applications/Xcode_26.6.app && pwd -P)
           for app in /Applications/Xcode*.app; do
             [ -L "$app" ] || [ "$app" = "$keep" ] || sudo rm -rf "$app"
           done
