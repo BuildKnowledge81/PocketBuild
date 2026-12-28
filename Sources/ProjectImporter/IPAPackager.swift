@@ -4,7 +4,7 @@ import Foundation
 public enum IPAPackager {
     /// Files that must be converted before an iPhone can read them.
     private static let needsConversion: Set<String> = [
-        "xcassets", "icon", "xcstrings", "storyboard", "xib", "xcdatamodeld", "xcdatamodel",
+        "icon", "xcstrings", "storyboard", "xib", "xcdatamodeld", "xcdatamodel",
         "metal", "mlmodel", "mlpackage", "atlas", "intentdefinition",
     ]
 
@@ -13,7 +13,8 @@ public enum IPAPackager {
     public static func package(_ plan: BuildPlan, importedFolder: URL, executable: URL, to output: URL) throws -> [String] {
         guard let program = try? Data(contentsOf: executable) else { throw ImportError("Can't read the compiled program") }
         try checkProgram(program)
-        let info = try infoPlist(for: plan, importedFolder: importedFolder)
+        let assets = try plan.assets(importedFolder: importedFolder)
+        let info = try infoPlist(for: plan, importedFolder: importedFolder).merging(assets.infoPlist) { mine, _ in mine }
         guard let name = info["CFBundleExecutable"] as? String, isSafeName(name) else {
             throw ImportError("The app's program name isn't usable")
         }
@@ -32,8 +33,10 @@ public enum IPAPackager {
         try add("Info.plist", PropertyListSerialization.data(fromPropertyList: info, format: .binary, options: 0))
         try add("PkgInfo", Data("APPL????".utf8))
 
+        for file in assets.files { try add(file.path, file.data) }
+
         var skipped: [String] = []
-        for resource in plan.resources {
+        for resource in plan.resources where !resource.hasSuffix(".xcassets") {
             let file = resource.hasPrefix("/") ? URL(fileURLWithPath: resource) : importedFolder.appendingPathComponent(resource)
             if needsConversion.contains(file.pathExtension.lowercased()) { skipped.append(resource); continue }
             // Resources go at the top level, except translations, which keep their language folder.

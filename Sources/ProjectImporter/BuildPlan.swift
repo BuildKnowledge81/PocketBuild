@@ -40,6 +40,13 @@ public struct BuildPlan: Codable {
         case infoPlist, entitlements, imports, macros, packageProducts, packages, issues
     }
 
+    /// The app's asset catalogs, converted.
+    public func assets(importedFolder: URL, includingIcon: Bool = true) throws -> AssetCatalog {
+        let catalogs = resources.filter { $0.hasSuffix(".xcassets") }
+            .map { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : importedFolder.appendingPathComponent($0) }
+        return try AssetCatalog(catalogs: catalogs, icon: includingIcon ? settings["ASSETCATALOG_COMPILER_APPICON_NAME"] : nil)
+    }
+
     /// The most serious issue level, or nil if there are no issues.
     public var worst: Issue.Level? {
         [.blocked, .risky, .note].first { level in issues.contains { $0.level == level } }
@@ -169,8 +176,11 @@ public enum ProjectImporter {
         if !macros.isEmpty {
             add(.risky, "Swift macros", "Uses \(list(plan.macros)). Macros on the phone are unproven.")
         }
-        if byType["xcassets"] != nil || byType["icon"] != nil {
-            add(.risky, "Asset catalog", "Icons, colors and images need converting without Apple's actool.")
+        if let problems = try? plan.assets(importedFolder: importedFolder, includingIcon: false).problems, !problems.isEmpty {
+            add(.note, "Images and colors", "Some will look different: \(list(problems)).")
+        }
+        if byType["icon"] != nil {
+            add(.note, "App icon", "Icon Composer icons can't be converted, so the app would have a blank icon.")
         }
         if byType["atlas"] != nil {
             add(.risky, "Sprite atlas", "Game sprites need packing without Apple's TextureAtlas tool.")

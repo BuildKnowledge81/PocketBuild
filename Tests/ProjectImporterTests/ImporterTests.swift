@@ -199,7 +199,7 @@ final class ImporterTests: XCTestCase {
         let p = try plan()
         XCTAssertEqual(p.worst, .blocked)
         XCTAssertEqual(p.issues.map(\.title), ["Missing files", "Storyboards", "Swift packages", "Swift macros",
-                                               "Asset catalog", "Build scripts", "Launch screen", "Extensions left out"])
+                                               "Build scripts", "Launch screen", "Extensions left out"])
         XCTAssertEqual(p.packageProducts, ["LocalKit"])
         XCTAssertFalse(p.resources.contains("Demo/Demo/LaunchScreen.storyboard"))
         XCTAssertTrue(p.resources.contains("Demo/Demo/Assets.xcassets"))
@@ -235,9 +235,12 @@ final class ImporterTests: XCTestCase {
         """)
         try write("Demo/Demo/fr.lproj/Localizable.strings", "bonjour")
         try write("Demo/Demo/Data.bundle/inner/a.txt", "a")
-        try write("Demo/Demo/Assets.xcassets/Contents.json")
+        try write("Demo/Demo/Words.xcstrings")
+        try write("Demo/Demo/Assets.xcassets/Pic.imageset/Contents.json", #"{"images":[{"filename":"p.jpg","idiom":"universal","scale":"2x"}]}"#)
+        try write("Demo/Demo/Assets.xcassets/Pic.imageset/p.jpg", "jpeg")
         let (app, skipped) = try package(program())
-        XCTAssertEqual(skipped, ["Demo/Demo/Assets.xcassets"])
+        XCTAssertEqual(skipped, ["Demo/Demo/Words.xcstrings"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: app.appendingPathComponent("Pic@2x.png").path))
         for path in ["Demo", "PkgInfo", "logo.png", "fr.lproj/Localizable.strings", "Data.bundle/inner/a.txt"] {
             XCTAssertTrue(FileManager.default.fileExists(atPath: app.appendingPathComponent(path).path), path)
         }
@@ -261,5 +264,57 @@ final class ImporterTests: XCTestCase {
         _ = try package(program())
         try write("Demo/Demo/Other/LOGO.png")
         XCTAssertThrowsError(try package(program()))
+    }
+
+    // MARK: Assets
+
+    func testPNGRoundTripAndResize() throws {
+        // Left half red, right half transparent.
+        var image = PNGImage(width: 4, height: 2, pixels: [])
+        for _ in 0..<2 { for x in 0..<4 { image.pixels += x < 2 ? [255, 0, 0, 255] : [0, 255, 0, 0] } }
+        XCTAssertEqual(try PNGImage(image.data), image)
+        XCTAssertEqual(image.resized(to: 2, 1).pixels, [255, 0, 0, 255, 0, 0, 0, 0])
+        XCTAssertEqual(image.resized(to: 1, 1).pixels, [255, 0, 0, 128]) // Transparent green must not leak in.
+        for i in 0..<image.data.count {
+            var damaged = image.data
+            damaged[i] ^= 0xFF
+            _ = try? PNGImage(damaged)
+            _ = try? PNGImage(image.data.prefix(i))
+        }
+    }
+
+    func testAssetCatalog() throws {
+        try write("A.xcassets/NS/Contents.json", #"{"properties":{"provides-namespace":true}}"#)
+        try write("A.xcassets/NS/Logo.imageset/Contents.json", """
+        {"images":[{"filename":"a.png","idiom":"universal","scale":"1x"},{"filename":"b.png","idiom":"universal","scale":"3x"},
+        {"filename":"d.png","idiom":"universal","scale":"3x","appearances":[{"appearance":"luminosity","value":"dark"}]},{"idiom":"universal","scale":"2x"}]}
+        """)
+        for name in ["a", "b", "d"] { try write("A.xcassets/NS/Logo.imageset/\(name).png", name) }
+        try write("A.xcassets/Vec.imageset/Contents.json", #"{"images":[{"filename":"v.svg","idiom":"universal"}]}"#)
+        try write("A.xcassets/Vec.imageset/v.svg")
+        try write("A.xcassets/Brand Color.colorset/Contents.json", """
+        {"colors":[{"idiom":"universal","color":{"color-space":"srgb","components":{"red":"0xFF","green":"0.500","blue":"51","alpha":"1.000"}}},
+        {"idiom":"universal","appearances":[{"appearance":"luminosity","value":"dark"}],"color":{"color-space":"gray-gamma-22","components":{"white":"0.25","alpha":"0.5"}}}]}
+        """)
+        try write("A.xcassets/AccentColor.colorset/Contents.json", #"{"colors":[{"idiom":"universal"}]}"#)
+        let icon = PNGImage(width: 8, height: 8, pixels: [UInt8](repeating: 255, count: 256))
+        try write("A.xcassets/AppIcon.appiconset/Contents.json", #"{"images":[{"filename":"i.png","idiom":"universal","platform":"ios","size":"1024x1024"}]}"#)
+        try icon.data.write(to: folder.appendingPathComponent("A.xcassets/AppIcon.appiconset/i.png"))
+
+        let c = try AssetCatalog(catalogs: [folder.appendingPathComponent("A.xcassets")], icon: "AppIcon")
+        XCTAssertEqual(c.files.filter { $0.path.hasPrefix("NS/") }.map { "\($0.path)=\(String(decoding: $0.data, as: UTF8.self))" },
+                       ["NS/Logo.png=a", "NS/Logo@3x.png=b"])
+        XCTAssertEqual(c.colors.map(\.name), ["Brand Color"])
+        XCTAssertEqual(c.colors[0].light, [1, 0.5, 0.2, 1])
+        XCTAssertEqual(c.colors[0].dark, [0.25, 0.25, 0.25, 0.5])
+        XCTAssertEqual(c.problems, ["NS/Logo always uses its light version", "Vec is a SVG, so it's left out"])
+        let big = try XCTUnwrap(c.files.first { $0.path == "AppIcon60x60@3x.png" })
+        XCTAssertEqual(try PNGImage(big.data).width, 180)
+        XCTAssertNotNil(c.infoPlist["CFBundleIcons"])
+    }
+
+    func testAssetSymbolNames() {
+        let names = AssetCatalog.symbols(["AccentColor", "brand-blue", "Red", "2nd", "Default", "Brand Blue", "--"], dropping: "Color")
+        XCTAssertEqual(names.map(\.symbol), ["accent", "brandBlue", "_2nd", "`default`"])
     }
 }
