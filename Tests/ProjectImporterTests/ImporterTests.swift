@@ -356,6 +356,62 @@ final class ImporterTests: XCTestCase {
         XCTAssertNotNil(c.infoPlist["CFBundleIcons"])
     }
 
+    func testStoryboardsAreConverted() throws {
+        let example = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Examples/StoryboardApp")
+        let project = try XCTUnwrap(ProjectImporter.findProjects(in: example).first)
+        let plan = try ProjectImporter.plans(for: project, importedFolder: example)[0]
+        XCTAssertEqual(plan.issues.map(\.title), [])
+
+        let program = folder.appendingPathComponent("program"), ipa = folder.appendingPathComponent("App.ipa")
+        try self.program().write(to: program)
+        XCTAssertEqual(try IPAPackager.package(plan, importedFolder: example, executable: program, to: ipa), [])
+        let out = folder.appendingPathComponent("out"), app = out.appendingPathComponent("Payload/StoryboardApp.app")
+        try ZipArchive.extract(Data(contentsOf: ipa), to: out)
+        let info = try PropertyListSerialization.propertyList(from: Data(contentsOf: app.appendingPathComponent("Info.plist")), format: nil) as? [String: Any]
+        XCTAssertEqual(info?["UILaunchStoryboardName"] as? String, "LaunchScreen")
+        XCTAssertNil(info?["UILaunchScreen"])
+
+        let main = app.appendingPathComponent("Base.lproj/Main.storyboardc")
+        let index = try PropertyListSerialization.propertyList(from: Data(contentsOf: main.appendingPathComponent("Info.plist")), format: nil) as? [String: Any]
+        XCTAssertEqual(index?["UIStoryboardDesignatedEntryPointIdentifier"] as? String, "UITabBarController-tab-Ma-in0")
+        let names = try XCTUnwrap(index?["UIViewControllerIdentifiersToNibNames"] as? [String: String])
+        XCTAssertEqual(names["Detail"], "Detail")
+        for name in names.values { XCTAssertTrue(FileManager.default.fileExists(atPath: main.appendingPathComponent(name + ".nib").path), name) }
+
+        let nib = try Data(contentsOf: main.appendingPathComponent("che-ck-svc-view-che-vi-ew0.nib"))
+        XCTAssertEqual(nib.prefix(10), Data("NIBArchive".utf8))
+        for text in ["_TtC13StoryboardApp9RoundView", "sum-la-bel.text", "Brand", "boxHeight", "UIViewSafeAreaLayoutGuide"] {
+            XCTAssertNotNil(nib.range(of: Data(text.utf8)), text)
+        }
+        for name in ["Panel.nib", "PlainCell.nib", "es.lproj/Main.strings", "Base.lproj/LaunchScreen.storyboardc/Info.plist"] {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: app.appendingPathComponent(name).path), name)
+        }
+    }
+
+    func testStoryboardProblemsAreExplained() throws {
+        func convert(_ text: String) throws -> CompiledInterface {
+            let file = folder.appendingPathComponent("Main.storyboard")
+            try Data(text.utf8).write(to: file)
+            return try CompiledInterface(file, module: "App")
+        }
+        XCTAssertThrowsError(try convert("<document")) { XCTAssertTrue("\($0)".contains("Main.storyboard"), "\($0)") }
+        XCTAssertThrowsError(try convert(#"<document type="x" targetRuntime="MacOSX.Cocoa"/>"#)) { XCTAssertTrue("\($0)".contains("isn't for the iPhone"), "\($0)") }
+        let odd = try convert(#"<document targetRuntime="iOS.CocoaTouch"><scenes><scene sceneID="1"><objects><viewController id="2"><view key="view" id="3"><subviews><holodeck id="4"/></subviews></view></viewController></objects></scene></scenes></document>"#)
+        XCTAssertEqual(odd.unsupported, ["holodeck"])
+    }
+
+    func testColorsForUIKit() throws {
+        let color = folder.appendingPathComponent("A.xcassets/Brand Blue.colorset")
+        try FileManager.default.createDirectory(at: color, withIntermediateDirectories: true)
+        try Data(#"{"colors":[{"idiom":"universal","color":{"components":{"red":"0","green":"0.5","blue":"1.0","alpha":"1"}}}]}"#.utf8).write(to: color.appendingPathComponent("Contents.json"))
+        let assets = try AssetCatalog(catalogs: [color.deletingLastPathComponent()], icon: nil)
+        XCTAssertTrue(assets.colorLookupSource.contains(#"{ "Brand\040Blue", { 0.0, 0.5, 1.0, 1.0 }, { 0.0, 0.5, 1.0, 1.0 }, 0 },"#), assets.colorLookupSource)
+        XCTAssertTrue(assets.uiKitSource(extending: true).contains("static var brandBlue: UIColor { UIColor(named: \"Brand Blue\")! }"))
+        XCTAssertFalse(assets.uiKitSource(extending: true, skipping: ["brandBlue"]).contains("UIColor(named"))
+        XCTAssertFalse(assets.uiKitSource(extending: false).contains("UIColor(named"))
+    }
+
     func testAssetSymbolNames() {
         let names = AssetCatalog.symbols(["AccentColor", "brand-blue", "Red", "2nd", "Default", "Brand Blue", "--"], dropping: "Color")
         XCTAssertEqual(names.map(\.symbol), ["accent", "brandBlue", "_2nd", "`default`"])
@@ -403,7 +459,7 @@ final class ImporterTests: XCTestCase {
         try write("A.xcassets/Red.colorset/Contents.json", #"{"colors":[{"idiom":"universal","color":{"color-space":"srgb","components":{"red":"0.9","green":"0.0","blue":"0.0","alpha":"1.0"}}}]}"#)
         try write("A.xcassets/Logo.imageset/Contents.json", #"{"images":[{"filename":"a.png","idiom":"universal"}]}"#)
         try write("A.xcassets/Logo.imageset/a.png", "x")
-        let source = try AssetCatalog(catalogs: [folder.appendingPathComponent("A.xcassets")], icon: nil).swiftSource
+        let source = try AssetCatalog(catalogs: [folder.appendingPathComponent("A.xcassets")], icon: nil).swiftSource()
         XCTAssertTrue(source.contains("static var brand: Color"))
         XCTAssertFalse(source.contains("static var red:"))
         if let path = ProcessInfo.processInfo.environment["ASSET_SOURCE"] { try Data(source.utf8).write(to: URL(fileURLWithPath: path)) }

@@ -182,6 +182,19 @@ public struct ProjectBuilder {
             if let peak = Self.peakMemory() { log("  Most memory used so far: \(peak >> 20) MB\n") }
         }
 
+        // UIKit can't find the asset catalog's colors by itself.
+        if !isFramework, plan.usesUIKit {
+            let assets = try plan.assets(importedFolder: importedFolder, includingIcon: false)
+            if !assets.colorValues.isEmpty {
+                let source = scratch.appendingPathComponent("PocketBuildColors.c"), object = scratch.appendingPathComponent("colors.o").path
+                try Data(assets.colorLookupSource.utf8).write(to: source)
+                guard engine.clang(clangArguments(source, minimumOS: minimumOS, object: object, arc: false, extra: []), log: tidy) else {
+                    throw ImportError("The asset catalog's colors didn't compile")
+                }
+                products.objects.append(object)
+            }
+        }
+
         if let prefix = settings["GCC_PREFIX_HEADER"], !prefix.isEmpty {
             search += ["-include", prefix.hasPrefix("/") ? prefix : root.appendingPathComponent(prefix).path]
         }
@@ -213,18 +226,23 @@ public struct ProjectBuilder {
             try Data(text.utf8).write(to: file)
             return file.path
         }
-        var result: [String] = []
+        var result: [String] = [], names: Set<String> = []
         for path in plan.swiftFiles {
             let file = path.hasPrefix("/") ? URL(fileURLWithPath: path) : importedFolder.appendingPathComponent(path)
             guard let data = try? Data(contentsOf: file) else { throw ImportError("Can't read \(path)") }
+            for (_, name) in String(decoding: data, as: UTF8.self).matches(of: #/static\s+(?:let|var)\s+`?(\w+)/#).map(\.output) { names.insert(String(name)) }
             if !path.hasPrefix("/"), let text = BuildPlan.prepared(String(decoding: data, as: UTF8.self), hasShaders: !plan.shaders.isEmpty) {
                 result.append(try save(text, as: path))
             } else { result.append(file.path) }
         }
         if !plan.shaders.isEmpty { result.append(try save(Shaders.swiftSource, as: "PocketBuildShaders.swift")) }
         let assets = try plan.assets(importedFolder: importedFolder, includingIcon: false)
-        if plan.imports.contains("SwiftUI"), assets.needsSwiftSource {
-            result.append(try save(assets.swiftSource, as: "PocketBuildAssets.swift"))
+        if assets.needsSwiftSource {
+            // Xcode adds these names to new projects only, so older ones may have their own.
+            let isOn = plan.settings["ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS"]
+            let used = isOn == "YES" ? [] : names
+            if plan.imports.contains("SwiftUI") { result.append(try save(assets.swiftSource(skipping: used), as: "PocketBuildAssets.swift")) }
+            else if plan.imports.contains("UIKit") { result.append(try save(assets.uiKitSource(extending: isOn != "NO", skipping: used), as: "PocketBuildAssets.swift")) }
         }
         return result
     }

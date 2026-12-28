@@ -11,12 +11,27 @@ let json = arguments.contains("--json")
 arguments.removeAll { $0 == "--json" }
 let downloading = arguments.contains("--download")
 arguments.removeAll { $0 == "--download" }
+if arguments.first == "interface", arguments.count == 4 {
+    do {
+        let file = URL(fileURLWithPath: arguments[1]), folder = URL(fileURLWithPath: arguments[3])
+        let isLocalized = file.deletingLastPathComponent().pathExtension == "lproj"
+        let compiled = try CompiledInterface(file, module: arguments[2], isLocalized: isLocalized)
+        for (path, data) in compiled.files {
+            let place = folder.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: place.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: place)
+        }
+        for problem in compiled.unsupported { print("  Not supported: \(problem)") }
+        exit(0)
+    } catch { fail("\(error)") }
+}
 let packaging = arguments.first == "package"
 if packaging { arguments.removeFirst() }
 guard arguments.count == (packaging ? 3 : 1) else {
     fail("""
     Usage:
       pocketbuild [--json] [--download] <project.zip or folder>
+      pocketbuild interface <file.storyboard or .xib> <module> <output folder>
       pocketbuild package <project.zip or folder> <compiled program> <output.ipa>
     """)
 }

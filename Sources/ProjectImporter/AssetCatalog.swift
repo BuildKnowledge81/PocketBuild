@@ -139,10 +139,98 @@ public struct AssetCatalog {
     /// Swift code to compile into the app, standing in for the color lookups and names that Xcode provides.
     /// Its `Color("Name")` is chosen over SwiftUI's own because it's declared inside the app.
     public var needsSwiftSource: Bool { !colors.isEmpty || !images.isEmpty }
-    public var swiftSource: String {
-        func literal(_ text: String) -> String {
-            "\"" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+
+    /// The red, green, blue and alpha of each color, by name.
+    public var colorValues: [String: [Double]] { Dictionary(colors.map { ($0.name, $0.light) }, uniquingKeysWith: { a, _ in a }) }
+
+    /// C code that teaches UIKit the app's colors, for `UIColor(named:)`, Objective-C and storyboards.
+    /// It declares what it needs itself, so that it compiles with any SDK.
+    public var colorLookupSource: String {
+        func quoted(_ text: String) -> String {
+            "\"" + text.utf8.map { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) ? String(UnicodeScalar($0)) : "\\" + String($0, radix: 8).leftPadded(to: 3) }.joined() + "\""
         }
+        let rows = colors.map { c in "    { \(quoted(c.name)), { \(c.light.map { "\($0)" }.joined(separator: ", ")) }, { \((c.dark ?? c.light).map { "\($0)" }.joined(separator: ", ")) }, \(c.dark == nil ? 0 : 1) }," }
+        return """
+        // Made by PocketBuild from the asset catalog.
+        typedef struct object *id;
+        typedef struct selector *SEL;
+        typedef id (*Function)(void);
+        extern id objc_getClass(const char *);
+        extern SEL sel_registerName(const char *);
+        extern void *class_getClassMethod(id, SEL);
+        extern void *class_getInstanceMethod(id, SEL);
+        extern Function method_setImplementation(void *, Function);
+        extern void objc_msgSend(void);
+        #define SEND(type, ...) ((type (*)(id, SEL, ##__VA_ARGS__))objc_msgSend)
+        #define NAME(text) sel_registerName(text)
+
+        static const struct { const char *name; double light[4], dark[4]; int hasDark; } colors[] = {
+        \(rows.joined(separator: "\n"))
+        };
+
+        static id make(const double *c) {
+            return SEND(id, double, double, double, double)(objc_getClass("UIColor"), NAME("colorWithRed:green:blue:alpha:"), c[0], c[1], c[2], c[3]);
+        }
+        static id find(id name) {
+            const char *text = name ? SEND(const char *)(name, NAME("UTF8String")) : 0;
+            for (unsigned i = 0; text && i < sizeof colors / sizeof *colors; i++) {
+                const char *a = text, *b = colors[i].name;
+                while (*a && *a == *b) a++, b++;
+                if (*a != *b) continue;
+                if (!colors[i].hasDark) return make(colors[i].light);
+                return SEND(id, id (^)(id))(objc_getClass("UIColor"), NAME("colorWithDynamicProvider:"), ^id(id traits) {
+                    return make(SEND(long)(traits, NAME("userInterfaceStyle")) == 2 ? colors[i].dark : colors[i].light);
+                });
+            }
+            return 0;
+        }
+
+        static Function named, decoded;
+        static id colorNamed(id self, SEL command, id name, id bundle, id traits) {
+            id color = find(name);
+            if (color && traits) color = SEND(id, id)(color, NAME("resolvedColorWithTraitCollection:"), traits);
+            return color ? color : ((id (*)(id, SEL, id, id, id))named)(self, command, name, bundle, traits);
+        }
+        static id colorWithCoder(id self, SEL command, id coder) {
+            id key = SEND(id, const char *)(objc_getClass("NSString"), NAME("stringWithUTF8String:"), "UIDynamicCatalogName");
+            id color = SEND(signed char, id)(coder, NAME("containsValueForKey:"), key) ? find(SEND(id, id)(coder, NAME("decodeObjectForKey:"), key)) : 0;
+            if (!color) return ((id (*)(id, SEL, id))decoded)(self, command, coder);
+            SEND(void)(self, NAME("release"));
+            return SEND(id)(color, NAME("retain"));
+        }
+        __attribute__((constructor)) static void start(void) {
+            id class = objc_getClass("UIColor");
+            void *method = class_getClassMethod(class, NAME("colorNamed:inBundle:compatibleWithTraitCollection:"));
+            if (method) named = method_setImplementation(method, (Function)colorNamed);
+            method = class_getInstanceMethod(class, NAME("initWithCoder:"));
+            if (method) decoded = method_setImplementation(method, (Function)colorWithCoder);
+        }
+
+        """
+    }
+
+    /// Swift names for the colors and images of an app that doesn't use SwiftUI.
+    /// - Parameter extending: also adds the names to UIColor and UIImage themselves.
+    public func uiKitSource(extending: Bool, skipping used: Set<String> = []) -> String {
+        var lines = ["// Made by PocketBuild from the asset catalog.", "import UIKit"]
+        for (names, suffix, resource, type) in [(colors.map(\.name), "Color", "ColorResource", "UIColor"), (images, "Image", "ImageResource", "UIImage")] where !names.isEmpty {
+            let symbols = Self.symbols(names, dropping: suffix)
+            lines += ["", "@available(iOS 17.0, *)", "extension \(resource) {"]
+            lines += symbols.map { "    static var \($0.symbol): \(resource) { \(resource)(name: \(Self.literal($0.name)), bundle: .main) }" } + ["}"]
+            guard extending else { continue }
+            lines += ["", "extension \(type) {"]
+            lines += symbols.filter { !used.contains($0.symbol) }.map { "    static var \($0.symbol): \(type) { \(type)(named: \(Self.literal($0.name)))! }" } + ["}"]
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    private static func literal(_ text: String) -> String {
+        "\"" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+    }
+
+    /// - Parameter used: names that the app already gives to colors of its own.
+    public func swiftSource(skipping used: Set<String> = []) -> String {
+        let literal = Self.literal
         func color(_ v: [Double]) -> String { "UIColor(red: \(v[0]), green: \(v[1]), blue: \(v[2]), alpha: \(v[3]))" }
         var lines = ["// Made by PocketBuild from the asset catalog.", "import SwiftUI", "import UIKit"]
         if !colors.isEmpty {
@@ -155,7 +243,7 @@ public struct AssetCatalog {
                       "    init(_ name: String, bundle: Bundle? = nil) {",
                       "        self.init(uiColor: pocketBuildColors[name] ?? UIColor(named: name, in: bundle, compatibleWith: nil) ?? .clear)",
                       "    }", "}"]
-            let named = Self.symbols(colors.map(\.name), dropping: "Color")
+            let named = Self.symbols(colors.map(\.name), dropping: "Color").filter { !used.contains($0.symbol) }
             for (header, type) in [("extension Color", "Color"), ("extension ShapeStyle where Self == Color", "Color"), ("extension UIColor", "UIColor")] {
                 lines += ["", "\(header) {"]
                 for (symbol, name) in named {
@@ -196,4 +284,8 @@ public struct AssetCatalog {
             return (reserved.contains(symbol) ? "`\(symbol)`" : symbol, name)
         }
     }
+}
+
+private extension String {
+    func leftPadded(to length: Int) -> String { String(repeating: "0", count: max(0, length - count)) + self }
 }

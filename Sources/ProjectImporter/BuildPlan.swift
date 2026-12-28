@@ -91,6 +91,21 @@ public struct BuildPlan: Codable {
         return try AssetCatalog(catalogs: catalogs, icon: includingIcon ? settings["ASSETCATALOG_COMPILER_APPICON_NAME"] : nil)
     }
 
+    /// Whether anything in the app may look up a color by name through UIKit.
+    public var usesUIKit: Bool {
+        imports.contains("UIKit") || !clangFiles.isEmpty || resources.contains { $0.hasSuffix(".storyboard") || $0.hasSuffix(".xib") }
+            || frameworks.contains { $0.usesUIKit }
+    }
+
+    /// Converts a storyboard or xib.
+    /// - Parameter module: the module of the classes in it, when that isn't the app itself.
+    func interface(_ path: String, importedFolder: URL, module: String? = nil, colors: [String: [Double]] = [:]) throws -> CompiledInterface {
+        let file = path.hasPrefix("/") ? URL(fileURLWithPath: path) : importedFolder.appendingPathComponent(path)
+        let owner = frameworks.first { $0.resources.contains(path) } ?? self
+        return try CompiledInterface(file, module: module ?? owner.moduleName,
+                                     isLocalized: file.deletingLastPathComponent().pathExtension == "lproj", colors: colors)
+    }
+
     /// The name that other code imports this by.
     public var moduleName: String {
         let name = settings["PRODUCT_MODULE_NAME"] ?? ""
@@ -216,13 +231,15 @@ public enum ProjectImporter {
         if !target.isApp { plan.publicHeaders = project.publicHeaders(of: target).filter(exists).map(relative) }
         plan.packages = project.packages.map(\.location)
 
-        // A launch screen can be swapped for a blank one, so it doesn't need ibtool.
-        let isLaunchScreen = { (path: String) in
-            let name = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
-            return name == "LaunchScreen" || name == "Launch Screen"
+        var interfaceProblems: [String] = [], unreadable: [String] = [], launchScreens: [String] = []
+        for path in ["storyboard", "xib"].flatMap({ byType[$0] ?? [] }) {
+            do { interfaceProblems += try plan.interface(path, importedFolder: importedFolder).unsupported } catch {
+                // A launch screen can be swapped for a blank one.
+                let name = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
+                if name == "LaunchScreen" || name == "Launch Screen" { launchScreens.append(path) } else { unreadable.append("\(error)") }
+            }
         }
-        let launchScreens = ["storyboard", "xib"].flatMap { byType[$0] ?? [] }.filter(isLaunchScreen)
-        for type in ["storyboard", "xib"] { byType[type]?.removeAll(where: isLaunchScreen) }
+
         plan.resources.removeAll(where: launchScreens.contains)
 
         if usesShaders, let shaders = byType.removeValue(forKey: "metal") {
@@ -238,7 +255,6 @@ public enum ProjectImporter {
             add(.blocked, "No code found", "This app has no Swift or Objective-C files to compile.")
         }
         for (types, title, why) in [
-            (["storyboard", "xib"], "Storyboards", "need Apple's ibtool, which only runs on a Mac"),
             (["xcdatamodeld", "xcdatamodel"], "Core Data models", "need Apple's momc, which only runs on a Mac"),
             (["metal"], "Metal shaders", "need Apple's Metal compiler"),
             (["mlmodel", "mlpackage"], "Core ML models", "need Apple's coremlc, which only runs on a Mac"),
@@ -246,6 +262,10 @@ public enum ProjectImporter {
         ] {
             let files = types.flatMap { byType[$0] ?? [] }
             if !files.isEmpty { add(.blocked, title, "\(list(files)): these \(why).") }
+        }
+        if !unreadable.isEmpty { add(.blocked, "Storyboards", "Some can't be converted: \(list(unreadable)).") }
+        if !interfaceProblems.isEmpty {
+            add(.risky, "Storyboards", "Some parts will be missing or look different: \(list(Set(interfaceProblems).sorted())).")
         }
         if !plan.packageProducts.isEmpty && target.isApp {
             let resolved = PackageResolver(products: plan.packageProducts, sources: project.packages.filter { !$0.isLocal }.map {

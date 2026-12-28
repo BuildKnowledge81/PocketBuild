@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<document type="com.apple.InterfaceBuilder3.CocoaTouch.XIB" version="3.0" toolsVersion="23504" targetRuntime="iOS.CocoaTouch" propertyAccessControl="none" useAutolayout="YES" useTraitCollections="YES" useSafeAreas="YES" colorMatched="YES">
+    <device id="retina6_12" orientation="portrait" appearance="light"/>
+    <dependencies>
+        <deployment identifier="iOS"/>
+        <plugIn identifier="com.apple.InterfaceBuilder.IBCocoaTouchPlugin" version="23506"/>
+        <capability name="Named colors" minToolsVersion="9.0"/>
+        <capability name="Safe area layout guides" minToolsVersion="9.0"/>
+        <capability name="System colors in document resources" minToolsVersion="11.0"/>
+        <capability name="documents saved in the Xcode 8 format" minToolsVersion="8.0"/>
+    </dependencies>
+    <objects>
+<placeholder placeholderIdentifier="IBFilesOwner" id="-1" userLabel="File's Owner" customClass="PanelOwner" customModule="StoryboardApp" customModuleProvider="target"><connections><outlet property="panel" destination="pan-el-vie" id="cn-pa-n000"/><outlet property="message" destination="pan-la-bel" id="cn-pm-s000"/></connections></placeholder>
+<placeholder placeholderIdentifier="IBFirstResponder" id="-2" customClass="UIResponder"/>
+<view contentMode="scaleToFill" id="pan-el-vie"><rect key="frame" x="0" y="0" width="300" height="80"/><autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/><subviews><label opaque="NO" userInteractionEnabled="NO" contentMode="left" horizontalHuggingPriority="251" verticalHuggingPriority="251" text="Hello from a xib" textAlignment="natural" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" translatesAutoresizingMaskIntoConstraints="NO" id="pan-la-bel">
+<rect key="frame" x="20" y="30" width="260" height="20.5"/>
+<fontDescription key="fontDescription" type="system" pointSize="17"/>
+<nil key="textColor"/>
+<nil key="highlightedColor"/>
+</label></subviews><viewLayoutGuide key="safeArea" id="pan-sa-fe0"/><color key="backgroundColor" name="Brand"/><constraints><constraint firstItem="pan-la-bel" firstAttribute="leading" secondItem="pan-sa-fe0" secondAttribute="leading" constant="20" id="pa-01-0000"/><constraint firstItem="pan-la-bel" firstAttribute="centerY" secondItem="pan-sa-fe0" secondAttribute="centerY" id="pa-02-0000"/></constraints></view>
+    </objects>
+    <resources>
+        <image name="star.fill" catalog="system" width="128" height="116"/>
+        <image name="checklist" catalog="system" width="128" height="116"/>
+        <image name="slider.horizontal.3" catalog="system" width="128" height="116"/>
+        <image name="gearshape" catalog="system" width="128" height="116"/>
+        <namedColor name="Brand">
+            <color red="0.0" green="0.40" blue="0.80" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+        </namedColor>
+        <systemColor name="systemBackgroundColor">
+            <color white="1" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
+        </systemColor>
+        <systemColor name="secondaryLabelColor">
+            <color red="0.23529411764705882" green="0.23529411764705882" blue="0.2627450980392157" alpha="0.59999999999999998" colorSpace="custom" customColorSpace="sRGB"/>
+        </systemColor>
+    </resources>
+</document>

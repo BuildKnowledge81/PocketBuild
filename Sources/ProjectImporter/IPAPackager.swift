@@ -4,7 +4,7 @@ import Foundation
 public enum IPAPackager {
     /// Files that must be converted before an iPhone can read them.
     private static let needsConversion: Set<String> = [
-        "icon", "storyboard", "xib", "xcdatamodeld", "xcdatamodel",
+        "icon", "xcdatamodeld", "xcdatamodel",
         "metal", "mlmodel", "mlpackage", "atlas", "intentdefinition",
     ]
 
@@ -37,7 +37,7 @@ public enum IPAPackager {
         for file in assets.files { try add(file.path, file.data) }
 
         var skipped: [String] = []
-        func add(resource: String, in folder: String = "") throws {
+        func add(resource: String, in folder: String = "", module: String? = nil) throws {
             let file = resource.hasPrefix("/") ? URL(fileURLWithPath: resource) : importedFolder.appendingPathComponent(resource)
             if needsConversion.contains(file.pathExtension.lowercased()) { skipped.append(resource); return }
             if file.pathExtension == "xcstrings" {
@@ -47,6 +47,11 @@ public enum IPAPackager {
             }
             // Resources go at the top level, except translations, which keep their language folder.
             let language = file.deletingLastPathComponent().lastPathComponent
+            if ["storyboard", "xib"].contains(file.pathExtension.lowercased()) {
+                let compiled = try plan.interface(resource, importedFolder: importedFolder, module: module, colors: assets.colorValues)
+                for part in compiled.files { try add(folder + (language.hasSuffix(".lproj") ? language + "/" : "") + part.path, part.data) }
+                return
+            }
             let place = language.hasSuffix(".lproj") ? "\(language)/\(file.lastPathComponent)" : file.lastPathComponent
             try copy(file, as: folder + place, add: { try add($0, $1) })
         }
@@ -63,7 +68,7 @@ public enum IPAPackager {
             try add(module.bundle + "/Info.plist", PropertyListSerialization.data(fromPropertyList: info, format: .binary, options: 0))
             let catalogs = module.resources.filter { $0.hasSuffix(".xcassets") }.map { importedFolder.appendingPathComponent($0) }
             for file in try AssetCatalog(catalogs: catalogs, icon: nil).files { try add("\(module.bundle)/\(file.path)", file.data) }
-            for resource in module.resources where !resource.hasSuffix(".xcassets") { try add(resource: resource, in: module.bundle + "/") }
+            for resource in module.resources where !resource.hasSuffix(".xcassets") { try add(resource: resource, in: module.bundle + "/", module: module.name) }
         }
         for framework in frameworks { try copy(framework, as: "Frameworks/\(framework.lastPathComponent)", add: { try add($0, $1) }) }
         try zip.finish().write(to: output, options: .atomic)
@@ -128,8 +133,11 @@ public enum IPAPackager {
                 if info[name] == nil { info[name] = converted }
             }
         }
-        // The launch screen storyboard isn't in the app, so use a blank screen. Without either, iOS shrinks the app.
-        if info.removeValue(forKey: "UILaunchStoryboardName") != nil || info["UILaunchScreen"] == nil {
+        // Without a launch screen, iOS shrinks the app, so use a blank one if the storyboard isn't there.
+        let launchScreen = (info["UILaunchStoryboardName"] as? String).map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent }
+        if !plan.resources.contains(where: { ["storyboard", "xib"].contains(URL(fileURLWithPath: $0).pathExtension)
+            && URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent == launchScreen }) {
+            info["UILaunchStoryboardName"] = nil
             info["UILaunchScreen"] = info["UILaunchScreen"] ?? [String: Any]()
         }
         func setting(_ key: String, or fallback: String) -> String {

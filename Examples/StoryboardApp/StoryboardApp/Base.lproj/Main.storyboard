@@ -1,0 +1,231 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" toolsVersion="23504" targetRuntime="iOS.CocoaTouch" propertyAccessControl="none" useAutolayout="YES" useTraitCollections="YES" useSafeAreas="YES" colorMatched="YES" initialViewController="tab-Ma-in0">
+    <device id="retina6_12" orientation="portrait" appearance="light"/>
+    <dependencies>
+        <deployment identifier="iOS"/>
+        <plugIn identifier="com.apple.InterfaceBuilder.IBCocoaTouchPlugin" version="23506"/>
+        <capability name="Named colors" minToolsVersion="9.0"/>
+        <capability name="Safe area layout guides" minToolsVersion="9.0"/>
+        <capability name="System colors in document resources" minToolsVersion="11.0"/>
+        <capability name="documents saved in the Xcode 8 format" minToolsVersion="8.0"/>
+    </dependencies>
+    <scenes>
+<scene sceneID="sc-01-tab"><objects><tabBarController id="tab-Ma-in0" sceneMemberID="viewController">
+<tabBar key="tabBar" contentMode="scaleToFill" insetsLayoutMarginsFromSafeArea="NO" id="tab-ba-r00"><autoresizingMask key="autoresizingMask"/><color key="tintColor" name="Brand"/></tabBar>
+<connections>
+<segue destination="nav-Co-ntr" kind="relationship" relationship="viewControllers" id="seg-t1-000"/>
+<segue destination="con-tr-ols" kind="relationship" relationship="viewControllers" id="seg-t2-000"/>
+<segue destination="set-ti-ngs" kind="relationship" relationship="viewControllers" id="seg-t3-000"/>
+</connections></tabBarController><placeholder placeholderIdentifier="IBFirstResponder" id="frsc-01-tab" userLabel="First Responder" sceneMemberID="firstResponder"/></objects></scene>
+<scene sceneID="sc-02-nav"><objects><navigationController id="nav-Co-ntr" sceneMemberID="viewController">
+<tabBarItem key="tabBarItem" title="Checks" image="checklist" catalog="system" id="tbi-on-e00"/>
+<navigationBar key="navigationBar" contentMode="scaleToFill" largeTitles="YES" id="nav-ba-r00"><rect key="frame" x="0.0" y="59" width="393" height="96"/><autoresizingMask key="autoresizingMask"/></navigationBar>
+<connections><segue destination="che-ck-svc" kind="relationship" relationship="rootViewController" id="seg-ro-ot0"/></connections></navigationController><placeholder placeholderIdentifier="IBFirstResponder" id="frsc-02-nav" userLabel="First Responder" sceneMemberID="firstResponder"/></objects></scene>
+<scene sceneID="sc-03-che"><objects><viewController id="che-ck-svc" customClass="ChecksViewController" customModule="StoryboardApp" customModuleProvider="target" sceneMemberID="viewController">
+<view key="view" contentMode="scaleToFill" id="che-vi-ew0">
+<rect key="frame" x="0" y="0" width="393" height="852"/>
+<autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
+<subviews>
+<label opaque="NO" userInteractionEnabled="NO" contentMode="left" horizontalHuggingPriority="251" verticalHuggingPriority="251" text="Title from the storyboard" textAlignment="natural" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" translatesAutoresizingMaskIntoConstraints="NO" id="sum-la-bel">
+<rect key="frame" x="20" y="163" width="353" height="29"/>
+<fontDescription key="fontDescription" type="boldSystem" pointSize="24"/>
+<nil key="textColor"/>
+<nil key="highlightedColor"/>
+</label>
+<view contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="box-vi-ew0" customClass="RoundView" customModule="StoryboardApp" customModuleProvider="target">
+<rect key="frame" x="20" y="204" width="353" height="44"/>
+<color key="backgroundColor" name="Brand"/>
+<constraints><constraint firstItem="box-vi-ew0" firstAttribute="height" constant="44" id="box-he-igh"/></constraints>
+<userDefinedRuntimeAttributes><userDefinedRuntimeAttribute type="number" keyPath="radius"><real key="value" value="12"/></userDefinedRuntimeAttribute></userDefinedRuntimeAttributes>
+<connections><outletCollection property="gestureRecognizers" destination="tap-ge-st0" appends="YES" id="cn-ge-stur"/></connections>
+</view>
+<tableView clipsSubviews="YES" contentMode="scaleToFill" alwaysBounceVertical="YES" dataMode="prototypes" style="plain" separatorStyle="default" rowHeight="52" estimatedRowHeight="-1" sectionHeaderHeight="28" sectionFooterHeight="28" translatesAutoresizingMaskIntoConstraints="NO" id="tab-le-vie">
+<rect key="frame" x="0" y="260" width="393" height="509"/>
+<color key="backgroundColor" systemColor="systemBackgroundColor"/>
+<prototypes>
+<tableViewCell clipsSubviews="YES" contentMode="scaleToFill" preservesSuperviewLayoutMargins="YES" selectionStyle="default" accessoryType="disclosureIndicator" indentationWidth="10" reuseIdentifier="Check" rowHeight="52" id="cel-l0-000" customClass="CheckCell" customModule="StoryboardApp" customModuleProvider="target">
+<rect key="frame" x="0" y="50" width="393" height="52"/>
+<autoresizingMask key="autoresizingMask"/>
+<tableViewCellContentView key="contentView" opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="center" preservesSuperviewLayoutMargins="YES" insetsLayoutMarginsFromSafeArea="NO" tableViewCell="cel-l0-000" id="cel-co-nte">
+<rect key="frame" x="0" y="0" width="362" height="52"/>
+<autoresizingMask key="autoresizingMask"/>
+<subviews>
+<imageView clipsSubviews="YES" userInteractionEnabled="NO" contentMode="scaleAspectFit" horizontalHuggingPriority="251" verticalHuggingPriority="251" image="star.fill" catalog="system" translatesAutoresizingMaskIntoConstraints="NO" id="cel-im-age">
+<rect key="frame" x="20" y="14" width="24" height="24"/>
+<constraints><constraint firstItem="cel-im-age" firstAttribute="width" constant="24" id="ci-wi-dth0"/><constraint firstItem="cel-im-age" firstAttribute="height" constant="24" id="ci-he-ight"/></constraints>
+</imageView>
+<label opaque="NO" userInteractionEnabled="NO" contentMode="left" horizontalHuggingPriority="251" verticalHuggingPriority="251" text="Check" textAlignment="natural" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" translatesAutoresizingMaskIntoConstraints="NO" id="cel-na-me0" verticalCompressionResistancePriority="751">
+<rect key="frame" x="56" y="16" width="300" height="20.5"/>
+<fontDescription key="fontDescription" type="system" pointSize="17"/>
+<nil key="textColor"/>
+<nil key="highlightedColor"/>
+</label>
+</subviews>
+<constraints>
+<constraint firstItem="cel-im-age" firstAttribute="leading" secondItem="cel-co-nte" secondAttribute="leading" constant="20" id="cc-01-0000"/>
+<constraint firstItem="cel-im-age" firstAttribute="centerY" secondItem="cel-co-nte" secondAttribute="centerY" id="cc-02-0000"/>
+<constraint firstItem="cel-na-me0" firstAttribute="leading" secondItem="cel-im-age" secondAttribute="trailing" constant="12" id="cc-03-0000"/>
+<constraint firstItem="cel-na-me0" firstAttribute="centerY" secondItem="cel-co-nte" secondAttribute="centerY" id="cc-04-0000"/>
+<constraint firstItem="cel-co-nte" firstAttribute="trailing" secondItem="cel-na-me0" secondAttribute="trailing" constant="6" relation="greaterThanOrEqual" id="cc-05-0000"/>
+</constraints>
+</tableViewCellContentView>
+<connections>
+<outlet property="nameLabel" destination="cel-na-me0" id="cn-na-me00"/>
+<outlet property="picture" destination="cel-im-age" id="cn-pi-ct00"/>
+<segue destination="det-ai-lvc" kind="show" identifier="showDetail" id="seg-sh-ow0"/>
+</connections>
+</tableViewCell>
+</prototypes>
+<connections><outlet property="dataSource" destination="che-ck-svc" id="cn-ds-0000"/><outlet property="delegate" destination="che-ck-svc" id="cn-de-0000"/></connections>
+</tableView>
+</subviews>
+<viewLayoutGuide key="safeArea" id="che-sa-fe0"/>
+<color key="backgroundColor" systemColor="systemBackgroundColor"/>
+<constraints>
+<constraint firstItem="sum-la-bel" firstAttribute="top" secondItem="che-sa-fe0" secondAttribute="top" constant="8" id="vc-01-0000"/>
+<constraint firstItem="sum-la-bel" firstAttribute="leading" secondItem="che-sa-fe0" secondAttribute="leading" constant="20" id="vc-02-0000"/>
+<constraint firstItem="che-sa-fe0" firstAttribute="trailing" secondItem="sum-la-bel" secondAttribute="trailing" constant="20" id="vc-03-0000"/>
+<constraint firstItem="box-vi-ew0" firstAttribute="top" secondItem="sum-la-bel" secondAttribute="bottom" constant="12" id="vc-04-0000"/>
+<constraint firstItem="box-vi-ew0" firstAttribute="leading" secondItem="che-sa-fe0" secondAttribute="leading" constant="20" id="vc-05-0000"/>
+<constraint firstItem="che-sa-fe0" firstAttribute="trailing" secondItem="box-vi-ew0" secondAttribute="trailing" constant="20" id="vc-06-0000"/>
+<constraint firstItem="tab-le-vie" firstAttribute="top" secondItem="box-vi-ew0" secondAttribute="bottom" constant="12" id="vc-07-0000"/>
+<constraint firstItem="tab-le-vie" firstAttribute="leading" secondItem="che-sa-fe0" secondAttribute="leading" id="vc-08-0000"/>
+<constraint firstItem="tab-le-vie" firstAttribute="trailing" secondItem="che-sa-fe0" secondAttribute="trailing" id="vc-09-0000"/>
+<constraint firstItem="tab-le-vie" firstAttribute="bottom" secondItem="che-sa-fe0" secondAttribute="bottom" id="vc-10-0000"/>
+</constraints>
+</view>
+<navigationItem key="navigationItem" title="Storyboards" id="che-na-vit"><barButtonItem key="rightBarButtonItem" title="Again" id="bar-ag-ain"><connections><action selector="runAgain:" destination="che-ck-svc" id="cn-ag-ain0"/></connections></barButtonItem></navigationItem>
+<connections>
+<outlet property="summary" destination="sum-la-bel" id="cn-su-m000"/>
+<outlet property="box" destination="box-vi-ew0" id="cn-bo-x000"/>
+<outlet property="boxHeight" destination="box-he-igh" id="cn-bh-0000"/>
+<outlet property="table" destination="tab-le-vie" id="cn-ta-b000"/>
+</connections></viewController><placeholder placeholderIdentifier="IBFirstResponder" id="frsc-03-che" userLabel="First Responder" sceneMemberID="firstResponder"/><tapGestureRecognizer id="tap-ge-st0"><connections><action selector="boxTapped:" destination="che-ck-svc" id="cn-ta-p000"/></connections></tapGestureRecognizer></objects></scene>
+<scene sceneID="sc-04-det"><objects><viewController storyboardIdentifier="Detail" id="det-ai-lvc" customClass="DetailViewController" customModule="StoryboardApp" customModuleProvider="target" sceneMemberID="viewController">
+<view key="view" contentMode="scaleToFill" id="det-vi-ew0">
+<rect key="frame" x="0" y="0" width="393" height="852"/>
+<autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
+<subviews>
+<label opaque="NO" userInteractionEnabled="NO" contentMode="left" horizontalHuggingPriority="251" verticalHuggingPriority="251" text="Name" textAlignment="center" lineBreakMode="tailTruncation" numberOfLines="0" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" translatesAutoresizingMaskIntoConstraints="NO" id="det-na-me0">
+<rect key="frame" x="40" y="300" width="313" height="26.5"/>
+<fontDescription key="fontDescription" type="system" pointSize="22"/>
+<nil key="textColor"/>
+<nil key="highlightedColor"/>
+</label>
+<button opaque="NO" contentMode="scaleToFill" contentHorizontalAlignment="center" contentVerticalAlignment="center" buttonType="system" lineBreakMode="middleTruncation" translatesAutoresizingMaskIntoConstraints="NO" id="det-op-en0">
+<rect key="frame" x="0" y="350" width="313" height="34.5"/>
+<buttonConfiguration key="configuration" style="filled" title="Open a sheet"><color key="baseBackgroundColor" name="Brand"/></buttonConfiguration><connections><segue destination="she-et-vc0" kind="presentation" identifier="showSheet" modalPresentationStyle="formSheet" id="seg-pr-es0"/></connections></button>
+</subviews>
+<viewLayoutGuide key="safeArea" id="det-sa-fe0"/>
+<color key="backgroundColor" systemColor="systemBackgroundColor"/>
+<constraints>
+<constraint firstItem="det-na-me0" firstAttribute="centerY" secondItem="det-vi-ew0" secondAttribute="centerY" constant="-40" id="dc-01-0000"/>
+<constraint firstItem="det-na-me0" firstAttribute="leading" secondItem="det-sa-fe0" secondAttribute="leading" constant="40" id="dc-02-0000"/>
+<constraint firstItem="det-sa-fe0" firstAttribute="trailing" secondItem="det-na-me0" secondAttribute="trailing" constant="40" id="dc-03-0000"/>
+<constraint firstItem="det-op-en0" firstAttribute="top" secondItem="det-na-me0" secondAttribute="bottom" constant="24" id="dc-04-0000"/>
+<constraint firstItem="det-op-en0" firstAttribute="centerX" secondItem="det-vi-ew0" secondAttribute="centerX" id="dc-05-0000"/>
+</constraints>
+</view>
+<navigationItem key="navigationItem" title="Detail" largeTitleDisplayMode="never" id="det-na-vit"/>
+<connections><outlet property="nameLabel" destination="det-na-me0" id="cn-dn-0000"/></connections></viewController><placeholder placeholderIdentifier="IBFirstResponder" id="frsc-04-det" userLabel="First Responder" sceneMemberID="firstResponder"/></objects></scene>
+<scene sceneID="sc-05-she"><objects><viewController storyboardIdentifier="Sheet" id="she-et-vc0" sceneMemberID="viewController">
+<view key="view" contentMode="scaleToFill" id="she-vi-ew0">
+<rect key="frame" x="0" y="0" width="393" height="842"/>
+<autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
+<subviews>
+<button opaque="NO" contentMode="scaleToFill" contentHorizontalAlignment="center" contentVerticalAlignment="center" buttonType="system" lineBreakMode="middleTruncation" translatesAutoresizingMaskIntoConstraints="NO" id="she-cl-ose">
+<rect key="frame" x="0" y="300" width="313" height="34.5"/>
+<state key="normal" title="Go back to the checks"/><connections><segue destination="she-ex-it0" kind="unwind" unwindAction="backToChecks:" id="seg-un-wi0"/></connections></button>
+</subviews>
+<viewLayoutGuide key="safeArea" id="she-sa-fe0"/>
+<color key="backgroundColor" systemColor="systemBackgroundColor"/>
+<constraints><constraint firstItem="she-cl-ose" firstAttribute="centerX" secondItem="she-vi-ew0" secondAttribute="centerX" id="sc-01-0000"/><constraint firstItem="she-cl-ose" firstAttribute="centerY" secondItem="she-vi-ew0" secondAttribute="centerY" id="sc-02-0000"/></constraints>
+</view></viewController><placeholder placeholderIdentifier="IBFirstResponder" id="frsc-05-she" userLabel="First Responder" sceneMemberID="firstResponder"/><exit id="she-ex-it0" userLabel="Exit" sceneMemberID="exit"/></objects></scene>
+<scene sceneID="sc-06-con"><objects><viewController storyboardIdentifier="Controls" id="con-tr-ols" customClass="ControlsViewController" customModule="StoryboardApp" customModuleProvider="target" sceneMemberID="viewController">
+<view key="view" contentMode="scaleToFill" id="con-vi-ew0">
+<rect key="frame" x="0" y="0" width="393" height="852"/>
+<autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
+<subviews>
+<scrollView clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="con-sc-rol">
+<rect key="frame" x="0" y="59" width="393" height="710"/>
+<subviews>
+<stackView opaque="NO" contentMode="scaleToFill" axis="vertical" spacing="16" translatesAutoresizingMaskIntoConstraints="NO" id="con-st-ack">
+<rect key="frame" x="20" y="20" width="353" height="500"/>
+<subviews>
+<label opaque="NO" userInteractionEnabled="NO" contentMode="left" horizontalHuggingPriority="251" verticalHuggingPriority="251" text="Value: 0" textAlignment="natural" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" translatesAutoresizingMaskIntoConstraints="NO" id="con-va-lue">
+<rect key="frame" x="0" y="0" width="353" height="20.5"/>
+<fontDescription key="fontDescription" type="system" pointSize="17"/>
+<nil key="textColor"/>
+<nil key="highlightedColor"/>
+</label>
+<slider opaque="NO" contentMode="scaleToFill" contentHorizontalAlignment="center" contentVerticalAlignment="center" value="0.25" minValue="0.0" maxValue="1" translatesAutoresizingMaskIntoConstraints="NO" id="con-sl-ide"><rect key="frame" x="-2" y="36" width="357" height="31"/><connections><action selector="sliderMoved:" destination="con-tr-ols" eventType="valueChanged" id="cn-sl-0000"/></connections></slider>
+<switch opaque="NO" contentMode="scaleToFill" horizontalHuggingPriority="750" verticalHuggingPriority="750" contentHorizontalAlignment="center" contentVerticalAlignment="center" on="YES" translatesAutoresizingMaskIntoConstraints="NO" id="con-sw-itc"><rect key="frame" x="0" y="82" width="355" height="31"/><color key="onTintColor" name="Brand"/></switch>
+<stepper opaque="NO" contentMode="scaleToFill" horizontalHuggingPriority="750" verticalHuggingPriority="750" contentHorizontalAlignment="center" contentVerticalAlignment="center" value="3" maximumValue="10" translatesAutoresizingMaskIntoConstraints="NO" id="con-st-epp"><rect key="frame" x="0" y="129" width="353" height="32"/></stepper>
+<segmentedControl opaque="NO" contentMode="scaleToFill" contentHorizontalAlignment="left" contentVerticalAlignment="top" segmentControlStyle="plain" selectedSegmentIndex="1" translatesAutoresizingMaskIntoConstraints="NO" id="con-se-gme"><rect key="frame" x="0" y="177" width="353" height="32"/><segments><segment title="One"/><segment title="Two"/><segment title="Three"/></segments></segmentedControl>
+<textField opaque="NO" contentMode="scaleToFill" contentHorizontalAlignment="left" contentVerticalAlignment="center" borderStyle="roundedRect" placeholder="Type here" textAlignment="natural" minimumFontSize="17" translatesAutoresizingMaskIntoConstraints="NO" id="con-te-xtf"><rect key="frame" x="0" y="224" width="353" height="34"/><fontDescription key="fontDescription" type="system" pointSize="16"/><textInputTraits key="textInputTraits" returnKeyType="done"/><connections><outlet property="delegate" destination="con-tr-ols" id="cn-tf-0000"/></connections></textField>
+<progressView opaque="NO" contentMode="scaleToFill" verticalHuggingPriority="750" progress="0.5" translatesAutoresizingMaskIntoConstraints="NO" id="con-pr-ogr"><rect key="frame" x="0" y="274" width="353" height="4"/></progressView>
+<activityIndicatorView opaque="NO" contentMode="scaleToFill" horizontalHuggingPriority="750" verticalHuggingPriority="750" animating="YES" style="medium" translatesAutoresizingMaskIntoConstraints="NO" id="con-sp-inn"><rect key="frame" x="0" y="294" width="353" height="20"/></activityIndicatorView>
+<datePicker contentMode="scaleToFill" contentHorizontalAlignment="center" contentVerticalAlignment="center" datePickerMode="date" minuteInterval="1" style="compact" translatesAutoresizingMaskIntoConstraints="NO" id="con-da-tep"><rect key="frame" x="0" y="330" width="353" height="34"/></datePicker>
+<button opaque="NO" contentMode="scaleToFill" contentHorizontalAlignment="center" contentVerticalAlignment="center" buttonType="system" lineBreakMode="middleTruncation" translatesAutoresizingMaskIntoConstraints="NO" id="con-bu-tto">
+<rect key="frame" x="0" y="380" width="313" height="34.5"/>
+<state key="normal" title="Tapped 0 times" image="star.fill" catalog="system"/><connections><action selector="buttonTapped:" destination="con-tr-ols" eventType="touchUpInside" id="cn-bt-0000"/></connections></button>
+<collectionView clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="scaleToFill" showsHorizontalScrollIndicator="NO" dataMode="prototypes" translatesAutoresizingMaskIntoConstraints="NO" id="con-gr-id0"><rect key="frame" x="0" y="430" width="353" height="64"/><collectionViewFlowLayout key="collectionViewLayout" scrollDirection="horizontal" minimumLineSpacing="8" minimumInteritemSpacing="8" id="gri-la-you"><size key="itemSize" width="64" height="64"/><size key="headerReferenceSize" width="0.0" height="0.0"/><size key="footerReferenceSize" width="0.0" height="0.0"/><inset key="sectionInset" minX="0.0" minY="0.0" maxX="0.0" maxY="0.0"/></collectionViewFlowLayout>
+<cells><collectionViewCell opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="center" reuseIdentifier="Square" id="squ-ar-e00"><rect key="frame" x="0" y="0" width="64" height="64"/><autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMaxY="YES"/><view key="contentView" opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="center" insetsLayoutMarginsFromSafeArea="NO"><rect key="frame" x="0" y="0" width="64" height="64"/><autoresizingMask key="autoresizingMask"/></view><color key="backgroundColor" name="Brand"/></collectionViewCell></cells>
+<constraints><constraint firstItem="con-gr-id0" firstAttribute="height" constant="64" id="gr-he-ight"/></constraints>
+<connections><outlet property="dataSource" destination="con-tr-ols" id="cn-gd-0000"/></connections></collectionView>
+<containerView opaque="NO" contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="con-ta-ine"><rect key="frame" x="0" y="510" width="353" height="60"/><constraints><constraint firstItem="con-ta-ine" firstAttribute="height" constant="60" id="ct-he-ight"/></constraints><connections><segue destination="emb-ed-ded" kind="embed" identifier="embedded" id="seg-em-bed"/></connections></containerView>
+</subviews></stackView>
+</subviews>
+<constraints>
+<constraint firstItem="con-st-ack" firstAttribute="top" secondItem="con-co-gui" secondAttribute="top" constant="20" id="st-01-0000"/>
+<constraint firstItem="con-st-ack" firstAttribute="leading" secondItem="con-co-gui" secondAttribute="leading" constant="20" id="st-02-0000"/>
+<constraint firstItem="con-co-gui" firstAttribute="trailing" secondItem="con-st-ack" secondAttribute="trailing" constant="20" id="st-03-0000"/>
+<constraint firstItem="con-co-gui" firstAttribute="bottom" secondItem="con-st-ack" secondAttribute="bottom" constant="20" id="st-04-0000"/>
+<constraint firstItem="con-st-ack" firstAttribute="width" secondItem="con-fr-gui" secondAttribute="width" constant="-40" id="st-05-0000"/>
+</constraints>
+<viewLayoutGuide key="contentLayoutGuide" id="con-co-gui"/><viewLayoutGuide key="frameLayoutGuide" id="con-fr-gui"/>
+</scrollView>
+</subviews>
+<viewLayoutGuide key="safeArea" id="con-sa-fe0"/>
+<color key="backgroundColor" systemColor="systemBackgroundColor"/>
+<constraints>
+<constraint firstItem="con-sc-rol" firstAttribute="top" secondItem="con-sa-fe0" secondAttribute="top" id="co-01-0000"/><constraint firstItem="con-sc-rol" firstAttribute="leading" secondItem="con-sa-fe0" secondAttribute="leading" id="co-02-0000"/><constraint firstItem="con-sc-rol" firstAttribute="trailing" secondItem="con-sa-fe0" secondAttribute="trailing" id="co-03-0000"/><constraint firstItem="con-sc-rol" firstAttribute="bottom" secondItem="con-sa-fe0" secondAttribute="bottom" id="co-04-0000"/>
+</constraints></view>
+<tabBarItem key="tabBarItem" title="Controls" image="slider.horizontal.3" catalog="system" id="tbi-tw-o00"/>
+<connections>
+<outlet property="valueLabel" destination="con-va-lue" id="cn-c1-0000"/><outlet property="slider" destination="con-sl-ide" id="cn-c2-0000"/><outlet property="toggle" destination="con-sw-itc" id="cn-c3-0000"/><outlet property="stepper" destination="con-st-epp" id="cn-c4-0000"/><outlet property="segments" destination="con-se-gme" id="cn-c5-0000"/><outlet property="field" destination="con-te-xtf" id="cn-c6-0000"/><outlet property="progress" destination="con-pr-ogr" id="cn-c7-0000"/><outlet property="button" destination="con-bu-tto" id="cn-c8-0000"/><outlet property="grid" destination="con-gr-id0" id="cn-c9-0000"/><outlet property="stack" destination="con-st-ack" id="cn-ca-0000"/>
+<outletCollection property="everything" destination="con-sl-ide" id="cn-e1-0000"/><outletCollection property="everything" destination="con-sw-itc" id="cn-e2-0000"/><outletCollection property="everything" destination="con-st-epp" id="cn-e3-0000"/>
+</connections></viewController><placeholder placeholderIdentifier="IBFirstResponder" id="frsc-06-con" userLabel="First Responder" sceneMemberID="firstResponder"/></objects></scene>
+<scene sceneID="sc-07-emb"><objects><viewController id="emb-ed-ded" sceneMemberID="viewController"><view key="view" contentMode="scaleToFill" id="emb-vi-ew0"><rect key="frame" x="0" y="0" width="353" height="60"/><autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/><subviews><label opaque="NO" userInteractionEnabled="NO" contentMode="left" horizontalHuggingPriority="251" verticalHuggingPriority="251" text="This is a screen inside a screen" textAlignment="natural" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" translatesAutoresizingMaskIntoConstraints="NO" id="emb-la-bel">
+<rect key="frame" x="60" y="20" width="233" height="20.5"/>
+<fontDescription key="fontDescription" type="system" pointSize="17"/>
+<nil key="textColor"/>
+<nil key="highlightedColor"/>
+</label></subviews><color key="backgroundColor" white="0.0" alpha="0.050000000000000003" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/><constraints><constraint firstItem="emb-la-bel" firstAttribute="centerX" secondItem="emb-vi-ew0" secondAttribute="centerX" id="em-01-0000"/><constraint firstItem="emb-la-bel" firstAttribute="centerY" secondItem="emb-vi-ew0" secondAttribute="centerY" id="em-02-0000"/></constraints></view></viewController><placeholder placeholderIdentifier="IBFirstResponder" id="frsc-07-emb" userLabel="First Responder" sceneMemberID="firstResponder"/></objects></scene>
+<scene sceneID="sc-08-set"><objects><tableViewController storyboardIdentifier="Settings" id="set-ti-ngs" sceneMemberID="viewController"><tableView key="view" clipsSubviews="YES" contentMode="scaleToFill" alwaysBounceVertical="YES" dataMode="static" style="insetGrouped" separatorStyle="default" rowHeight="-1" estimatedRowHeight="-1" sectionHeaderHeight="18" sectionFooterHeight="18" id="set-ta-ble"><rect key="frame" x="0" y="0" width="393" height="852"/><autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/><color key="backgroundColor" systemColor="systemGroupedBackgroundColor"/>
+<sections><tableViewSection headerTitle="Rows that never change" id="set-se-ct1"><cells><tableViewCell clipsSubviews="YES" contentMode="scaleToFill" preservesSuperviewLayoutMargins="YES" selectionStyle="default" indentationWidth="10" textLabel="trow-on-e00" detailTextLabel="drow-on-e00" style="IBUITableViewCellStyleValue1" id="row-on-e00"><rect key="frame" x="16" y="55" width="361" height="44"/><autoresizingMask key="autoresizingMask"/><tableViewCellContentView key="contentView" opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="center" preservesSuperviewLayoutMargins="YES" insetsLayoutMarginsFromSafeArea="NO" tableViewCell="row-on-e00" id="crow-on-e00"><rect key="frame" x="0" y="0" width="361" height="44"/><autoresizingMask key="autoresizingMask"/><subviews>
+<label opaque="NO" multipleTouchEnabled="YES" contentMode="left" insetsLayoutMarginsFromSafeArea="NO" text="First" textAlignment="natural" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" id="trow-on-e00"><rect key="frame" x="16" y="12" width="100" height="20.5"/><autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMaxY="YES"/><fontDescription key="fontDescription" type="system" pointSize="17"/><nil key="textColor"/><nil key="highlightedColor"/></label>
+<label opaque="NO" multipleTouchEnabled="YES" contentMode="left" insetsLayoutMarginsFromSafeArea="NO" text="1" textAlignment="right" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" id="drow-on-e00"><rect key="frame" x="300" y="12" width="45" height="20.5"/><autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMaxY="YES"/><fontDescription key="fontDescription" type="system" pointSize="17"/><color key="textColor" systemColor="secondaryLabelColor"/><nil key="highlightedColor"/></label></subviews></tableViewCellContentView></tableViewCell><tableViewCell clipsSubviews="YES" contentMode="scaleToFill" preservesSuperviewLayoutMargins="YES" selectionStyle="default" accessoryType="checkmark" indentationWidth="10" textLabel="trow-tw-o00" detailTextLabel="drow-tw-o00" style="IBUITableViewCellStyleValue1" id="row-tw-o00"><rect key="frame" x="16" y="55" width="361" height="44"/><autoresizingMask key="autoresizingMask"/><tableViewCellContentView key="contentView" opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="center" preservesSuperviewLayoutMargins="YES" insetsLayoutMarginsFromSafeArea="NO" tableViewCell="row-tw-o00" id="crow-tw-o00"><rect key="frame" x="0" y="0" width="361" height="44"/><autoresizingMask key="autoresizingMask"/><subviews>
+<label opaque="NO" multipleTouchEnabled="YES" contentMode="left" insetsLayoutMarginsFromSafeArea="NO" text="Second" textAlignment="natural" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" id="trow-tw-o00"><rect key="frame" x="16" y="12" width="100" height="20.5"/><autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMaxY="YES"/><fontDescription key="fontDescription" type="system" pointSize="17"/><nil key="textColor"/><nil key="highlightedColor"/></label>
+<label opaque="NO" multipleTouchEnabled="YES" contentMode="left" insetsLayoutMarginsFromSafeArea="NO" text="2" textAlignment="right" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" id="drow-tw-o00"><rect key="frame" x="300" y="12" width="45" height="20.5"/><autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMaxY="YES"/><fontDescription key="fontDescription" type="system" pointSize="17"/><color key="textColor" systemColor="secondaryLabelColor"/><nil key="highlightedColor"/></label></subviews></tableViewCellContentView></tableViewCell></cells></tableViewSection><tableViewSection footerTitle="These rows are all in the storyboard." id="set-se-ct2"><cells><tableViewCell clipsSubviews="YES" contentMode="scaleToFill" preservesSuperviewLayoutMargins="YES" selectionStyle="default" indentationWidth="10" textLabel="trow-th-ree" detailTextLabel="drow-th-ree" style="IBUITableViewCellStyleValue1" id="row-th-ree"><rect key="frame" x="16" y="55" width="361" height="44"/><autoresizingMask key="autoresizingMask"/><tableViewCellContentView key="contentView" opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="center" preservesSuperviewLayoutMargins="YES" insetsLayoutMarginsFromSafeArea="NO" tableViewCell="row-th-ree" id="crow-th-ree"><rect key="frame" x="0" y="0" width="361" height="44"/><autoresizingMask key="autoresizingMask"/><subviews>
+<label opaque="NO" multipleTouchEnabled="YES" contentMode="left" insetsLayoutMarginsFromSafeArea="NO" text="Third" textAlignment="natural" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" id="trow-th-ree"><rect key="frame" x="16" y="12" width="100" height="20.5"/><autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMaxY="YES"/><fontDescription key="fontDescription" type="system" pointSize="17"/><nil key="textColor"/><nil key="highlightedColor"/></label>
+<label opaque="NO" multipleTouchEnabled="YES" contentMode="left" insetsLayoutMarginsFromSafeArea="NO" text="3" textAlignment="right" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" id="drow-th-ree"><rect key="frame" x="300" y="12" width="45" height="20.5"/><autoresizingMask key="autoresizingMask" flexibleMaxX="YES" flexibleMaxY="YES"/><fontDescription key="fontDescription" type="system" pointSize="17"/><color key="textColor" systemColor="secondaryLabelColor"/><nil key="highlightedColor"/></label></subviews></tableViewCellContentView></tableViewCell></cells></tableViewSection></sections>
+<connections><outlet property="dataSource" destination="set-ti-ngs" id="cn-sd-0000"/><outlet property="delegate" destination="set-ti-ngs" id="cn-se-0000"/></connections></tableView><tabBarItem key="tabBarItem" title="Fixed rows" image="gearshape" catalog="system" id="tbi-th-ree"/></tableViewController><placeholder placeholderIdentifier="IBFirstResponder" id="frsc-08-set" userLabel="First Responder" sceneMemberID="firstResponder"/></objects></scene>
+    </scenes>
+    <resources>
+        <image name="star.fill" catalog="system" width="128" height="116"/>
+        <image name="checklist" catalog="system" width="128" height="116"/>
+        <image name="slider.horizontal.3" catalog="system" width="128" height="116"/>
+        <image name="gearshape" catalog="system" width="128" height="116"/>
+        <namedColor name="Brand">
+            <color red="0.0" green="0.40" blue="0.80" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+        </namedColor>
+        <systemColor name="systemBackgroundColor">
+            <color white="1" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
+        </systemColor>
+        <systemColor name="systemGroupedBackgroundColor"><color red="0.94901960784313721" green="0.94901960784313721" blue="0.96862745098039216" alpha="1" colorSpace="custom" customColorSpace="sRGB"/></systemColor>
+        <systemColor name="secondaryLabelColor">
+            <color red="0.23529411764705882" green="0.23529411764705882" blue="0.2627450980392157" alpha="0.59999999999999998" colorSpace="custom" customColorSpace="sRGB"/>
+        </systemColor>
+    </resources>
+</document>

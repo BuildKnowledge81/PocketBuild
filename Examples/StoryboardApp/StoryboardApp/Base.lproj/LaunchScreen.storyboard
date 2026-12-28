@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" toolsVersion="23504" targetRuntime="iOS.CocoaTouch" propertyAccessControl="none" useAutolayout="YES" useTraitCollections="YES" useSafeAreas="YES" colorMatched="YES" launchScreen="YES" initialViewController="lau-nc-hvc">
+    <device id="retina6_12" orientation="portrait" appearance="light"/>
+    <dependencies>
+        <deployment identifier="iOS"/>
+        <plugIn identifier="com.apple.InterfaceBuilder.IBCocoaTouchPlugin" version="23506"/>
+        <capability name="Named colors" minToolsVersion="9.0"/>
+        <capability name="Safe area layout guides" minToolsVersion="9.0"/>
+        <capability name="System colors in document resources" minToolsVersion="11.0"/>
+        <capability name="documents saved in the Xcode 8 format" minToolsVersion="8.0"/>
+    </dependencies>
+    <scenes>
+<scene sceneID="sc-01-lau"><objects><viewController id="lau-nc-hvc" sceneMemberID="viewController"><view key="view" contentMode="scaleToFill" id="lau-vi-ew0"><rect key="frame" x="0" y="0" width="393" height="852"/><autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/><subviews><label opaque="NO" userInteractionEnabled="NO" contentMode="left" horizontalHuggingPriority="251" verticalHuggingPriority="251" text="Storyboards" textAlignment="natural" lineBreakMode="tailTruncation" baselineAdjustment="alignBaselines" adjustsFontSizeToFit="NO" translatesAutoresizingMaskIntoConstraints="NO" id="lau-la-bel">
+<rect key="frame" x="100" y="410" width="193" height="40"/>
+<fontDescription key="fontDescription" type="boldSystem" pointSize="34"/>
+<nil key="textColor"/>
+<nil key="highlightedColor"/>
+</label></subviews><viewLayoutGuide key="safeArea" id="lau-sa-fe0"/><color key="backgroundColor" red="0.75" green="0.87" blue="1" alpha="1" colorSpace="custom" customColorSpace="sRGB"/><constraints><constraint firstItem="lau-la-bel" firstAttribute="centerX" secondItem="lau-vi-ew0" secondAttribute="centerX" id="la-01-0000"/><constraint firstItem="lau-la-bel" firstAttribute="centerY" secondItem="lau-vi-ew0" secondAttribute="centerY" id="la-02-0000"/></constraints></view></viewController><placeholder placeholderIdentifier="IBFirstResponder" id="frsc-01-lau" userLabel="First Responder" sceneMemberID="firstResponder"/></objects></scene>
+    </scenes>
+</document>
