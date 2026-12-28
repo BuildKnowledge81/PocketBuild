@@ -41,8 +41,15 @@ jobs:
       - name: Build
         id: build
         run: |
+          # Show progress in the live log every 2 minutes.
+          touch build.log
+          (while sleep 120; do
+             echo "$(date -u +%H:%M) UTC  $(grep -E '^\[[0-9]+/[0-9]+\]' build.log | tail -1 | cut -c1-120)"
+           done) &
+          progress=$!
           code=0
           LIMIT=300 SwiftCompiler/build.sh > build.log 2>&1 || code=$?
+          kill $progress || true
           ccache -s
           df -h /System/Volumes/Data | tail -1
           tail -60 build.log
