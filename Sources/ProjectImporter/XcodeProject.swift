@@ -181,6 +181,8 @@ public struct XcodeProject {
             "TARGET_NAME": target.name, "PROJECT_NAME": name, "PRODUCT_NAME": target.name,
             "SRCROOT": root.path, "PROJECT_DIR": root.path, "CONFIGURATION": "Release",
             "SDKROOT": "iphoneos", "PLATFORM_NAME": "iphoneos",
+            "EXECUTABLE_NAME": "$(PRODUCT_NAME)", "PRODUCT_MODULE_NAME": "$(PRODUCT_NAME:c99extidentifier)",
+            "PRODUCT_BUNDLE_PACKAGE_TYPE": "APPL", "DEVELOPMENT_LANGUAGE": project["developmentRegion"]?.string ?? "en",
         ]
         for owner in [project, target.object] {
             guard let list = owner["buildConfigurationList"]?.string.flatMap({ objects[$0] }) else { continue }

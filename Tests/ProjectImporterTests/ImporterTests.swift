@@ -205,4 +205,61 @@ final class ImporterTests: XCTestCase {
         XCTAssertTrue(p.resources.contains("Demo/Demo/Assets.xcassets"))
         XCTAssertEqual(p.macros, ["@Model"])
     }
+
+    // MARK: Packaging
+
+    /// The smallest header that counts as an iPhone program.
+    func program(cpu: UInt32 = 0x0100_000C, platform: UInt32 = 2) -> Data {
+        let words: [UInt32] = [0xFEED_FACF, cpu, 0, 2, 1, 24, 0, 0, 0x32, 24, platform, 0, 0, 0]
+        return Data(words.flatMap { w in (0..<4).map { UInt8(truncatingIfNeeded: w >> (8 * UInt32($0))) } })
+    }
+
+    func package(_ data: Data) throws -> (app: URL, skipped: [String]) {
+        let file = folder.appendingPathComponent("prog"), ipa = folder.appendingPathComponent("out.ipa")
+        try data.write(to: file)
+        let skipped = try IPAPackager.package(plan(), importedFolder: folder, executable: file, to: ipa)
+        let out = folder.appendingPathComponent("out")
+        try ZipArchive.extract(Data(contentsOf: ipa), to: out)
+        return (out.appendingPathComponent("Payload/Demo.app"), skipped)
+    }
+
+    func testPackagesAnIPA() throws {
+        try writeProject()
+        try write("Demo/Demo/Info.plist", """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <plist version="1.0"><dict>
+        <key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+        <key>UILaunchStoryboardName</key><string>LaunchScreen</string>
+        <key>Mine</key><array><string>$(PRODUCT_NAME)!</string></array>
+        </dict></plist>
+        """)
+        try write("Demo/Demo/fr.lproj/Localizable.strings", "bonjour")
+        try write("Demo/Demo/Data.bundle/inner/a.txt", "a")
+        try write("Demo/Demo/Assets.xcassets/Contents.json")
+        let (app, skipped) = try package(program())
+        XCTAssertEqual(skipped, ["Demo/Demo/Assets.xcassets"])
+        for path in ["Demo", "PkgInfo", "logo.png", "fr.lproj/Localizable.strings", "Data.bundle/inner/a.txt"] {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: app.appendingPathComponent(path).path), path)
+        }
+        let data = try Data(contentsOf: app.appendingPathComponent("Info.plist"))
+        let info = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        XCTAssertEqual(info["CFBundleIdentifier"] as? String, "com.me.Demo")
+        XCTAssertEqual(info["CFBundleExecutable"] as? String, "Demo")
+        XCTAssertEqual(info["MinimumOSVersion"] as? String, "17.0")
+        XCTAssertEqual(info["Mine"] as? [String], ["Demo!"])
+        XCTAssertNil(info["UILaunchStoryboardName"])
+        XCTAssertNotNil(info["UILaunchScreen"])
+    }
+
+    func testWrongProgramsAndClashesAreRefused() throws {
+        try writeProject()
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("Demo/Demo/Info.plist"))
+        try write("Demo/Demo/Info.plist", "<plist version=\"1.0\"><dict/></plist>")
+        XCTAssertThrowsError(try package(Data("#!/bin/sh".utf8)))
+        XCTAssertThrowsError(try package(program(cpu: 0x0100_0007)))
+        XCTAssertThrowsError(try package(program(platform: 7)))
+        _ = try package(program())
+        try write("Demo/Demo/Other/LOGO.png")
+        XCTAssertThrowsError(try package(program()))
+    }
 }

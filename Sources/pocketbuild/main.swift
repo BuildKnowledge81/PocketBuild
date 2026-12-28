@@ -9,7 +9,15 @@ func fail(_ message: String) -> Never {
 var arguments = Array(CommandLine.arguments.dropFirst())
 let json = arguments.contains("--json")
 arguments.removeAll { $0 == "--json" }
-guard arguments.count == 1 else { fail("Usage: pocketbuild [--json] <project.zip or folder>") }
+let packaging = arguments.first == "package"
+if packaging { arguments.removeFirst() }
+guard arguments.count == (packaging ? 3 : 1) else {
+    fail("""
+    Usage:
+      pocketbuild [--json] <project.zip or folder>
+      pocketbuild package <project.zip or folder> <compiled program> <output.ipa>
+    """)
+}
 
 let input = URL(fileURLWithPath: arguments[0]).standardizedFileURL
 var isDirectory: ObjCBool = false
@@ -28,7 +36,12 @@ do {
     }
     guard let project = ProjectImporter.findProjects(in: folder).first else { throw ImportError("No .xcodeproj found in there") }
     let plans = try ProjectImporter.plans(for: project, importedFolder: folder)
-    if json {
+    if packaging {
+        let output = URL(fileURLWithPath: arguments[2])
+        let skipped = try IPAPackager.package(plans[0], importedFolder: folder, executable: URL(fileURLWithPath: arguments[1]), to: output)
+        print("Made \(output.path)")
+        for file in skipped { print("  Left out, needs converting first: \(file)") }
+    } else if json {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         print(String(decoding: try encoder.encode(plans), as: UTF8.self))

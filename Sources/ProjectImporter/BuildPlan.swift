@@ -32,6 +32,13 @@ public struct BuildPlan: Codable {
     public var packageProducts: [String] = []
     public var packages: [String] = []
     public var issues: [Issue] = []
+    /// Xcode's build settings, used to fill in Info.plist. Left out of the JSON because it's long.
+    public var settings: [String: String] = [:]
+
+    private enum CodingKeys: String, CodingKey {
+        case project, target, bundleID, minimumOS, swiftVersion, swiftFiles, clangFiles, resources
+        case infoPlist, entitlements, imports, macros, packageProducts, packages, issues
+    }
 
     /// The most serious issue level, or nil if there are no issues.
     public var worst: Issue.Level? {
@@ -80,6 +87,7 @@ public enum ProjectImporter {
                              bundleID: settings["PRODUCT_BUNDLE_IDENTIFIER"] ?? "",
                              minimumOS: settings["IPHONEOS_DEPLOYMENT_TARGET"] ?? "",
                              swiftVersion: settings["SWIFT_VERSION"] ?? "5.0")
+        plan.settings = settings
         func add(_ level: Issue.Level, _ title: String, _ detail: String) {
             plan.issues.append(Issue(level: level, title: title, detail: detail))
         }
