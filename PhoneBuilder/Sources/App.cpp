@@ -172,7 +172,12 @@ static BOOL8 didFinishLaunching(id self, SEL, id, id) {
     return 1;
 }
 
+// LLVM refers to this variable, which iPhones may not provide.
+extern "C" char ***_NSGetEnviron(void);
+extern "C" { char **environ; }
+
 int main(int argc, char **argv) {
+    environ = *_NSGetEnviron();
     Class delegate = objc_allocateClassPair(objc_getClass("UIResponder"), "AppDelegate", 0);
     auto add = [&](const char *name, auto *function, const char *types) {
         class_addMethod(delegate, sel_registerName(name), reinterpret_cast<void (*)(void)>(function), types);

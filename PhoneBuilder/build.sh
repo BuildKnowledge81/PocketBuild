@@ -2,7 +2,7 @@
 # Builds PhoneBuilder.ipa on Linux: an iPhone app with a C compiler (Clang) and linker (LLD) inside.
 # Uses no Xcode or Apple SDK. System headers are Apple's open-source ones, as shipped with Zig.
 #
-# Needs: swift, and on Ubuntu 24.04: apt install clang-18 clang-tools-18 lld-18 llvm-18 cmake ninja-build python3-pip unzip
+# Needs: swift, and on Ubuntu 24.04: apt install clang-18 clang-tools-18 lld-18 llvm-18 cmake ninja-build python3-pip unzip zip
 # Usage: ./build.sh [output.ipa]     WORK=folder chooses where the big build files go (about 5 GB).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -102,4 +102,9 @@ ld64.lld-18 -arch arm64 -platform_version ios 16.0 17.0 -headerpad 0x4000 -dead_
     -lc++ -lSystem "$here/Resources/stubs/libobjc.tbd" \
     -needed_library "$here/Resources/stubs/UIKit.tbd" -needed_library "$here/AppStubs/Foundation.tbd"
 
-swift run --package-path "$here/.." pocketbuild package "$here" "$work/PhoneBuilder" "$output"
+swift run --package-path "$here/.." pocketbuild package "$here" "$work/PhoneBuilder" "$work/large.ipa"
+# Compress it, which makes it about a third of the size.
+rm -rf ipa "$output"
+unzip -q large.ipa -d ipa
+(cd ipa && zip -qr9 "$output" Payload)
+echo "Made $output"
