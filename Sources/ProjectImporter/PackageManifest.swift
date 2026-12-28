@@ -12,6 +12,13 @@ public struct PackageManifest {
         public var exclude: [String]
         public var resources: [String]
         public var dependencies: [Dependency]
+        /// Resources that keep their folders, from `.copy`. These are in `resources` too.
+        public var copies: [String] = []
+        /// Where a C module's public headers are.
+        public var headers: String?
+        /// The address of a library that has to be downloaded.
+        public var url: String?
+        public var options = CompileOptions()
     }
 
     /// Something a target needs: another target, or a product, perhaps from another package.
@@ -29,6 +36,8 @@ public struct PackageManifest {
     }
 
     public private(set) var name = ""
+    /// The Swift version to compile as.
+    public private(set) var language = "5"
     public private(set) var products: [String: [String]] = [:]
     public private(set) var targets: [Target] = []
     public private(set) var packages: [Source] = []
@@ -40,6 +49,12 @@ public struct PackageManifest {
         guard let package = try reader.package() else { throw ImportError("Package.swift has no Package in it") }
         notUnderstood += reader.laterChanges()
         name = package["name"]?.string ?? ""
+        if let tools = source.range(of: "swift-tools-version:"),
+           let major = source[tools.upperBound...].drop(while: { $0 == " " }).split(whereSeparator: { !$0.isNumber }).first.flatMap({ Int($0) }) {
+            language = major >= 6 ? "6" : "5"
+        }
+        if case .list(let modes)? = package["swiftLanguageModes"] ?? package["swiftLanguageVersions"],
+           let newest = modes.compactMap(Self.languageMode).max() { language = newest }
         for product in list(package["products"], "products") {
             guard case .call(_, let arguments) = product, let name = arguments["name"]?.string else { continue }
             products[name] = strings(arguments["targets"], "targets of \(name)")
@@ -53,15 +68,45 @@ public struct PackageManifest {
                 notUnderstood.append("a target")
                 continue
             }
-            var resources: [String] = []
+            var resources: [String] = [], copies: [String] = []
             for resource in list(a["resources"], "resources of \(name)") {
-                if case .call(_, let r) = resource, let path = r.unnamed.first?.string { resources.append(path) }
+                if case .call(let rule, let r) = resource, let path = r.unnamed.first?.string {
+                    resources.append(path)
+                    if rule != "process" { copies.append(path) }
+                }
             }
-            targets.append(Target(kind: kind, name: name, path: a["path"]?.string,
+            var target = Target(kind: kind, name: name, path: a["path"]?.string,
                                   sources: strings(a["sources"], "sources of \(name)"),
                                   exclude: strings(a["exclude"], "exclusions of \(name)"),
-                                  resources: resources, dependencies: dependencies(a["dependencies"], of: name)))
+                                  resources: resources, dependencies: dependencies(a["dependencies"], of: name))
+            target.copies = copies
+            target.headers = a["publicHeadersPath"]?.string
+            target.url = a["url"]?.string
+            for key in ["swiftSettings", "cSettings", "cxxSettings", "linkerSettings"] {
+                for setting in list(a[key], "\(key) of \(name)") {
+                    if case .call(let kind, let values) = setting { target.options.add(kind, values, from: key) }
+                }
+            }
+            targets.append(target)
         }
+    }
+
+    /// Turns `.v5` or "5.9" into 5.
+    fileprivate static func languageMode(_ value: ManifestReader.Value) -> String? {
+        let text: String
+        switch value {
+        case .member(let name): text = String(name.dropFirst())
+        case .text(let version): text = version
+        default: return nil
+        }
+        return ["4", "5", "6"].first { text.hasPrefix($0) }
+    }
+
+    /// Whether a condition such as `.when(platforms: [.iOS], configuration: .release)` is true for an iPhone app.
+    fileprivate static func applies(_ condition: ManifestReader.Value?) -> Bool {
+        guard case .call("when", let c)? = condition else { return true }
+        if case .list(let platforms)? = c["platforms"] ?? c.unnamed.first, !platforms.contains(.member("iOS")) { return false }
+        return c["configuration"].map { $0 == .member("release") } ?? true
     }
 
     private static func source(_ a: ManifestReader.Arguments) -> Source? {
@@ -88,8 +133,7 @@ public struct PackageManifest {
                 continue
             }
             // A dependency can be limited to other systems, such as .when(platforms: [.linux]).
-            if case .call("when", let condition)? = d["condition"], case .list(let platforms)? = condition["platforms"],
-               !platforms.contains(.member("iOS")) { continue }
+            guard Self.applies(d["condition"]) else { continue }
             result.append(Dependency(name: name, package: d["package"]?.string))
         }
         return result
@@ -105,6 +149,39 @@ public struct PackageManifest {
 
     private mutating func strings(_ value: ManifestReader.Value?, _ what: String) -> [String] {
         list(value, what).compactMap(\.string)
+    }
+}
+
+/// Settings that a package gives the compiler and linker.
+public struct CompileOptions: Codable, Equatable {
+    public var swiftDefines: [String] = []
+    public var upcomingFeatures: [String] = []
+    public var experimentalFeatures: [String] = []
+    /// Overrides the package's own Swift version.
+    public var language: String?
+    public var clangDefines: [String] = []
+    /// Folders relative to the target.
+    public var headerFolders: [String] = []
+    public var frameworks: [String] = []
+    public var libraries: [String] = []
+
+    public init() {}
+
+    mutating func add(_ kind: String, _ a: ManifestReader.Arguments, from list: String) {
+        let condition = a.all.map(\.value).first { if case .call("when", _) = $0 { return true } else { return false } }
+        guard PackageManifest.applies(condition), let first = a.unnamed.first else { return }
+        if kind == "swiftLanguageMode" || kind == "swiftLanguageVersion" { language = PackageManifest.languageMode(first) }
+        guard let value = first.string else { return }
+        switch kind {
+        case "define" where list == "swiftSettings": swiftDefines.append(value)
+        case "define": clangDefines.append(a["to"]?.string.map { "\(value)=\($0)" } ?? value)
+        case "headerSearchPath": headerFolders.append(value)
+        case "enableUpcomingFeature": upcomingFeatures.append(value)
+        case "enableExperimentalFeature": experimentalFeatures.append(value)
+        case "linkedFramework": frameworks.append(value)
+        case "linkedLibrary": libraries.append(value)
+        default: break
+        }
     }
 }
 

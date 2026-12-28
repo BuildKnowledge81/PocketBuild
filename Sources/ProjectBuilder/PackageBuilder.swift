@@ -1,0 +1,209 @@
+import Foundation
+import ProjectImporter
+
+/// What has been built so far, and how later parts of the app find it.
+struct Products {
+    var objects: [String] = []
+    var hasCPlusPlus = false
+    /// Frameworks that go inside the app.
+    var embedded: [URL] = []
+    var libraryFolders: [String] = []
+    var frameworkFolders: [String] = []
+    private var libraries: [PrebuiltLibrary] = []
+    private var systemLibraries: [String] = []
+    private var swiftFolders: [String] = []
+    private var headerFolders: [String] = []
+    private var moduleMaps: [String] = []
+
+    mutating func add(_ library: PrebuiltLibrary) {
+        guard !libraries.contains(where: { $0.file == library.file }) else { return }
+        libraries.append(library)
+        if library.isFramework {
+            let folder = library.file.deletingLastPathComponent().path
+            if !frameworkFolders.contains(folder) { frameworkFolders.append(folder) }
+            if library.isDynamic { embedded.append(library.file) }
+        } else if let headers = library.headers {
+            addHeaders(headers, moduleMap: headers.appendingPathComponent("module.modulemap"))
+        }
+    }
+
+    mutating func addSwift(folder: URL) { if !swiftFolders.contains(folder.path) { swiftFolders.append(folder.path) } }
+
+    mutating func addHeaders(_ folder: URL, moduleMap: URL) {
+        if !headerFolders.contains(folder.path) { headerFolders.append(folder.path) }
+        if FileManager.default.fileExists(atPath: moduleMap.path) { moduleMaps.append(moduleMap.path) }
+    }
+
+    mutating func link(_ options: CompileOptions) {
+        for name in options.frameworks { systemLibraries += ["-framework", name] }
+        for name in options.libraries { systemLibraries.append("-l" + name) }
+    }
+
+    var headerArguments: [String] {
+        headerFolders.flatMap { ["-I", $0] } + frameworkFolders.map { "-F" + $0 } + moduleMaps.map { "-fmodule-map-file=" + $0 }
+    }
+
+    var swiftArguments: [String] {
+        (swiftFolders + headerFolders).flatMap { ["-I", $0] } + frameworkFolders.flatMap { ["-F", $0] }
+            + moduleMaps.flatMap { ["-Xcc", "-fmodule-map-file=" + $0] }
+    }
+
+    var linkerArguments: [String] {
+        libraryFolders.map { "-L" + $0 } + frameworkFolders.map { "-F" + $0 }
+            + libraries.flatMap { $0.isFramework ? ["-framework", $0.file.deletingPathExtension().lastPathComponent] : [$0.file.path] }
+            + systemLibraries + (hasCPlusPlus ? ["-lc++"] : [])
+    }
+}
+
+extension ProjectBuilder {
+    /// Compiles one module of a package, so that the modules after it and the app can use it.
+    func build(_ module: PackageModule, number: Int, minimumOS: String, url: (String) -> URL, scratch: URL,
+               products: inout Products, log: @escaping (String) -> Void) throws {
+        if let library = module.library { return products.add(try PrebuiltLibrary(url(library))) }
+        let files = FileManager.default, modules = scratch.appendingPathComponent("Modules")
+        let folder = scratch.appendingPathComponent("Packages/\(number)")
+        try files.createDirectory(at: modules, withIntermediateDirectories: true)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        products.link(module.options)
+        products.addSwift(folder: modules)
+
+        guard module.swiftFiles.isEmpty else {
+            var sources = module.swiftFiles.map { url($0).path }
+            for (index, path) in module.swiftFiles.enumerated() {
+                guard let data = try? Data(contentsOf: url(path)) else { throw ImportError("Can't read \(path)") }
+                guard let text = BuildPlan.prepared(String(decoding: data, as: UTF8.self)) else { continue }
+                let copy = folder.appendingPathComponent("\(index)/\(url(path).lastPathComponent)")
+                try files.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data(text.utf8).write(to: copy)
+                sources[index] = copy.path
+            }
+            if !module.resources.isEmpty {
+                let file = folder.appendingPathComponent("PocketBuildBundle.swift")
+                try Data(Self.bundleSource(module.bundle).utf8).write(to: file)
+                sources.append(file.path)
+            }
+            let options = module.options, object = folder.appendingPathComponent("module.o").path
+            var extra = products.swiftArguments + [
+                "-emit-module-path", modules.appendingPathComponent(module.name + ".swiftmodule").path,
+                "-package-name", module.package.lowercased(), "-D", "SWIFT_PACKAGE", "-suppress-warnings",
+            ]
+            for name in options.swiftDefines { extra += ["-D", name] }
+            for name in options.upcomingFeatures { extra += ["-enable-upcoming-feature", name] }
+            for name in options.experimentalFeatures { extra += ["-enable-experimental-feature", name] }
+            let arguments = swiftArguments(module: module.name, language: Self.languageMode(module.language), files: sources,
+                                           minimumOS: minimumOS, object: object, extra: extra)
+            guard engine.swift(arguments, log: log) else { throw ImportError("The package \(module.name) didn't compile") }
+            products.objects.append(object)
+            return
+        }
+
+        if let path = module.headers {
+            let headers = url(path)
+            var map = headers.appendingPathComponent("module.modulemap")
+            if !files.fileExists(atPath: map.path) {
+                map = folder.appendingPathComponent("module.modulemap")
+                try Data(Self.moduleMap(name: module.name, headers: headers).utf8).write(to: map)
+            }
+            products.addHeaders(headers, moduleMap: map)
+        }
+        // Everything in a package may include files from its own folder.
+        var extra = products.headerArguments + ["-I", url(module.folder).path, "-DSWIFT_PACKAGE=1", "-w"]
+        for path in module.options.headerFolders { extra += ["-I", url(module.folder).appendingPathComponent(path).standardizedFileURL.path] }
+        extra += module.options.clangDefines.map { "-D" + $0 }
+        for (index, path) in module.clangFiles.enumerated() {
+            let file = url(path), object = folder.appendingPathComponent("\(index).o").path
+            guard engine.clang(clangArguments(file, minimumOS: minimumOS, object: object, arc: true, extra: extra), log: log) else {
+                throw ImportError("\(file.lastPathComponent) in the package \(module.name) didn't compile")
+            }
+            products.objects.append(object)
+            products.hasCPlusPlus = products.hasCPlusPlus || Self.isCPlusPlus(file)
+        }
+    }
+
+    /// Lets a package find its own resources, like the file Xcode adds.
+    static func bundleSource(_ bundle: String) -> String {
+        """
+        import class Foundation.Bundle
+
+        extension Foundation.Bundle {
+            static let module: Bundle = {
+                guard let url = Bundle.main.resourceURL?.appendingPathComponent(\(String(reflecting: bundle))), let bundle = Bundle(url: url) else {
+                    fatalError("The app is missing " + \(String(reflecting: bundle)))
+                }
+                return bundle
+            }()
+        }
+
+        """
+    }
+
+    /// Describes a C module to Swift, using the header with the module's name if there is one.
+    static func moduleMap(name: String, headers: URL) -> String {
+        let choices = ["\(name).h", "\(name)/\(name).h"].map { headers.appendingPathComponent($0) }
+        let main = choices.first { FileManager.default.fileExists(atPath: $0.path) }
+        let umbrella = main.map { "umbrella header \"\($0.path)\"" } ?? "umbrella \"\(headers.path)\""
+        return "module \(name) {\n    \(umbrella)\n    export *\n}\n"
+    }
+
+    static func isCPlusPlus(_ file: URL) -> Bool { ["mm", "cc", "cpp", "cxx"].contains(file.pathExtension.lowercased()) }
+
+    /// The same settings that Xcode's compiler works out for each kind of file.
+    func clangArguments(_ file: URL, minimumOS: String, object: String, arc: Bool, extra: [String]) -> [String] {
+        let type = file.pathExtension.lowercased(), isObjectiveC = type == "m" || type == "mm", isCPlusPlus = Self.isCPlusPlus(file)
+        let headers = sdk.appendingPathComponent("usr/include").path
+        var arguments = [
+            "-triple", "arm64-apple-ios\(minimumOS)", "-emit-obj", "-mrelocation-model", "pic", "-pic-level", "2",
+            "-mframe-pointer=non-leaf", "-target-cpu", "apple-a12", "-target-abi", "darwinpcs", "-funwind-tables=1",
+            "-Os", "-Werror=implicit-function-declaration", "-ferror-limit", "10", "-fblocks", "-fencode-extended-block-signature",
+            "-stack-protector", "1", "-fmax-type-align=16", "-fgnuc-version=4.2.1", "-fdefine-target-os-macros",
+            "-fregister-global-dtors-with-atexit", "-vectorize-loops", "-vectorize-slp", "-isysroot", sdk.path,
+        ]
+        if isObjectiveC {
+            arguments += ["-fobjc-runtime=ios-\(minimumOS)", "-fobjc-exceptions", "-fexceptions"]
+            if arc { arguments.append("-fobjc-arc") }
+        }
+        if isCPlusPlus {
+            arguments += ["-std=gnu++17", "-fcxx-exceptions", "-fexceptions", "-fdeprecated-macro"]
+            if isObjectiveC && arc { arguments += ["-fobjc-arc-cxxlib=libc++", "-fobjc-arc-exceptions"] }
+        }
+        // The bundled SDK has no headers, so files that work with it declare everything themselves.
+        if FileManager.default.fileExists(atPath: headers) {
+            if isCPlusPlus { arguments += ["-internal-isystem", headers + "/c++/v1"] }
+            arguments += ["-internal-isystem", swiftResources.appendingPathComponent("clang/include").path, "-internal-externc-isystem", headers]
+            // Modules also tell the linker which of Apple's frameworks a file uses.
+            if !isCPlusPlus {
+                arguments += ["-fmodules", "-fimplicit-module-maps", "-fmodules-cache-path=" + moduleCache.appendingPathComponent("clang").path]
+            }
+        } else { arguments.append("-ffreestanding") }
+        let language = (isObjectiveC ? "objective-" : "") + (isCPlusPlus ? "c++" : "c")
+        return arguments + extra + ["-main-file-name", file.lastPathComponent, "-o", object, "-x", language, file.path]
+    }
+
+    /// Splits a build setting into its parts. Quotes keep spaces.
+    static func words(_ text: String) -> [String] {
+        var result: [String] = [], current = "", quote: Character?, isEscaped = false, hasWord = false
+        for c in text {
+            if isEscaped { current.append(c); isEscaped = false; hasWord = true; continue }
+            if c == "\\" { isEscaped = true; continue }
+            if let open = quote { if c == open { quote = nil } else { current.append(c) }; continue }
+            if c == "\"" || c == "'" { quote = c; hasWord = true; continue }
+            if c.isWhitespace {
+                if hasWord { result.append(current) }
+                current = ""
+                hasWord = false
+            } else { current.append(c); hasWord = true }
+        }
+        if hasWord { result.append(current) }
+        return result
+    }
+
+    /// The parts of a project's linker flags that make sense here: libraries and frameworks.
+    static func linkerFlags(_ text: String) -> [String] {
+        var result: [String] = [], rest = words(text)[...]
+        while let flag = rest.popFirst() {
+            if ["-framework", "-weak_framework"].contains(flag), let name = rest.popFirst() { result += [flag, name] }
+            if flag.hasPrefix("-l") || flag == "-ObjC" { result.append(flag) }
+        }
+        return result
+    }
+}

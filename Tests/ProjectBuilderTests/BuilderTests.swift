@@ -153,8 +153,109 @@ final class BuilderTests: XCTestCase {
         XCTAssertTrue(log.contains("FAILED: The Swift code didn't compile"), log)
     }
 
-    func testFrameworkFlags() {
-        XCTAssertEqual(ProjectBuilder.frameworks(in: "-framework UIKit -ObjC -framework MapKit -framework"), ["UIKit", "MapKit"])
+    func testLinkerFlags() {
+        XCTAssertEqual(ProjectBuilder.linkerFlags("-framework UIKit -ObjC -lz -Xlinker x -weak_framework MapKit -framework"),
+                       ["-framework", "UIKit", "-ObjC", "-lz", "-weak_framework", "MapKit"])
+        XCTAssertEqual(ProjectBuilder.words(#"a "b c" d\ e ''"#), ["a", "b c", "d e", ""])
+    }
+
+    /// An app that uses a package with every kind of code, a library that's already compiled, and a bridging header.
+    func testBuildsPackages() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let engine = environment["BUILD_ENGINE"], environment["SWIFT_FRONTEND"] != nil, let library = environment["SWIFT_LIBRARY"] else {
+            throw XCTSkip("The Swift compiler isn't set up")
+        }
+        let folder = self.folder!, files = FileManager.default, stdlib = URL(fileURLWithPath: library)
+        try files.removeItem(at: folder.appendingPathComponent("Hello"))
+        try files.copyItem(at: repo.appendingPathComponent("Examples/HelloSwift"), to: folder.appendingPathComponent("Hello"))
+        func write(_ path: String, _ text: String) throws {
+            let file = folder.appendingPathComponent(path)
+            try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: file)
+        }
+        let projectFile = "Hello/HelloSwift.xcodeproj/project.pbxproj"
+        var project = try String(contentsOf: folder.appendingPathComponent(projectFile), encoding: .utf8)
+        for (old, new) in [
+            ("dependencies = ();", "dependencies = (); packageProductDependencies = (KIT, );"),
+            ("SWIFT_VERSION = 5.0;", #"SWIFT_VERSION = 5.0; SWIFT_OBJC_BRIDGING_HEADER = "Bridge/Bridge.h"; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) EXTRA";"#),
+            ("objects = {", "objects = { KIT = { isa = XCSwiftPackageProductDependency; productName = Kit; };"),
+        ] {
+            XCTAssertEqual(project.components(separatedBy: old).count, 2, old)
+            project = project.replacingOccurrences(of: old, with: new)
+        }
+        try write(projectFile, project)
+        try write("Hello/Kit/Package.swift", """
+        // swift-tools-version:5.9
+        import PackageDescription
+        let package = Package(name: "Kit", products: [.library(name: "Kit", targets: ["Kit"])], targets: [
+            .target(name: "Kit", dependencies: ["c-math", "Objects", "Ready"], swiftSettings: [.define("ON_PHONE", .when(platforms: [.iOS])), .define("ON_LINUX", .when(platforms: [.linux]))]),
+            .target(name: "c-math", cSettings: [.define("EXTRA", to: "2"), .headerSearchPath("private")]),
+            .target(name: "Objects", dependencies: ["c-math"]),
+            .binaryTarget(name: "Ready", path: "Ready.xcframework"),
+        ])
+        """)
+        try write("Hello/Kit/Sources/Kit/Kit.swift", """
+        import c_math
+        import Objects
+        import Ready
+        #if !ON_PHONE || ON_LINUX || !SWIFT_PACKAGE
+        #error("Wrong settings")
+        #endif
+        public struct Kit {
+            public init() {}
+            public func total() -> Int32 { math_add(1, 2) + objects_count() + ready_number() }
+        }
+        """)
+        try write("Hello/Kit/Sources/c-math/include/math_add.h", "#pragma once\n#ifdef __cplusplus\nextern \"C\"\n#endif\nint math_add(int a, int b);\n")
+        try write("Hello/Kit/Sources/c-math/private/secret.h", "#define SECRET 1\n")
+        try write("Hello/Kit/Sources/c-math/add.cpp", "#include \"math_add.h\"\n#include \"secret.h\"\ntemplate <class T> T sum(T a, T b) { return a + b * EXTRA * SECRET; }\nint math_add(int a, int b) { return sum(a, b); }\n")
+        try write("Hello/Kit/Sources/Objects/include/Objects.h", "int objects_count(void);\n__attribute__((objc_root_class)) @interface Counter\n+ (int)count;\n@end\n")
+        try write("Hello/Kit/Sources/Objects/Counter.m", "#import \"Objects.h\"\n#import <math_add.h>\n@implementation Counter\n+ (int)count { return math_add(1, 1); }\n@end\nint objects_count(void) { return [Counter count]; }\n")
+        try write("Hello/Bridge/Bridge.h", "#include \"Nearby.h\"\n")
+        try write("Hello/Elsewhere/Nearby.h", "static inline int bridged(void) { return 7; }\n")
+        let message = try String(contentsOf: folder.appendingPathComponent("Hello/HelloSwift/Message.swift"), encoding: .utf8)
+        try write("Hello/HelloSwift/Message.swift", "import Kit\n#if !EXTRA\n#error(\"Missing setting\")\n#endif\n"
+            + message.replacingOccurrences(of: "buffer[i] = 0", with: "buffer[i] = CChar(truncatingIfNeeded: Kit().total() + bridged())"))
+
+        let sdk = folder.appendingPathComponent("SDK")
+        try files.copyItem(at: miniSDK, to: sdk)
+        try files.copyItem(at: stdlib.appendingPathComponent("lib"), to: sdk.appendingPathComponent("usr/lib/swift"))
+        // Enough for the linker to make a program that never runs.
+        for (name, symbols) in [("libc++", "___gxx_personality_v0"), ("libobjc", "__objc_empty_cache, _objc_msgSend, ___objc_personality_v0, _sel_registerName, _objc_getClass, _objc_registerClassPair, _class_addMethod, _objc_allocateClassPair")] {
+            let file = sdk.appendingPathComponent("usr/lib/\(name).tbd")
+            try? files.removeItem(at: file)
+            try Data("--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-ios ]\ninstall-name: '/usr/lib/\(name).dylib'\nexports:\n  - targets: [ arm64-ios ]\n    symbols: [ \(symbols) ]\n...\n".utf8).write(to: file)
+        }
+        let builder = ProjectBuilder(engine: try BuildEngine(library: URL(fileURLWithPath: engine)), sdk: sdk,
+                                     swiftResources: stdlib.appendingPathComponent("resources"), moduleCache: folder.appendingPathComponent("cache"))
+        // The linker accepts a single object file in place of a library.
+        try write("ready.c", "int ready_number(void) { return 4; }")
+        try write("Hello/Kit/Ready.xcframework/ios-arm64/Headers/ready.h", "int ready_number(void);\n")
+        try write("Hello/Kit/Ready.xcframework/ios-arm64/Headers/module.modulemap", "module Ready { header \"ready.h\" export * }\n")
+        try write("Hello/Kit/Ready.xcframework/Info.plist", String(decoding: PropertyListSerialization.data(fromPropertyList: ["AvailableLibraries": [
+            ["LibraryIdentifier": "ios-arm64_x86_64-simulator", "LibraryPath": "libready.a", "SupportedPlatform": "ios", "SupportedPlatformVariant": "simulator", "SupportedArchitectures": ["arm64"]],
+            ["LibraryIdentifier": "ios-arm64", "LibraryPath": "libready.a", "HeadersPath": "Headers", "SupportedPlatform": "ios", "SupportedArchitectures": ["arm64"]],
+        ]], format: .xml, options: 0), as: UTF8.self))
+        XCTAssertTrue(builder.engine.clang(builder.clangArguments(folder.appendingPathComponent("ready.c"), minimumOS: "17.0",
+            object: folder.appendingPathComponent("Hello/Kit/Ready.xcframework/ios-arm64/libready.a").path, arc: true, extra: [])) { print($0) })
+
+        final class Text: @unchecked Sendable { var value = "" }
+        func build() throws -> String {
+            let text = Text()
+            do {
+                try builder.build(try plan(), importedFolder: folder, scratch: folder.appendingPathComponent("scratch"),
+                                  output: folder.appendingPathComponent("Hello.ipa")) { text.value += $0 }
+            } catch { text.value += "FAILED: \(error)" }
+            return text.value
+        }
+        var log = try build()
+        XCTAssertTrue(log.contains("Done in"), log)
+        for name in ["c_math", "Objects", "Ready", "Kit"] { XCTAssertTrue(log.contains("Package \(name) ("), log) }
+
+        try write("Hello/Kit/Sources/Kit/Kit.swift", "public func broken() -> Int { \"text\" }")
+        log = try build()
+        XCTAssertTrue(log.contains("Hello/Kit/Sources/Kit/Kit.swift:1:31: error"), log)
+        XCTAssertTrue(log.contains("FAILED: The package Kit didn't compile"), log)
     }
 
     /// Needs the engine built for this computer: see Engine/build-local.sh.

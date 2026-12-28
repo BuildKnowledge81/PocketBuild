@@ -33,13 +33,18 @@ public struct BuildPlan: Codable {
     public var packages: [String] = []
     /// Package modules that came with the project, in the order they need compiling.
     public var packageModules: [PackageModule] = []
+    /// Libraries and frameworks that the project links itself: linker arguments, and paths of ones in the project.
+    public var linkerArguments: [String] = []
+    public var libraries: [String] = []
+    /// Folders in the project with headers, because Xcode finds a project's headers wherever they are.
+    public var headerFolders: [String] = []
     public var issues: [Issue] = []
     /// Xcode's build settings, used to fill in Info.plist. Left out of the JSON because it's long.
     public var settings: [String: String] = [:]
 
     private enum CodingKeys: String, CodingKey {
         case project, target, bundleID, minimumOS, swiftVersion, swiftFiles, clangFiles, resources
-        case infoPlist, entitlements, imports, macros, packageProducts, packages, packageModules, issues
+        case infoPlist, entitlements, imports, macros, packageProducts, packages, packageModules, linkerArguments, libraries, headerFolders, issues
     }
 
     /// The app's asset catalogs, converted.
@@ -85,6 +90,22 @@ public enum ProjectImporter {
         }
         guard !apps.isEmpty else { throw ImportError("\(project.name) has no iPhone app in it") }
         return apps.map { plan($0, in: project, importedFolder: importedFolder) }
+    }
+
+    private static func headerFolders(in folder: URL, depth: Int = 0) -> [URL] {
+        guard depth < 10 else { return [] }
+        let skip: Set<String> = ["Pods", "Carthage", "node_modules", "DerivedData", "SourcePackages", "build"]
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted()
+        guard depth == 0 || !names.contains("Package.swift") else { return [] }
+        var found = names.contains { $0.hasSuffix(".h") || $0.hasSuffix(".hpp") } ? [folder] : []
+        for name in names where !name.hasPrefix(".") && !skip.contains(name) && !name.contains(".xc") && !name.hasSuffix(".framework") {
+            let url = folder.appendingPathComponent(name)
+            // Links could lead back to a folder that was already searched.
+            if (try? FileManager.default.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType == .typeDirectory {
+                found += headerFolders(in: url, depth: depth + 1)
+            }
+        }
+        return found
     }
 
     private static func plan(_ target: XcodeProject.Target, in project: XcodeProject, importedFolder: URL) -> BuildPlan {
@@ -177,9 +198,6 @@ public enum ProjectImporter {
             if !resolved.problems.isEmpty {
                 add(.blocked, "Packages that can't be built", list(resolved.problems, limit: 3) + ".")
             }
-            if !resolved.modules.isEmpty {
-                add(.blocked, "Swift packages", "Found in the project, but can't be compiled yet: \(list(resolved.modules.map(\.name))).")
-            }
         }
         let podfile = exists(project.root.appendingPathComponent("Podfile"))
         if podfile { add(.blocked, "CocoaPods", "This project uses a Podfile, which isn't supported.") }
@@ -195,9 +213,9 @@ public enum ProjectImporter {
         if macros.contains("#Preview") {
             add(.note, "Previews left out", "#Preview is only used inside Xcode.")
         }
-        let needed = plan.macros.filter { $0 != "#Preview" }
+        let needed = plan.macros.filter { !["#Preview", "@Observable", "@Entry"].contains($0) }
         if !needed.isEmpty {
-            add(.risky, "Swift macros", "Uses \(list(needed)). Macros on the phone are unproven.")
+            add(.risky, "Swift macros", "Uses \(list(needed)). PocketBuild may not have these macros yet.")
         }
         if let problems = try? plan.assets(importedFolder: importedFolder, includingIcon: false).problems, !problems.isEmpty {
             add(.note, "Images and colors", "Some will look different: \(list(problems)).")
@@ -212,14 +230,32 @@ public enum ProjectImporter {
         for phase in phases where phase["isa"]?.string == "PBXFrameworksBuildPhase" {
             for file in phase["files"]?.strings ?? [] {
                 guard let ref = project.objects[file]?["fileRef"]?.string,
-                      project.objects[ref]?["sourceTree"]?.string != "BUILT_PRODUCTS_DIR",
-                      let url = project.url(for: ref), !url.path.hasPrefix("/System/") else { continue }
-                if ["framework", "xcframework", "a"].contains(url.pathExtension) { frameworkNames.append(url.lastPathComponent) }
+                      let path = project.objects[ref]?["path"]?.string else { continue }
+                let tree = project.objects[ref]?["sourceTree"]?.string, item = URL(fileURLWithPath: path)
+                let name = item.deletingPathExtension().lastPathComponent
+                if ["SDKROOT", "DEVELOPER_DIR"].contains(tree) || path.hasPrefix("System/Library/") || path.hasPrefix("usr/lib/") {
+                    if item.pathExtension == "framework" { plan.linkerArguments += ["-framework", name] }
+                    if ["tbd", "dylib"].contains(item.pathExtension), name.hasPrefix("lib") { plan.linkerArguments.append("-l" + name.dropFirst(3)) }
+                } else if tree != "BUILT_PRODUCTS_DIR", let url = project.url(for: ref), ["framework", "xcframework", "a"].contains(url.pathExtension) {
+                    frameworkNames.append(url.lastPathComponent)
+                    if exists(url) { plan.libraries.append(relative(url)) } else {
+                        add(.blocked, "Missing library", "\(url.lastPathComponent) isn't in the zip.")
+                    }
+                }
             }
         }
         if !frameworkNames.isEmpty {
             add(.risky, "Prebuilt libraries", "Must include an iPhone version: \(list(frameworkNames)).")
         }
+        let bridge = setting(settings, file: "SWIFT_OBJC_BRIDGING_HEADER")
+        if let bridge, !plan.swiftFiles.isEmpty, !exists(bridge) {
+            add(.blocked, "Missing bridging header", "\(relative(bridge)) isn't in the zip.")
+        }
+        if !plan.clangFiles.isEmpty || bridge != nil {
+            plan.headerFolders = headerFolders(in: project.root).map(relative)
+        }
+        let assembly = plan.clangFiles.filter { $0.lowercased().hasSuffix(".s") }
+        if !assembly.isEmpty { add(.blocked, "Assembly code", "Can't be compiled yet: \(list(assembly)).") }
         let scripts = phases.filter { $0["isa"]?.string == "PBXShellScriptBuildPhase" }
             .map { $0["name"]?.string ?? "Run Script" }
         if !scripts.isEmpty {

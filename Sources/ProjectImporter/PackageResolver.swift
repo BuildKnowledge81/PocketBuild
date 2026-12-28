@@ -10,6 +10,16 @@ public struct PackageModule: Codable, Equatable {
     public var resources: [String] = []
     /// Modules that must be compiled before this one.
     public var dependencies: [String] = []
+    /// The folder with the public headers of a C module.
+    public var headers: String?
+    /// The folder that `options.headerFolders` are inside.
+    public var folder = ""
+    public var language = "5"
+    public var options = CompileOptions()
+    /// The folder in the app that holds this module's resources.
+    public var bundle = ""
+    /// A library that is already compiled, as an `.xcframework`.
+    public var library: String?
 }
 
 /// Works out which modules an app needs from the packages that came with its project.
@@ -26,6 +36,7 @@ struct PackageResolver {
     private let base: String
     private var packages: [Package] = []
     private var visited: Set<String> = []
+    private var unreadable: [String] = []
 
     init(products: [String], importedFolder: URL) {
         base = importedFolder.standardizedFileURL.resolvingSymlinksInPath().path
@@ -36,10 +47,12 @@ struct PackageResolver {
                 let manifest = try PackageManifest(source: String(decoding: data, as: UTF8.self))
                 packages.append(Package(name: manifest.name, folder: folder, manifest: manifest))
             } catch {
-                problems.append("\(folder.lastPathComponent): its Package.swift can't be read")
+                unreadable.append(folder.lastPathComponent)
             }
         }
         for product in products { addProduct(product) }
+        // Only matters if something the app needs could be in there.
+        if !missing.isEmpty { for name in unreadable { report("\(name): its Package.swift can't be read") } }
     }
 
     private static func findPackages(in folder: URL, depth: Int = 0) -> [URL] {
@@ -71,10 +84,10 @@ struct PackageResolver {
         case .target, .executableTarget: break
         case .macro: report("\(name) is a macro, which has to run while compiling"); return
         case .plugin: report("\(name) is a build plugin, which has to run while compiling"); return
-        case .binaryTarget: report("\(name) is already compiled, and that isn't supported yet"); return
+        case .binaryTarget: addLibrary(target, in: package); return
         case .systemLibrary, .testTarget: report("\(name) is a kind of package that isn't supported yet"); return
         }
-        for part in package.manifest.notUnderstood where part.hasSuffix(" of \(name)") || part.hasPrefix("changes to") {
+        for part in package.manifest.notUnderstood where part.hasSuffix(" of \(name)") && !part.contains("Settings of ") || part == "changes to targets" {
             report("\(package.name): can't fully read the \(part)")
         }
         for dependency in target.dependencies {
@@ -90,10 +103,33 @@ struct PackageResolver {
         }
         var module = PackageModule(name: Self.moduleName(name), package: package.name)
         module.dependencies = target.dependencies.flatMap { moduleNames(for: $0, in: package) }
+        module.folder = relative(folder)
+        module.language = target.options.language ?? package.manifest.language
+        module.options = target.options
+        module.bundle = "\(package.name)_\(name).bundle"
         collect(target, in: folder, into: &module)
-        if module.swiftFiles.isEmpty && module.clangFiles.isEmpty { report("\(package.name): \(name) has no code in it") }
+        if module.swiftFiles.isEmpty {
+            let headers = folder.appendingPathComponent(target.headers ?? "include").standardizedFileURL.resolvingSymlinksInPath()
+            if isInside(headers, base), FileManager.default.fileExists(atPath: headers.path) { module.headers = relative(headers) }
+        }
+        if !module.swiftFiles.isEmpty && !module.clangFiles.isEmpty { report("\(package.name): \(name) mixes Swift with other languages") }
+        if module.swiftFiles.isEmpty && module.clangFiles.isEmpty && module.headers == nil { report("\(package.name): \(name) has no code in it") }
         modules.append(module)
     }
+
+    private mutating func addLibrary(_ target: PackageManifest.Target, in package: Package) {
+        guard let path = target.path else { report("\(target.name) is a library that has to be downloaded separately"); return }
+        let folder = package.folder.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath()
+        guard folder.pathExtension == "xcframework", isInside(folder, base), FileManager.default.fileExists(atPath: folder.path) else {
+            report("\(package.name): the library \(target.name) is missing or zipped")
+            return
+        }
+        var module = PackageModule(name: Self.moduleName(target.name), package: package.name)
+        module.library = relative(folder)
+        modules.append(module)
+    }
+
+    private func relative(_ url: URL) -> String { String(url.path.dropFirst(base.count + 1)) }
 
     private mutating func report(_ problem: String) {
         if !problems.contains(problem) { problems.append(problem) }
@@ -129,7 +165,7 @@ struct PackageResolver {
 
     private func collect(_ target: PackageManifest.Target, in folder: URL, into module: inout PackageModule) {
         func paths(_ names: [String]) -> [String] { names.map { folder.appendingPathComponent($0).standardizedFileURL.path } }
-        let excluded = paths(target.exclude), sources = paths(target.sources), resources = paths(target.resources)
+        let excluded = paths(target.exclude), sources = paths(target.sources), resources = paths(target.resources), copies = paths(target.copies)
         func matches(_ url: URL, _ list: [String]) -> Bool { list.contains { isInside(url, $0) } }
 
         var pending = [folder]
@@ -139,8 +175,11 @@ struct PackageResolver {
                 let url = current.appendingPathComponent(name)
                 guard !matches(url, excluded) else { continue }
                 let type = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType
-                let path = String(url.path.dropFirst(base.count + 1)), ext = url.pathExtension.lowercased()
-                if resources.contains(url.path) || ["xcassets", "xcstrings"].contains(ext) {
+                let path = relative(url), ext = url.pathExtension.lowercased()
+                let isCopy = copies.contains(url.path)
+                // The files in a processed folder are placed one by one, but some folders are really a single item.
+                if isCopy || ["xcassets", "xcstrings"].contains(ext)
+                    || matches(url, resources) && (type == .typeRegular || ["bundle", "xcdatamodeld", "scnassets"].contains(ext)) {
                     module.resources.append(path)
                 } else if type == .typeDirectory {
                     pending.append(url)

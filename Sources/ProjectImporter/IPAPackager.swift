@@ -10,7 +10,8 @@ public enum IPAPackager {
 
     /// Returns the resources that were left out because they need converting first.
     @discardableResult
-    public static func package(_ plan: BuildPlan, importedFolder: URL, executable: URL, to output: URL) throws -> [String] {
+    public static func package(_ plan: BuildPlan, importedFolder: URL, executable: URL,
+                               frameworks: [URL] = [], to output: URL) throws -> [String] {
         guard let program = try? Data(contentsOf: executable) else { throw ImportError("Can't read the compiled program") }
         try checkProgram(program)
         let assets = try plan.assets(importedFolder: importedFolder)
@@ -36,19 +37,30 @@ public enum IPAPackager {
         for file in assets.files { try add(file.path, file.data) }
 
         var skipped: [String] = []
-        for resource in plan.resources where !resource.hasSuffix(".xcassets") {
+        func add(resource: String, in folder: String = "") throws {
             let file = resource.hasPrefix("/") ? URL(fileURLWithPath: resource) : importedFolder.appendingPathComponent(resource)
-            if needsConversion.contains(file.pathExtension.lowercased()) { skipped.append(resource); continue }
+            if needsConversion.contains(file.pathExtension.lowercased()) { skipped.append(resource); return }
             if file.pathExtension == "xcstrings" {
                 let table = file.deletingPathExtension().lastPathComponent
-                for converted in try StringCatalog.convert(Data(contentsOf: file), table: table) { try add(converted.path, converted.data) }
-                continue
+                for converted in try StringCatalog.convert(Data(contentsOf: file), table: table) { try add(folder + converted.path, converted.data) }
+                return
             }
             // Resources go at the top level, except translations, which keep their language folder.
             let language = file.deletingLastPathComponent().lastPathComponent
             let place = language.hasSuffix(".lproj") ? "\(language)/\(file.lastPathComponent)" : file.lastPathComponent
-            try copy(file, as: place, add: { try add($0, $1) })
+            try copy(file, as: folder + place, add: { try add($0, $1) })
         }
+        for resource in plan.resources where !resource.hasSuffix(".xcassets") { try add(resource: resource) }
+        // Each package keeps its resources in its own bundle.
+        for module in plan.packageModules where !module.resources.isEmpty {
+            let info = ["CFBundleIdentifier": module.bundle.dropLast(7).map { $0.isASCII && ($0.isLetter || $0.isNumber) ? String($0) : "-" }.joined() + ".resources",
+                        "CFBundlePackageType": "BNDL", "CFBundleInfoDictionaryVersion": "6.0"]
+            try add(module.bundle + "/Info.plist", PropertyListSerialization.data(fromPropertyList: info, format: .binary, options: 0))
+            let catalogs = module.resources.filter { $0.hasSuffix(".xcassets") }.map { importedFolder.appendingPathComponent($0) }
+            for file in try AssetCatalog(catalogs: catalogs, icon: nil).files { try add("\(module.bundle)/\(file.path)", file.data) }
+            for resource in module.resources where !resource.hasSuffix(".xcassets") { try add(resource: resource, in: module.bundle + "/") }
+        }
+        for framework in frameworks { try copy(framework, as: "Frameworks/\(framework.lastPathComponent)", add: { try add($0, $1) }) }
         try zip.finish().write(to: output, options: .atomic)
         return skipped
     }

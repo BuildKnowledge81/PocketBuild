@@ -223,6 +223,26 @@ final class ImporterTests: XCTestCase {
         return (out.appendingPathComponent("Payload/Demo.app"), skipped)
     }
 
+    func testPackagesResourcesOfPackages() throws {
+        try writeProject()
+        try write("Demo/Demo/Info.plist", #"<plist version="1.0"><dict/></plist>"#)
+        try write("Kit/Web/css/style.css", "a")
+        try write("Kit/Res/en.lproj/words.strings", "b")
+        try write("Ready.framework/Ready", "c")
+        var module = PackageModule(name: "Kit", package: "Kit")
+        module.bundle = "Kit_Kit.bundle"
+        module.resources = ["Kit/Web", "Kit/Res/en.lproj/words.strings"]
+        var plan = try plan()
+        plan.packageModules = [module]
+        let file = folder.appendingPathComponent("prog"), ipa = folder.appendingPathComponent("out.ipa"), out = folder.appendingPathComponent("out")
+        try program().write(to: file)
+        try IPAPackager.package(plan, importedFolder: folder, executable: file, frameworks: [folder.appendingPathComponent("Ready.framework")], to: ipa)
+        try ZipArchive.extract(Data(contentsOf: ipa), to: out)
+        for path in ["Kit_Kit.bundle/Web/css/style.css", "Kit_Kit.bundle/en.lproj/words.strings", "Kit_Kit.bundle/Info.plist", "Frameworks/Ready.framework/Ready"] {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: out.appendingPathComponent("Payload/Demo.app/\(path)").path), path)
+        }
+    }
+
     func testPackagesAnIPA() throws {
         try writeProject()
         try write("Demo/Demo/Info.plist", """
@@ -427,7 +447,7 @@ final class ImporterTests: XCTestCase {
         let package = Package(name: "Kit", products: [.library(name: "Kit", targets: ["Kit"])],
             dependencies: [.package(path: "../Core"), .package(url: "https://example.com/net", from: "1.0.0")],
             targets: [.target(name: "Kit", dependencies: ["Kit-Help", .product(name: "Core", package: "Core"), .product(name: "Net", package: "net")],
-                              exclude: ["Old"], resources: [.process("Res")]),
+                              exclude: ["Old"], resources: [.process("Res"), .copy("Web")], swiftSettings: [.define("A"), .define("B", .when(configuration: .debug)), .enableUpcomingFeature("X")]),
                       .target(name: "Kit-Help", path: "Help"),
                       .target(name: "Escape", path: "../../../..")])
         """)
@@ -435,6 +455,8 @@ final class ImporterTests: XCTestCase {
         try write("App/Kit/Sources/Kit/Sub/B.swift")
         try write("App/Kit/Sources/Kit/Old/C.swift")
         try write("App/Kit/Sources/Kit/Res/data.json")
+        try write("App/Kit/Sources/Kit/Res/en.lproj/words.strings")
+        try write("App/Kit/Sources/Kit/Web/css/style.css")
         try write("App/Kit/Help/H.swift")
         try write("App/Core/Package.swift", #"let package = Package(name: "Core", products: [.library(name: "Core", targets: ["Core"]), .library(name: "Esc", targets: ["Esc"])], targets: [.target(name: "Core"), .target(name: "Esc", path: "../../.."), .macro(name: "M")])"#)
         try write("App/Core/Sources/Core/core.c")
@@ -445,7 +467,10 @@ final class ImporterTests: XCTestCase {
         XCTAssertEqual(r.problems, [])
         let kit = try XCTUnwrap(r.modules.last)
         XCTAssertEqual(kit.swiftFiles, ["App/Kit/Sources/Kit/A.swift", "App/Kit/Sources/Kit/Sub/B.swift"])
-        XCTAssertEqual(kit.resources, ["App/Kit/Sources/Kit/Res"])
+        XCTAssertEqual(kit.resources, ["App/Kit/Sources/Kit/Res/data.json", "App/Kit/Sources/Kit/Res/en.lproj/words.strings", "App/Kit/Sources/Kit/Web"])
+        XCTAssertEqual(kit.bundle, "Kit_Kit.bundle")
+        XCTAssertEqual(kit.options.swiftDefines, ["A"])
+        XCTAssertEqual(kit.options.upcomingFeatures, ["X"])
         XCTAssertEqual(kit.dependencies, ["Kit_Help", "Core"])
         XCTAssertEqual(r.modules[1].clangFiles, ["App/Core/Sources/Core/core.c"])
 
