@@ -11,6 +11,8 @@ struct SavedProject: Identifiable, Hashable {
 @MainActor
 final class ProjectLibrary: ObservableObject {
     @Published private(set) var projects: [SavedProject] = []
+    /// Zips put in PocketBuild's folder with the Files app, waiting to be imported.
+    @Published private(set) var waitingZips: [URL] = []
     @Published private(set) var isImporting = false
 
     nonisolated static var root: URL {
@@ -26,6 +28,9 @@ final class ProjectLibrary: ObservableObject {
             .filter { !$0.lastPathComponent.hasPrefix(".") && (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
             .map { SavedProject(folder: $0.standardizedFileURL) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        let files = (try? FileManager.default.contentsOfDirectory(at: .documentsDirectory, includingPropertiesForKeys: nil)) ?? []
+        waitingZips = files.filter { $0.pathExtension.lowercased() == "zip" }
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
     }
 
     func delete(_ project: SavedProject) throws {

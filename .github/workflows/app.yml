@@ -41,6 +41,10 @@ jobs:
             -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build > app.log 2>&1 || {
             text=$(grep -E 'error:' app.log | sort -u | head -25 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
             echo "::error title=App errors::$text"; tail -40 app.log; exit 1; }
+          for key in UIFileSharingEnabled LSSupportsOpeningDocumentsInPlace CFBundleDocumentTypes CFBundleIdentifier UILaunchScreen; do
+            plutil -extract $key xml1 -o /dev/null build/Build/Products/Release-iphoneos/PocketBuild.app/Info.plist || {
+              echo "::error title=App errors::Info.plist has no $key"; exit 1; }
+          done
           mkdir -p Payload && cp -R build/Build/Products/Release-iphoneos/PocketBuild.app Payload/
           tar czf app.tar.gz Payload
       - uses: actions/upload-artifact@v7
