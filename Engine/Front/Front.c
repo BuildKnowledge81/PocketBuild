@@ -16,7 +16,6 @@ char *strrchr(const char *, int);
 int strcmp(const char *, const char *);
 int access(const char *, int);
 int mkdir(const char *, int);
-int symlink(const char *, const char *);
 int unlink(const char *);
 int strncmp(const char *, const char *, size_t);
 int snprintf(char *, size_t, const char *, ...);
@@ -60,7 +59,8 @@ static int app_folder(char *path, size_t size) {
 /// <libavcodec/version.h> only works on a Mac. This makes a folder where each .xcframework also has a lowercase name.
 static int lowercase_names(const char *const *arguments, int count, const char *cache, char *folder, size_t size) {
     int made = 0;
-    if (snprintf(folder, size, "%s/Lowercase", cache) >= (int)size) return 0;
+    int (*symlink)(const char *, const char *) = (int (*)(const char *, const char *))dlsym(ANYWHERE, "symlink");
+    if (!symlink || snprintf(folder, size, "%s/Lowercase", cache) >= (int)size) return 0;
     for (int i = 0; i < count; i++) {
         // -F<path>/<Name>.xcframework/<kind>, in one part or two.
         const char *path = arguments[i];
