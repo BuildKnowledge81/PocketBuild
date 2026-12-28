@@ -33,6 +33,15 @@ final class BuilderTests: XCTestCase {
         XCTAssertTrue(ProjectBuilder.obstacle(for: plan, sdk: sdk)?.contains("SQLite3") == true)
         try FileManager.default.createDirectory(at: sdk.appendingPathComponent("usr/include"), withIntermediateDirectories: true)
         XCTAssertFalse(ProjectBuilder.obstacle(for: plan, sdk: sdk)?.contains("SQLite3") == true)
+        // A library that isn't Apple's has to come with the project.
+        plan.settings["OTHER_LDFLAGS"] = "-lz -lmine"
+        plan.settings["LIBRARY_SEARCH_PATHS"] = "\(folder!.path)/libs"
+        try FileManager.default.createDirectory(at: sdk.appendingPathComponent("usr/lib"), withIntermediateDirectories: true)
+        try Data().write(to: sdk.appendingPathComponent("usr/lib/libz.tbd"))
+        XCTAssertTrue(ProjectBuilder.obstacle(for: plan, sdk: sdk)?.contains("libmine.a") == true)
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("libs"), withIntermediateDirectories: true)
+        try Data().write(to: folder.appendingPathComponent("libs/libmine.a"))
+        XCTAssertFalse(ProjectBuilder.obstacle(for: plan, sdk: sdk)?.contains("libmine.a") == true)
     }
 
     func testInstallsAnSDK() throws {

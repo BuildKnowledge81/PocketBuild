@@ -18,6 +18,7 @@ public struct PackageManifest {
         public var headers: String?
         /// The address of a library that has to be downloaded.
         public var url: String?
+        public var checksum: String?
         public var options = CompileOptions()
     }
 
@@ -33,6 +34,7 @@ public struct PackageManifest {
         public var isLocal: Bool
         /// The oldest version allowed, or the exact version, branch or commit asked for.
         public var version: String?
+        public var requirement: PackageRequirement = .any
     }
 
     public private(set) var name = ""
@@ -62,6 +64,10 @@ public struct PackageManifest {
         for item in list(package["dependencies"], "dependencies") {
             if case .call(_, let arguments) = item, let source = Self.source(arguments) { packages.append(source) }
         }
+        // Some packages choose between places with code. Those are remembered too, in case one is needed.
+        for case .call(_, let arguments) in try reader.otherPackages() {
+            if let source = Self.source(arguments), !packages.contains(where: { $0.location == source.location }) { packages.append(source) }
+        }
         for item in list(package["targets"], "targets") {
             guard case .call(let kindName, let a) = item, let kind = Target.Kind(rawValue: kindName),
                   let name = a["name"]?.string else {
@@ -82,6 +88,7 @@ public struct PackageManifest {
             target.copies = copies
             target.headers = a["publicHeadersPath"]?.string
             target.url = a["url"]?.string
+            target.checksum = a["checksum"]?.string
             for key in ["swiftSettings", "cSettings", "cxxSettings", "linkerSettings"] {
                 for setting in list(a[key], "\(key) of \(name)") {
                     if case .call(let kind, let values) = setting { target.options.add(kind, values, from: key) }
@@ -121,7 +128,31 @@ public struct PackageManifest {
                 version = extra.string
             }
         }
-        return Source(location: url, isLocal: false, version: version)
+        return Source(location: url, isLocal: false, version: version, requirement: requirement(a))
+    }
+
+    private static func requirement(_ a: ManifestReader.Arguments) -> PackageRequirement {
+        if let from = a["from"]?.string { return .upToNextMajor(from) }
+        if let version = a["exact"]?.string { return .exact(version) }
+        if let name = a["branch"]?.string { return .branch(name) }
+        if let commit = a["revision"]?.string { return .revision(commit) }
+        switch a.unnamed.first {
+        case .range(let from, let to, let isClosed)?:
+            // "1.0.0"..."2.0.0" includes 2.0.0 itself.
+            guard isClosed, let end = PackageVersion(to) else { return .range(from: from, to: to) }
+            return .range(from: from, to: "\(end.numbers[0]).\(end.numbers[1]).\(end.numbers[2] + 1)")
+        case .call(let kind, let inner)?:
+            guard let text = (inner["from"] ?? inner.unnamed.first)?.string else { return .any }
+            switch kind {
+            case "upToNextMajor": return .upToNextMajor(text)
+            case "upToNextMinor": return .upToNextMinor(text)
+            case "exact": return .exact(text)
+            case "branch": return .branch(text)
+            case "revision": return .revision(text)
+            default: return .any
+            }
+        default: return .any
+        }
     }
 
     private mutating func dependencies(_ value: ManifestReader.Value?, of target: String) -> [Dependency] {
@@ -194,8 +225,13 @@ struct ManifestReader {
         var unnamed: [Value] { all.filter { $0.label == nil }.map(\.value) }
     }
     indirect enum Value: Equatable {
-        case text(String), list([Value]), member(String), call(String, Arguments), unknown
-        var string: String? { if case .text(let s) = self { return s }; return nil }
+        case text(String), list([Value]), member(String), call(String, Arguments), range(String, String, Bool), unknown
+        var string: String? {
+            switch self {
+            case .text(let s), .range(let s, _, _): return s
+            default: return nil
+            }
+        }
     }
     private enum Token: Equatable { case word(String), text(String), symbol(Character), calculated }
 
@@ -307,6 +343,19 @@ struct ManifestReader {
         return found.sorted().map { "changes to \($0)" }
     }
 
+    /// Every `.package(url: ...)` in the file, even inside code.
+    mutating func otherPackages() throws -> [Value] {
+        defer { pos = 0 }
+        var found: [Value] = []
+        for i in tokens.indices.dropLast(4) where tokens[i] == .symbol(".") && tokens[i + 1] == .word("package")
+            && tokens[i + 2] == .symbol("(") && [.word("url"), .word("name")].contains(tokens[i + 3]) {
+            pos = i
+            let value = try term()
+            if case .call("package", let a) = value, a["url"] != nil { found.append(value) }
+        }
+        return found
+    }
+
     private mutating func skipBlock() {
         var level = 0
         while let t = peek() {
@@ -325,9 +374,10 @@ struct ManifestReader {
             if s == "+" {
                 pos += 1
                 value = Self.join(value, try term())
-            } else if s == ".", peek(1) == .symbol(".") { // A version range. Only the start matters.
+            } else if s == ".", peek(1) == .symbol(".") { // A version range.
+                let isClosed = peek(2) == .symbol(".")
                 pos += 3
-                _ = try term()
+                if let from = value.string, let to = try term().string { value = .range(from, to, isClosed) } else { value = .unknown }
             } else if s == "?" { // condition ? a : b
                 pos += 1
                 if !isEnd(peek()) { _ = try expression() }

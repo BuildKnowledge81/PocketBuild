@@ -8,7 +8,8 @@ public enum ZipArchive {
     ///   - include: decides which paths to unpack.
     public static func extract(_ data: Data, to destination: URL, maxTotalSize: Int = 1 << 30, keepingLinks: Bool = false,
                                include: (String) -> Bool = { _ in true }) throws {
-        let bytes = [UInt8](data)
+        // The file can be hundreds of megabytes, so only the parts being unpacked are copied into memory.
+        let bytes = data.startIndex == 0 ? data : Data(data)
         func u16(_ o: Int) throws -> Int {
             guard o >= 0, o + 2 <= bytes.count else { throw ImportError("Zip file is cut short") }
             return Int(bytes[o]) | Int(bytes[o + 1]) << 8
@@ -65,7 +66,7 @@ public enum ZipArchive {
             guard try u32(local) == 0x0403_4b50 else { throw ImportError("Zip file is damaged at \(name)") }
             let start = local + 30 + (try u16(local + 26)) + (try u16(local + 28))
             guard start + packed <= bytes.count else { throw ImportError("Zip file is cut short") }
-            let body = bytes[start..<(start + packed)]
+            let body = [UInt8](bytes[start..<(start + packed)])[...]
             let contents: [UInt8]
             switch method {
             case 0: contents = Array(body)

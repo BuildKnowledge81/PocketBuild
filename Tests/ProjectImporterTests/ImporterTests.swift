@@ -479,6 +479,65 @@ final class ImporterTests: XCTestCase {
         XCTAssertEqual(outside.problems, ["Core: the files for Esc are missing"])
     }
 
+    func testPackageVersions() throws {
+        XCTAssertTrue(PackageVersion("v1.10")! > PackageVersion("1.9.9")!)
+        XCTAssertTrue(PackageVersion("2.0.0-beta.2")! < PackageVersion("2.0.0-beta.10")!)
+        XCTAssertTrue(PackageVersion("2.0.0-beta.2")! < PackageVersion("2.0.0")!)
+        XCTAssertNil(PackageVersion("release-5"))
+        XCTAssertNil(PackageVersion("99999999999999999999.0.0"))
+        func allowed(_ r: PackageRequirement) -> [String] { ["1.2.0", "1.2.9", "1.3.0", "2.0.0-beta.1", "2.0.0"].filter { r.allows(PackageVersion($0)!) } }
+        XCTAssertEqual(allowed(.upToNextMajor("1.2.5")), ["1.2.9", "1.3.0"])
+        XCTAssertEqual(allowed(.upToNextMinor("1.2.0")), ["1.2.0", "1.2.9"])
+        XCTAssertEqual(allowed(.exact("2.0.0")), ["2.0.0"])
+
+        let manifest = try PackageManifest(source: """
+        var package = Package(name: "A", dependencies: [.package(url: "https://x.com/a", from: "1.0.0"), .package(url: "https://x.com/b", "1.0.0"..."2.0.0"),
+            .package(url: "https://x.com/c", .upToNextMinor(from: "1.1.0")), .package(url: "https://x.com/d", branch: "main")])
+        if local { package.dependencies += [.package(path: "../e")] } else { package.dependencies += [.package(url: "https://x.com/e.git", exact: "3.0.0")] }
+        """)
+        XCTAssertEqual(manifest.packages.map(\.requirement), [.range(from: "1.0.0", to: "2.0.0"), .range(from: "1.0.0", to: "2.0.1"),
+                                                              .range(from: "1.1.0", to: "1.2.0"), .branch("main"), .exact("3.0.0")])
+    }
+
+    func testPackageDownloads() throws {
+        let a = String(repeating: "a", count: 40), b = String(repeating: "b", count: 40)
+        let refs = PackageDownloader.references(in: Data("001e# service=git-upload-pack\n0000015a\(a) HEAD\0caps here\n003d\(a) refs/tags/1.0.0\n0040\(b) refs/tags/1.0.0^{}\n003f\(a) refs/heads/main\n0000".utf8))
+        XCTAssertEqual(refs, ["refs/tags/1.0.0": b, "refs/heads/main": a])
+        XCTAssertEqual(PackageDownloader.Repository("git@github.com:Some/Kit.git")?.zip(a).absoluteString, "https://codeload.github.com/Some/Kit/zip/\(a)")
+        XCTAssertEqual(PackageDownloader.Repository("https://gitlab.com/x/y/kit")?.zip(a).absoluteString, "https://gitlab.com/x/y/kit/-/archive/\(a)/kit-\(a).zip")
+        for bad in ["https://github.com/a/../b", "file:///etc/x/y", "https://example.com/a/b", "https://me:pass@github.com/a/b"] {
+            XCTAssertNil(PackageDownloader.Repository(bad), bad)
+        }
+        XCTAssertEqual(PackageDownload(location: "https://github.com/a/Kit.git").identity, "kit")
+        let kept = ["Info.plist", "ios-arm64/x.a", "ios-arm64_armv7/x.a", "ios-arm64_x86_64-simulator/x.a", "ios-arm64_x86_64-maccatalyst/x.a", "macos-arm64/x.a"]
+            .filter { PackageDownloader.isUseful("Kit-1/L.xcframework/" + $0) }
+        XCTAssertEqual(kept, ["Info.plist", "ios-arm64/x.a", "ios-arm64_armv7/x.a"])
+
+        // A project's own packages are asked for first, and then what they need.
+        let net = PackageDownload(location: "https://github.com/a/Net.git", requirement: .exact("1.0.0"))
+        XCTAssertEqual(PackageResolver(products: ["Net"], sources: [net], importedFolder: folder).downloads, [net])
+        try write("PocketBuild Packages/net/Package.swift", """
+        let package = Package(name: "Net", products: [.library(name: "Net", targets: ["Net"])],
+            dependencies: [.package(url: "https://github.com/a/docs", from: "1.0.0"), .package(url: "https://github.com/a/core", from: "2.0.0")],
+            targets: [.target(name: "Net", dependencies: [.product(name: "Core", package: "core"), "Bin"]),
+                      .binaryTarget(name: "Bin", url: "https://example.com/bin.zip", checksum: "abc")])
+        """)
+        try write("PocketBuild Packages/net/Sources/Net/a.swift")
+        let next = PackageResolver(products: ["Net"], sources: [net], importedFolder: folder)
+        XCTAssertEqual(next.missing, ["Core", "Bin"])
+        XCTAssertEqual(next.downloads, [
+            PackageDownload(location: "https://github.com/a/core", requirement: .range(from: "2.0.0", to: "3.0.0")),
+            PackageDownload(location: "https://example.com/bin.zip", libraryFolder: "PocketBuild Packages/net/Downloaded Bin", checksum: "abc"),
+        ])
+    }
+
+    func testMetalCodeIsRedirected() {
+        let source = "let a = device.makeDefaultLibrary()\n#Preview { A() }\n"
+        XCTAssertEqual(BuildPlan.prepared(source, hasShaders: true)?.hasPrefix("let a = device.pocketBuildLibrary()\n"), true)
+        XCTAssertEqual(BuildPlan.prepared(source)?.hasPrefix("let a = device.makeDefaultLibrary()\n"), true)
+        XCTAssertNil(BuildPlan.prepared("// device.makeDefaultLibrary()", hasShaders: true))
+    }
+
     func testPreviewsAreLeftOut() {
         let source = """
         // #Preview { in a comment }

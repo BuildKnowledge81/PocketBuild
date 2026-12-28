@@ -153,13 +153,28 @@ public struct XcodeProject {
         let name: String
         let location: String
         let isLocal: Bool
+        var requirement: PackageRequirement = .any
+    }
+
+    private static func requirement(_ r: Object) -> PackageRequirement {
+        func text(_ key: String) -> String { r[key]?.string ?? "" }
+        switch text("kind") {
+        case "upToNextMajorVersion": return .upToNextMajor(text("minimumVersion"))
+        case "upToNextMinorVersion": return .upToNextMinor(text("minimumVersion"))
+        case "versionRange": return .range(from: text("minimumVersion"), to: text("maximumVersion"))
+        case "exactVersion": return .exact(text("version"))
+        case "branch": return .branch(text("branch"))
+        case "revision": return .revision(text("revision"))
+        default: return .any
+        }
     }
 
     var packages: [PackageReference] {
         (project["packageReferences"]?.strings ?? []).compactMap { objects[$0] }.map { ref in
             if let url = ref["repositoryURL"]?.string {
                 let last = url.split(separator: "/").last.map(String.init) ?? url
-                return PackageReference(name: last.hasSuffix(".git") ? String(last.dropLast(4)) : last, location: url, isLocal: false)
+                return PackageReference(name: last.hasSuffix(".git") ? String(last.dropLast(4)) : last, location: url, isLocal: false,
+                                        requirement: Self.requirement(ref["requirement"]?.dict ?? [:]))
             }
             let path = ref["relativePath"]?.string ?? ref["path"]?.string ?? ""
             return PackageReference(name: URL(fileURLWithPath: path).lastPathComponent, location: path, isLocal: true)

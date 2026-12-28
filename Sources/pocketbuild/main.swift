@@ -9,12 +9,14 @@ func fail(_ message: String) -> Never {
 var arguments = Array(CommandLine.arguments.dropFirst())
 let json = arguments.contains("--json")
 arguments.removeAll { $0 == "--json" }
+let downloading = arguments.contains("--download")
+arguments.removeAll { $0 == "--download" }
 let packaging = arguments.first == "package"
 if packaging { arguments.removeFirst() }
 guard arguments.count == (packaging ? 3 : 1) else {
     fail("""
     Usage:
-      pocketbuild [--json] <project.zip or folder>
+      pocketbuild [--json] [--download] <project.zip or folder>
       pocketbuild package <project.zip or folder> <compiled program> <output.ipa>
     """)
 }
@@ -35,6 +37,11 @@ do {
         try ZipArchive.extract(Data(contentsOf: input), to: folder)
     }
     guard let project = ProjectImporter.findProjects(in: folder).first else { throw ImportError("No .xcodeproj found in there") }
+    if downloading {
+        try await PackageDownloader.run(importedFolder: folder, log: { print($0, terminator: "") }) {
+            try ProjectImporter.plans(for: project, importedFolder: folder)[0].downloads
+        }
+    }
     let plans = try ProjectImporter.plans(for: project, importedFolder: folder)
     if packaging {
         let output = URL(fileURLWithPath: arguments[2])

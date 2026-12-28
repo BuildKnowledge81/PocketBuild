@@ -41,12 +41,23 @@ struct ProjectView: View {
     @ViewBuilder private func buildSection(_ plan: BuildPlan) -> some View {
         let obstacle = ProjectBuilder.obstacle(for: plan, sdk: BuildModel.sdk)
         Section {
+            if !plan.downloads.isEmpty {
+                Button {
+                    Task { await model.download() }
+                } label: {
+                    HStack {
+                        Label(model.isBuilding ? "Downloading…" : "Download packages", systemImage: "arrow.down.circle").bold()
+                        if model.isBuilding { Spacer(); ProgressView() }
+                    }
+                }
+                .disabled(model.isBuilding)
+            }
             Button {
                 Task { await model.build() }
             } label: {
                 HStack {
-                    Label(model.isBuilding ? "Building…" : "Build", systemImage: "hammer.fill").bold()
-                    if model.isBuilding { Spacer(); ProgressView() }
+                    Label(model.isBuilding && plan.downloads.isEmpty ? "Building…" : "Build", systemImage: "hammer.fill").bold()
+                    if model.isBuilding && plan.downloads.isEmpty { Spacer(); ProgressView() }
                 }
             }
             .disabled(model.isBuilding || obstacle != nil)

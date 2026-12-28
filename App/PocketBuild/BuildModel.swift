@@ -48,6 +48,30 @@ final class BuildModel: ObservableObject {
         if !plans.indices.contains(selected) { selected = 0 }
     }
 
+    /// Gets the packages this project needs. After that, it builds offline.
+    func download() async {
+        guard !isBuilding else { return }
+        isBuilding = true
+        defer { isBuilding = false }
+        (log, ipa) = ("", nil)
+        let folder = project.folder, number = selected
+        do {
+            try await Task.detached(priority: .userInitiated) { [weak self] in
+                try await PackageDownloader.run(importedFolder: folder, log: { text in Task { @MainActor in self?.log += text } }) {
+                    guard let file = ProjectImporter.findProjects(in: folder).first else { throw ImportError("The Xcode project is missing") }
+                    let plans = try ProjectImporter.plans(for: file, importedFolder: folder)
+                    return plans.indices.contains(number) ? plans[number].downloads : []
+                }
+            }.value
+            await Task.yield()
+            log += "Finished downloading\n"
+        } catch {
+            await Task.yield()
+            log += "\((error as? ImportError).map { "\($0)" } ?? error.localizedDescription)\n"
+        }
+        await load()
+    }
+
     func build() async {
         guard !isBuilding else { return }
         isBuilding = true

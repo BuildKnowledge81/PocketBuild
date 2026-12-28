@@ -28,7 +28,25 @@ public struct ProjectBuilder {
         let own = Set(plan.packageModules.map(\.name))
         let missing = isApples ? [] : plan.imports.filter { !own.contains($0) && !hasModule($0, in: sdk) }
         if !missing.isEmpty { return "This project needs \(missing.joined(separator: ", ")), which comes with Apple's SDK. Import your copy of iPhoneOS.sdk as a zip." }
+        if isApples, let library = missingLibrary(for: plan, sdk: sdk) {
+            return "The library lib\(library).a isn't in the project. It may have to be made on a computer first and added to the zip."
+        }
         return plan.issues.first { $0.level == .blocked }.map { "\($0.title): \($0.detail)" }
+    }
+
+    /// A library that the project links but that's neither in its own folders nor in Apple's SDK.
+    static func missingLibrary(for plan: BuildPlan, sdk: URL) -> String? {
+        let root = URL(fileURLWithPath: plan.settings["SRCROOT"] ?? "/")
+        // Libraries in deeper folders would need a search, so leave those to the linker.
+        let folders = words(plan.settings["LIBRARY_SEARCH_PATHS"] ?? "")
+        if folders.contains(where: { $0.hasSuffix("**") }) { return nil }
+        let places = folders.map { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : root.appendingPathComponent($0) }
+            + ["usr/lib", "usr/lib/swift"].map { sdk.appendingPathComponent($0) }
+        return linkerFlags(plan.settings["OTHER_LDFLAGS"] ?? "").filter { $0.hasPrefix("-l") }.map { String($0.dropFirst(2)) }.first { name in
+            !places.contains { place in
+                ["a", "tbd", "dylib"].contains { FileManager.default.fileExists(atPath: place.appendingPathComponent("lib\(name).\($0)").path) }
+            }
+        }
     }
 
     static func hasModule(_ name: String, in sdk: URL) -> Bool {
@@ -150,10 +168,11 @@ public struct ProjectBuilder {
         for path in plan.swiftFiles {
             let file = path.hasPrefix("/") ? URL(fileURLWithPath: path) : importedFolder.appendingPathComponent(path)
             guard let data = try? Data(contentsOf: file) else { throw ImportError("Can't read \(path)") }
-            if !path.hasPrefix("/"), let text = BuildPlan.prepared(String(decoding: data, as: UTF8.self)) {
+            if !path.hasPrefix("/"), let text = BuildPlan.prepared(String(decoding: data, as: UTF8.self), hasShaders: !plan.shaders.isEmpty) {
                 result.append(try save(text, as: path))
             } else { result.append(file.path) }
         }
+        if !plan.shaders.isEmpty { result.append(try save(Shaders.swiftSource, as: "PocketBuildShaders.swift")) }
         let assets = try plan.assets(importedFolder: importedFolder, includingIcon: false)
         if plan.imports.contains("SwiftUI"), assets.needsSwiftSource {
             result.append(try save(assets.swiftSource, as: "PocketBuildAssets.swift"))

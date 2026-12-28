@@ -1,0 +1,256 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
+
+/// Which version of a package a project wants.
+public enum PackageRequirement: Codable, Equatable {
+    case branch(String)
+    case revision(String)
+    /// Any version from the first up to, but not including, the second.
+    case range(from: String, to: String)
+    case exact(String)
+    case any
+
+    static func upToNextMajor(_ version: String) -> PackageRequirement { next(version, keeping: 1) }
+    static func upToNextMinor(_ version: String) -> PackageRequirement { next(version, keeping: 2) }
+
+    private static func next(_ version: String, keeping count: Int) -> PackageRequirement {
+        guard let v = PackageVersion(version) else { return .any }
+        return .range(from: version, to: count == 1 ? "\(v.numbers[0] + 1).0.0" : "\(v.numbers[0]).\(v.numbers[1] + 1).0")
+    }
+
+    func allows(_ version: PackageVersion) -> Bool {
+        switch self {
+        case .branch, .revision: return false
+        case .exact(let text): return PackageVersion(text) == version
+        case .any: return version.suffix.isEmpty
+        case .range(let from, let to):
+            guard let low = PackageVersion(from), let high = PackageVersion(to) else { return false }
+            // Test versions, such as 2.0.0-beta.1, only count when asked for.
+            if !version.suffix.isEmpty, low.suffix.isEmpty || version.numbers != low.numbers { return false }
+            return version >= low && version < high
+        }
+    }
+}
+
+/// A version such as 1.2.3 or v2.0.0-beta.1.
+struct PackageVersion: Comparable {
+    let numbers: [Int]
+    let suffix: String
+
+    init?(_ text: String) {
+        var text = Substring(text)
+        if text.hasPrefix("v") { text = text.dropFirst() }
+        text = text.prefix { $0 != "+" }
+        let main = text.prefix { $0 != "-" }
+        let parts = main.split(separator: ".", omittingEmptySubsequences: false).map { Int($0) }
+        guard (1...3).contains(parts.count), parts.allSatisfy({ $0.map { (0..<1_000_000_000).contains($0) } ?? false }) else { return nil }
+        numbers = parts.compactMap { $0 } + [Int](repeating: 0, count: 3 - parts.count)
+        suffix = String(text.dropFirst(main.count + 1))
+    }
+
+    static func < (a: PackageVersion, b: PackageVersion) -> Bool {
+        if a.numbers != b.numbers { return a.numbers.lexicographicallyPrecedes(b.numbers) }
+        if a.suffix.isEmpty || b.suffix.isEmpty { return !a.suffix.isEmpty && b.suffix.isEmpty }
+        return a.suffix.compare(b.suffix, options: .numeric) == .orderedAscending
+    }
+}
+
+/// Something a project needs from the internet.
+public struct PackageDownload: Codable, Equatable {
+    public var location: String
+    public var requirement: PackageRequirement = .any
+    /// For a library that's downloaded by itself: its folder, and a code that proves it's the right file.
+    public var libraryFolder: String?
+    public var checksum: String?
+
+    /// How packages are told apart: the last part of the address, in lowercase.
+    public var identity: String {
+        let last = location.split(separator: "/").last.map { $0.lowercased() } ?? ""
+        return last.hasSuffix(".git") ? String(last.dropLast(4)) : last
+    }
+}
+
+/// Gets the packages a project needs. They're kept in the project's folder, so later builds work offline.
+public struct PackageDownloader {
+    /// Where packages are kept, inside the imported folder.
+    public static let folderName = "PocketBuild Packages"
+
+    let folder: URL
+    /// Exact versions that Xcode wrote down in `Package.resolved`, by package identity.
+    let pins: [String: String]
+    let log: (String) -> Void
+
+    public init(importedFolder: URL, log: @escaping (String) -> Void) {
+        folder = importedFolder.appendingPathComponent(Self.folderName)
+        pins = Self.pins(in: importedFolder)
+        self.log = log
+    }
+
+    /// Downloads everything `find` asks for, then looks again, because packages can need other packages.
+    public static func run(importedFolder: URL, log: @escaping (String) -> Void, find: () throws -> [PackageDownload]) async throws {
+        let downloader = PackageDownloader(importedFolder: importedFolder, log: log)
+        var done: Set<String> = []
+        for _ in 0..<20 {
+            let wanted = try find().filter { !done.contains($0.location) }
+            if wanted.isEmpty { return }
+            for package in wanted where done.insert(package.location).inserted {
+                try Task.checkCancellation()
+                try await downloader.download(package)
+            }
+        }
+        throw ImportError("The packages need too many other packages")
+    }
+
+    static func pins(in folder: URL) -> [String: String] {
+        struct File: Decodable {
+            struct State: Decodable { let revision: String? }
+            struct Pin: Decodable { let location: String?, repositoryURL: String?, state: State }
+            struct Old: Decodable { let pins: [Pin] }
+            let pins: [Pin]?, object: Old?
+        }
+        guard let project = ProjectImporter.findProjects(in: folder).first else { return [:] }
+        let workspaces = [project.appendingPathComponent("project.xcworkspace"), project.deletingPathExtension().appendingPathExtension("xcworkspace")]
+        var result: [String: String] = [:]
+        for workspace in workspaces {
+            guard let data = try? Data(contentsOf: workspace.appendingPathComponent("xcshareddata/swiftpm/Package.resolved")),
+                  let file = try? JSONDecoder().decode(File.self, from: data) else { continue }
+            for pin in file.pins ?? file.object?.pins ?? [] {
+                guard let location = pin.location ?? pin.repositoryURL, let revision = pin.state.revision else { continue }
+                result[PackageDownload(location: location).identity] = revision
+            }
+        }
+        return result
+    }
+
+    private func download(_ package: PackageDownload) async throws {
+        if let library = package.libraryFolder { return try await downloadLibrary(package, to: library) }
+        guard let repository = Repository(package.location) else {
+            throw ImportError("Packages can only be downloaded from GitHub and GitLab, not \(package.location)")
+        }
+        let id = package.identity
+        guard Self.isSafeName(id) else { throw ImportError("\(package.location) isn't a usable package address") }
+        let commit: String, version: String
+        switch (package.requirement, pins[id]) {
+        case (.revision(let revision), _): (commit, version) = (revision, String(revision.prefix(7)))
+        case (_, let pin?): (commit, version) = (pin, String(pin.prefix(7)))
+        default: (commit, version) = try await choose(package, from: repository)
+        }
+        guard commit.count <= 64, !commit.isEmpty, commit.allSatisfy({ $0.isHexDigit }) else { throw ImportError("\(id) has an unusual version, \(commit)") }
+        log("Downloading \(id) (\(version))\n")
+        try await fetch(repository.zip(commit), to: folder.appendingPathComponent(id), name: id)
+    }
+
+    /// Finds the newest version that fits, by asking for the list that git itself uses.
+    private func choose(_ package: PackageDownload, from repository: Repository) async throws -> (commit: String, version: String) {
+        let (data, response) = try await URLSession.shared.data(from: repository.versions)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            throw ImportError("\(package.location) can't be reached. It may be private, or it may have moved.")
+        }
+        let found = Self.references(in: data)
+        if case .branch(let name) = package.requirement {
+            guard let commit = found["refs/heads/" + name] else { throw ImportError("\(package.identity) has no branch called \(name)") }
+            return (commit, name)
+        }
+        let versions = found.compactMap { name, commit -> (PackageVersion, String, String)? in
+            guard name.hasPrefix("refs/tags/") else { return nil }
+            let tag = String(name.dropFirst(10))
+            return PackageVersion(tag).map { ($0, tag, commit) }
+        }
+        guard let best = versions.filter({ package.requirement.allows($0.0) }).max(by: { $0.0 < $1.0 }) else {
+            throw ImportError("\(package.identity) has no version that fits this project")
+        }
+        return (best.2, best.1)
+    }
+
+    /// Reads lines like "0032<commit> refs/tags/1.0.0". An entry ending in ^{} is the commit that a tag points to.
+    static func references(in data: Data) -> [String: String] {
+        var result: [String: String] = [:]
+        for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
+            let words = line.prefix { $0 != "\0" }.split(separator: " ")
+            guard words.count == 2, words[1].hasPrefix("refs/"), words[0].count >= 40 else { continue }
+            let commit = String(words[0].suffix(40))
+            if words[1].hasSuffix("^{}") { result[String(words[1].dropLast(3))] = commit }
+            else if result[String(words[1])] == nil { result[String(words[1])] = commit }
+        }
+        return result
+    }
+
+    private func downloadLibrary(_ package: PackageDownload, to path: String) async throws {
+        guard let url = URL(string: package.location), url.scheme == "https", url.pathExtension == "zip" else {
+            throw ImportError("\(package.location) isn't a kind of library PocketBuild can download")
+        }
+        log("Downloading \(url.lastPathComponent)\n")
+        let target = folder.deletingLastPathComponent().appendingPathComponent(path)
+        try await fetch(url, to: target, name: url.lastPathComponent, checksum: package.checksum, dropFirstFolder: false)
+    }
+
+    private func fetch(_ url: URL, to target: URL, name: String, checksum: String? = nil, dropFirstFolder: Bool = true) async throws {
+        let (file, response) = try await URLSession.shared.download(from: url)
+        let files = FileManager.default
+        defer { try? files.removeItem(at: file) }
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw ImportError("\(name) couldn't be downloaded") }
+        let data = try Data(contentsOf: file, options: .mappedIfSafe)
+        #if canImport(CryptoKit)
+        if let checksum, SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() != checksum.lowercased() {
+            throw ImportError("\(name) isn't the file its package describes, so it wasn't used")
+        }
+        #endif
+        // Unpacked somewhere else first, so a failed download never looks like a finished one.
+        let temporary = target.deletingLastPathComponent().appendingPathComponent(".unpacking")
+        try? files.removeItem(at: temporary)
+        defer { try? files.removeItem(at: temporary) }
+        try ZipArchive.extract(data, to: temporary, maxTotalSize: 2 << 30, keepingLinks: true, include: Self.isUseful)
+        var contents = temporary
+        if dropFirstFolder {
+            guard let first = try files.contentsOfDirectory(atPath: temporary.path).first else { throw ImportError("\(name) is empty") }
+            contents = temporary.appendingPathComponent(first)
+        }
+        try? files.removeItem(at: target)
+        try files.moveItem(at: contents, to: target)
+    }
+
+    /// Libraries come with versions for Macs, TVs and simulators, which are most of the download.
+    static func isUseful(_ path: String) -> Bool {
+        let parts = path.split(separator: "/")
+        guard let library = parts.firstIndex(where: { $0.hasSuffix(".xcframework") }), parts.count > library + 1 else { return true }
+        let version = parts[library + 1]
+        return version == "Info.plist" || version.hasPrefix("ios-") && !version.hasSuffix("-simulator") && !version.hasSuffix("-maccatalyst")
+    }
+
+    static func isSafeName(_ name: String) -> Bool {
+        !name.isEmpty && !name.hasPrefix(".") && !name.contains("/") && !name.contains("\\") && !name.contains("\0")
+    }
+
+    /// A public repository on a site that offers zips.
+    struct Repository {
+        let versions: URL
+        let zip: (String) -> URL
+
+        init?(_ location: String) {
+            var text = location
+            for prefix in ["git@github.com:", "ssh://git@github.com/", "http://github.com/"] where text.hasPrefix(prefix) {
+                text = "https://github.com/" + text.dropFirst(prefix.count)
+            }
+            if text.hasSuffix("/") { text.removeLast() }
+            if text.hasSuffix(".git") { text.removeLast(4) }
+            guard let url = URL(string: text), url.scheme == "https", url.user == nil, let host = url.host?.lowercased(),
+                  let versions = URL(string: text + ".git/info/refs?service=git-upload-pack") else { return nil }
+            let path = url.path.split(separator: "/").map(String.init)
+            guard path.count >= 2, path.allSatisfy({ $0 != ".." }) else { return nil }
+            self.versions = versions
+            switch host {
+            case "github.com", "www.github.com":
+                guard path.count == 2 else { return nil }
+                zip = { URL(string: "https://codeload.github.com")!.appendingPathComponent("\(path[0])/\(path[1])/zip/\($0)") }
+            case "gitlab.com":
+                zip = { url.appendingPathComponent("-/archive/\($0)/\(path[path.count - 1])-\($0).zip") }
+            default: return nil
+            }
+        }
+    }
+}

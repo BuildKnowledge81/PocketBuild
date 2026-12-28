@@ -51,8 +51,13 @@ public enum IPAPackager {
             try copy(file, as: folder + place, add: { try add($0, $1) })
         }
         for resource in plan.resources where !resource.hasSuffix(".xcassets") { try add(resource: resource) }
+        func shaders(_ paths: [String]) throws -> Data {
+            try Shaders.combined(paths.map { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : importedFolder.appendingPathComponent($0) })
+        }
+        if !plan.shaders.isEmpty { try add(Shaders.fileName, shaders(plan.shaders)) }
         // Each package keeps its resources in its own bundle.
-        for module in plan.packageModules where !module.resources.isEmpty {
+        for module in plan.packageModules where module.hasBundle {
+            if !module.shaders.isEmpty { try add("\(module.bundle)/\(Shaders.fileName)", shaders(module.shaders)) }
             let info = ["CFBundleIdentifier": module.bundle.dropLast(7).map { $0.isASCII && ($0.isLetter || $0.isNumber) ? String($0) : "-" }.joined() + ".resources",
                         "CFBundlePackageType": "BNDL", "CFBundleInfoDictionaryVersion": "6.0"]
             try add(module.bundle + "/Info.plist", PropertyListSerialization.data(fromPropertyList: info, format: .binary, options: 0))

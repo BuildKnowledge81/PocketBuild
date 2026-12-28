@@ -71,13 +71,18 @@ extension ProjectBuilder {
             var sources = module.swiftFiles.map { url($0).path }
             for (index, path) in module.swiftFiles.enumerated() {
                 guard let data = try? Data(contentsOf: url(path)) else { throw ImportError("Can't read \(path)") }
-                guard let text = BuildPlan.prepared(String(decoding: data, as: UTF8.self)) else { continue }
+                guard let text = BuildPlan.prepared(String(decoding: data, as: UTF8.self), hasShaders: !module.shaders.isEmpty) else { continue }
                 let copy = folder.appendingPathComponent("\(index)/\(url(path).lastPathComponent)")
                 try files.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try Data(text.utf8).write(to: copy)
                 sources[index] = copy.path
             }
-            if !module.resources.isEmpty {
+            if !module.shaders.isEmpty {
+                let file = folder.appendingPathComponent("PocketBuildShaders.swift")
+                try Data(Shaders.swiftSource.utf8).write(to: file)
+                sources.append(file.path)
+            }
+            if module.hasBundle {
                 let file = folder.appendingPathComponent("PocketBuildBundle.swift")
                 try Data(Self.bundleSource(module.bundle).utf8).write(to: file)
                 sources.append(file.path)

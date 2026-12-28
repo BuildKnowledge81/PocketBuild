@@ -8,6 +8,8 @@ public struct PackageModule: Codable, Equatable {
     public var swiftFiles: [String] = []
     public var clangFiles: [String] = []
     public var resources: [String] = []
+    /// Metal code that the app compiles when it runs.
+    public var shaders: [String] = []
     /// Modules that must be compiled before this one.
     public var dependencies: [String] = []
     /// The folder with the public headers of a C module.
@@ -20,6 +22,7 @@ public struct PackageModule: Codable, Equatable {
     public var bundle = ""
     /// A library that is already compiled, as an `.xcframework`.
     public var library: String?
+    public var hasBundle: Bool { !resources.isEmpty || !shaders.isEmpty }
 }
 
 /// Works out which modules an app needs from the packages that came with its project.
@@ -32,13 +35,16 @@ struct PackageResolver {
     private(set) var missing: [String] = []
     /// Reasons that a package in the folder can't be used.
     private(set) var problems: [String] = []
+    /// What to download to find the missing products.
+    private(set) var downloads: [PackageDownload] = []
 
     private let base: String
     private var packages: [Package] = []
     private var visited: Set<String> = []
     private var unreadable: [String] = []
 
-    init(products: [String], importedFolder: URL) {
+    /// - Parameter sources: the packages that the project itself lists.
+    init(products: [String], sources: [PackageDownload] = [], importedFolder: URL) {
         base = importedFolder.standardizedFileURL.resolvingSymlinksInPath().path
         guard !products.isEmpty else { return }
         for folder in Self.findPackages(in: URL(fileURLWithPath: base)) {
@@ -50,7 +56,7 @@ struct PackageResolver {
                 unreadable.append(folder.lastPathComponent)
             }
         }
-        for product in products { addProduct(product) }
+        for product in products where !addProduct(product) { for source in sources { want(source) } }
         // Only matters if something the app needs could be in there.
         if !missing.isEmpty { for name in unreadable { report("\(name): its Package.swift can't be read") } }
     }
@@ -66,12 +72,19 @@ struct PackageResolver {
         return found
     }
 
-    private mutating func addProduct(_ name: String) {
+    private mutating func want(_ download: PackageDownload) {
+        let folder = URL(fileURLWithPath: base).appendingPathComponent("\(PackageDownloader.folderName)/\(download.identity)")
+        if !downloads.contains(download), download.libraryFolder != nil || !FileManager.default.fileExists(atPath: folder.path) { downloads.append(download) }
+    }
+
+    /// Returns false if no package here has this product.
+    @discardableResult private mutating func addProduct(_ name: String) -> Bool {
         guard let package = packages.first(where: { $0.manifest.products[name] != nil }) else {
             if !missing.contains(name) { missing.append(name) }
-            return
+            return false
         }
         for target in package.manifest.products[name] ?? [] { addTarget(target, in: package) }
+        return true
     }
 
     private mutating func addTarget(_ name: String, in package: Package) {
@@ -94,7 +107,11 @@ struct PackageResolver {
             if dependency.package == nil, package.manifest.targets.contains(where: { $0.name == dependency.name }) {
                 addTarget(dependency.name, in: package)
             } else {
-                addProduct(dependency.name)
+                if !addProduct(dependency.name) {
+                    let all = package.manifest.packages.filter { !$0.isLocal }.map { PackageDownload(location: $0.location, requirement: $0.requirement) }
+                    let named = all.filter { [dependency.package?.lowercased(), dependency.name.lowercased()].contains($0.identity) }
+                    for source in named.isEmpty ? all : named { want(source) }
+                }
             }
         }
         guard let folder = sourceFolder(of: target, in: package) else {
@@ -118,7 +135,19 @@ struct PackageResolver {
     }
 
     private mutating func addLibrary(_ target: PackageManifest.Target, in package: Package) {
-        guard let path = target.path else { report("\(target.name) is a library that has to be downloaded separately"); return }
+        var path = target.path ?? ""
+        if let url = target.url {
+            guard PackageDownloader.isSafeName(target.name) else { report("\(package.name): \(target.name) isn't a usable name"); return }
+            let place = "Downloaded \(target.name)", files = FileManager.default
+            let found = files.enumerator(atPath: package.folder.appendingPathComponent(place).path)?
+                .first { ($0 as? String)?.hasSuffix(".xcframework") == true } as? String
+            guard let found else {
+                want(PackageDownload(location: url, libraryFolder: relative(package.folder.appendingPathComponent(place)), checksum: target.checksum))
+                if !missing.contains(target.name) { missing.append(target.name) }
+                return
+            }
+            path = place + "/" + found
+        }
         let folder = package.folder.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath()
         guard folder.pathExtension == "xcframework", isInside(folder, base), FileManager.default.fileExists(atPath: folder.path) else {
             report("\(package.name): the library \(target.name) is missing or zipped")
@@ -176,6 +205,7 @@ struct PackageResolver {
                 guard !matches(url, excluded) else { continue }
                 let type = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType
                 let path = relative(url), ext = url.pathExtension.lowercased()
+                if ext == "metal", type == .typeRegular { module.shaders.append(path); continue }
                 let isCopy = copies.contains(url.path)
                 // The files in a processed folder are placed one by one, but some folders are really a single item.
                 if isCopy || ["xcassets", "xcstrings"].contains(ext)
@@ -192,5 +222,6 @@ struct PackageResolver {
         module.swiftFiles.sort()
         module.clangFiles.sort()
         module.resources.sort()
+        module.shaders.sort()
     }
 }

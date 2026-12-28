@@ -24,6 +24,8 @@ public struct BuildPlan: Codable {
     public var swiftFiles: [String] = []
     public var clangFiles: [String] = []
     public var resources: [String] = []
+    /// Metal code that the app compiles when it runs.
+    public var shaders: [String] = []
     public var infoPlist: String?
     public var entitlements: String?
     public var imports: [String] = []
@@ -34,6 +36,8 @@ public struct BuildPlan: Codable {
     /// Package modules that came with the project, in the order they need compiling.
     public var packageModules: [PackageModule] = []
     /// Libraries and frameworks that the project links itself: linker arguments, and paths of ones in the project.
+    /// What to download before building.
+    public var downloads: [PackageDownload] = []
     public var linkerArguments: [String] = []
     public var libraries: [String] = []
     /// Folders in the project with headers, because Xcode finds a project's headers wherever they are.
@@ -43,8 +47,8 @@ public struct BuildPlan: Codable {
     public var settings: [String: String] = [:]
 
     private enum CodingKeys: String, CodingKey {
-        case project, target, bundleID, minimumOS, swiftVersion, swiftFiles, clangFiles, resources
-        case infoPlist, entitlements, imports, macros, packageProducts, packages, packageModules, linkerArguments, libraries, headerFolders, issues
+        case project, target, bundleID, minimumOS, swiftVersion, swiftFiles, clangFiles, resources, shaders
+        case infoPlist, entitlements, imports, macros, packageProducts, packages, packageModules, downloads, linkerArguments, libraries, headerFolders, issues
     }
 
     /// The app's asset catalogs, converted.
@@ -55,9 +59,10 @@ public struct BuildPlan: Codable {
     }
 
     /// A Swift file as it should be compiled, or nil if it can be used as it is.
-    public static func prepared(_ source: String) -> String? {
-        guard source.contains("#Preview") else { return nil }
-        let result = SourceScanner.removingPreviews(source)
+    public static func prepared(_ source: String, hasShaders: Bool = false) -> String? {
+        var result = source
+        if hasShaders, let changed = Shaders.redirected(result) { result = changed }
+        if result.contains("#Preview") { result = SourceScanner.removingPreviews(result) }
         return result == source ? nil : result
     }
 
@@ -71,7 +76,7 @@ public enum ProjectImporter {
     /// Finds `.xcodeproj` folders, nearest to the top first, skipping dependencies.
     public static func findProjects(in folder: URL, depth: Int = 0) -> [URL] {
         guard depth < 6 else { return [] }
-        let skip: Set<String> = ["Pods", "Carthage", "node_modules", "DerivedData", "SourcePackages", "build"]
+        let skip: Set<String> = ["Pods", "Carthage", "node_modules", "DerivedData", "SourcePackages", "build", PackageDownloader.folderName]
         let names = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted()
             .filter { !$0.hasPrefix(".") && !skip.contains($0) }
         let here = names.filter { $0.hasSuffix(".xcodeproj") }.map { folder.appendingPathComponent($0) }
@@ -94,7 +99,7 @@ public enum ProjectImporter {
 
     private static func headerFolders(in folder: URL, depth: Int = 0) -> [URL] {
         guard depth < 10 else { return [] }
-        let skip: Set<String> = ["Pods", "Carthage", "node_modules", "DerivedData", "SourcePackages", "build"]
+        let skip: Set<String> = ["Pods", "Carthage", "node_modules", "DerivedData", "SourcePackages", "build", PackageDownloader.folderName]
         let names = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted()
         guard depth == 0 || !names.contains("Package.swift") else { return [] }
         var found = names.contains { $0.hasSuffix(".h") || $0.hasSuffix(".hpp") } ? [folder] : []
@@ -140,7 +145,7 @@ public enum ProjectImporter {
         plan.entitlements = entitlements.map(relative)
 
         var byType: [String: [String]] = [:]
-        var imports: Set<String> = [], macros: Set<String> = []
+        var imports: Set<String> = [], macros: Set<String> = [], usesShaders = false
         for file in project.files(of: target) where file != plist && file != entitlements {
             guard exists(file) else { missing.append(relative(file)); continue }
             let ext = file.pathExtension.lowercased(), path = relative(file)
@@ -149,7 +154,9 @@ public enum ProjectImporter {
             case "swift":
                 plan.swiftFiles.append(path)
                 if let data = try? Data(contentsOf: file) {
-                    let found = SourceScanner.scan(String(decoding: data, as: UTF8.self))
+                    let text = String(decoding: data, as: UTF8.self)
+                    let found = SourceScanner.scan(text)
+                    usesShaders = usesShaders || text.contains("makeDefaultLibrary") && Shaders.areUsed(in: text)
                     imports.formUnion(found.imports)
                     macros.formUnion(found.macros)
                 }
@@ -172,6 +179,11 @@ public enum ProjectImporter {
         for type in ["storyboard", "xib"] { byType[type]?.removeAll(where: isLaunchScreen) }
         plan.resources.removeAll(where: launchScreens.contains)
 
+        if usesShaders, let shaders = byType.removeValue(forKey: "metal") {
+            plan.shaders = shaders
+            plan.resources.removeAll(where: shaders.contains)
+        }
+
         // Blocked
         if !missing.isEmpty {
             add(.blocked, "Missing files", "The project lists files that aren't in the zip: \(list(missing)).")
@@ -190,7 +202,10 @@ public enum ProjectImporter {
             if !files.isEmpty { add(.blocked, title, "\(list(files)): these \(why).") }
         }
         if !plan.packageProducts.isEmpty {
-            let resolved = PackageResolver(products: plan.packageProducts, importedFolder: importedFolder)
+            let resolved = PackageResolver(products: plan.packageProducts, sources: project.packages.filter { !$0.isLocal }.map {
+                PackageDownload(location: $0.location, requirement: $0.requirement)
+            }, importedFolder: importedFolder)
+            plan.downloads = resolved.downloads
             plan.packageModules = resolved.modules
             if !resolved.missing.isEmpty {
                 add(.blocked, "Packages to download", "Not included in the project: \(list(resolved.missing)).")
@@ -210,6 +225,9 @@ public enum ProjectImporter {
         }
 
         // Risky
+        if !plan.shaders.isEmpty || plan.packageModules.contains(where: { !$0.shaders.isEmpty }) {
+            add(.risky, "Metal shaders", "The app will compile these when it starts, which doesn't work for every shader.")
+        }
         if macros.contains("#Preview") {
             add(.note, "Previews left out", "#Preview is only used inside Xcode.")
         }
