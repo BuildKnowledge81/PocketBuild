@@ -2,10 +2,13 @@
 
 Build Xcode projects into IPAs on an iPhone, without a Mac.
 
-1. **Importer (done):** read a project zip, list what the build needs, and flag what can't be built on a phone.
-2. **Packager (done):** turn compiled output into an unsigned `.ipa`.
-3. **App:** import, build log and export screens, with the Swift compiler inside.
-4. **More projects:** asset catalogs, Swift packages and macros.
+- `App`: the iPhone app. Import a project zip, edit files, build, and share the IPA.
+- `Sources/ProjectImporter`: reads Xcode projects, converts asset catalogs and packages IPAs.
+- `Sources/ProjectBuilder`: compiles and links an imported project.
+- `Engine`: Clang and LLD as an iPhone library. `MiniSDK` describes the few system functions the example uses.
+- `SwiftCompiler`: builds the Swift compiler for iPhone. In progress.
+
+So far the app can only build plain C projects. The IPA has to be signed before it can be installed.
 
 Try the importer:
 

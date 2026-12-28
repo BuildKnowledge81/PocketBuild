@@ -1,0 +1,25 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = { };
+	objectVersion = 77;
+	objects = {
+		C00000000000000000000001 = { isa = PBXProject; attributes = { BuildIndependentTargetsInParallel = 1; }; buildConfigurationList = C00000000000000000000006; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base, ); mainGroup = C00000000000000000000002; minimizedProjectReferenceProxies = 1; packageReferences = (C0000000000000000000000F, ); preferredProjectObjectVersion = 77; productRefGroup = C0000000000000000000000B; projectDirPath = ""; projectRoot = ""; targets = (C00000000000000000000004, ); };
+		C00000000000000000000002 = { isa = PBXGroup; children = (C00000000000000000000003, C0000000000000000000000B, ); sourceTree = "<group>"; };
+		C00000000000000000000003 = { isa = PBXFileSystemSynchronizedRootGroup; path = PocketBuild; sourceTree = "<group>"; };
+		C00000000000000000000004 = { isa = PBXNativeTarget; buildConfigurationList = C00000000000000000000008; buildPhases = (C0000000000000000000000C, C0000000000000000000000D, C0000000000000000000000E, ); buildRules = (); dependencies = (); fileSystemSynchronizedGroups = (C00000000000000000000003, ); name = PocketBuild; packageProductDependencies = (C00000000000000000000010, ); productName = PocketBuild; productReference = C0000000000000000000000A; productType = "com.apple.product-type.application"; };
+		C00000000000000000000006 = { isa = XCConfigurationList; buildConfigurations = (C00000000000000000000007, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		C00000000000000000000007 = { isa = XCBuildConfiguration; buildSettings = { IPHONEOS_DEPLOYMENT_TARGET = 17.0; SDKROOT = iphoneos; SWIFT_COMPILATION_MODE = wholemodule; SWIFT_OPTIMIZATION_LEVEL = "-O"; }; name = Release; };
+		C00000000000000000000008 = { isa = XCConfigurationList; buildConfigurations = (C00000000000000000000009, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		C00000000000000000000009 = { isa = XCBuildConfiguration; buildSettings = { CURRENT_PROJECT_VERSION = 1; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES; INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES; INFOPLIST_KEY_UIFileSharingEnabled = YES; INFOPLIST_KEY_UILaunchScreen_Generation = YES; INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks"; MARKETING_VERSION = 0.1; PRODUCT_BUNDLE_IDENTIFIER = com.pocketbuild.app; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Release; };
+		C0000000000000000000000A = { isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PocketBuild.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		C0000000000000000000000B = { isa = PBXGroup; children = (C0000000000000000000000A, ); name = Products; sourceTree = "<group>"; };
+		C0000000000000000000000C = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		C0000000000000000000000D = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (C00000000000000000000011, ); runOnlyForDeploymentPostprocessing = 0; };
+		C0000000000000000000000E = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		C0000000000000000000000F = { isa = XCLocalSwiftPackageReference; relativePath = ..; };
+		C00000000000000000000010 = { isa = XCSwiftPackageProductDependency; package = C0000000000000000000000F; productName = PocketBuildKit; };
+		C00000000000000000000011 = { isa = PBXBuildFile; productRef = C00000000000000000000010; };
+	};
+	rootObject = C00000000000000000000001;
+}

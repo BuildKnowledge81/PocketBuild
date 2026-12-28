@@ -1,0 +1,70 @@
+name: PocketBuild app
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, phone-compiler]
+    paths: [App/**, Engine/**, Sources/**, Tests/**, Examples/**, Package.swift, .github/workflows/app.yml]
+permissions:
+  contents: read
+concurrency:
+  group: app-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+      - id: cache
+        uses: actions/cache@v6
+        with:
+          path: engine
+          key: engine-${{ hashFiles('Engine/Engine.*', 'Engine/build.sh') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang-18 clang-tools-18 lld-18 llvm-18 cmake ninja-build python3-pip unzip
+          WORK="$RUNNER_TEMP/work" Engine/build.sh engine > engine.log 2>&1 || { grep -E 'error|Error' engine.log | head -20; tail -40 engine.log; exit 1; }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: engine
+          path: engine
+  app:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the app
+        run: |
+          xcodebuild -project App/PocketBuild.xcodeproj -scheme PocketBuild -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build > app.log 2>&1 || {
+            text=$(grep -E 'error:' app.log | sort -u | head -25 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            echo "::error title=App errors::$text"; tail -40 app.log; exit 1; }
+          mkdir -p Payload && cp -R build/Build/Products/Release-iphoneos/PocketBuild.app Payload/
+          tar czf app.tar.gz Payload
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app-without-engine
+          path: app.tar.gz
+  ipa:
+    needs: [engine, app]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+      - name: Put it together
+        run: |
+          tar xzf app-without-engine/app.tar.gz
+          app=Payload/PocketBuild.app
+          mkdir -p $app/Frameworks
+          cp -r engine/BuildEngine.framework $app/Frameworks/
+          chmod +x $app/PocketBuild $app/Frameworks/BuildEngine.framework/BuildEngine
+          cp -r Engine/MiniSDK $app/MiniSDK
+          cp -r Examples/HelloPhone $app/HelloPhone
+          rm -rf $app/HelloPhone/build.sh $app/HelloPhone/stubs
+          zip -qr9 PocketBuild.ipa Payload
+          ls -la PocketBuild.ipa
+      - uses: actions/upload-artifact@v7
+        with:
+          name: PocketBuild-ipa
+          path: PocketBuild.ipa

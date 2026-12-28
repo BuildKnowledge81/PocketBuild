@@ -1,0 +1,84 @@
+import ProjectBuilder
+import ProjectImporter
+import SwiftUI
+
+struct ProjectView: View {
+    @StateObject private var model: BuildModel
+
+    init(project: SavedProject) { _model = StateObject(wrappedValue: BuildModel(project: project)) }
+
+    var body: some View {
+        List {
+            if let problem = model.problem {
+                Section { Label(problem, systemImage: "xmark.octagon").foregroundStyle(.red) }
+            }
+            if model.plans.count > 1 {
+                Picker("App", selection: $model.selected) {
+                    ForEach(model.plans.indices, id: \.self) { Text(model.plans[$0].target).tag($0) }
+                }
+            }
+            if let plan = model.plan {
+                buildSection(plan)
+                Section("App") {
+                    LabeledContent("Bundle ID", value: plan.bundleID)
+                    LabeledContent("Needs iOS", value: plan.minimumOS)
+                    LabeledContent("Swift files", value: "\(plan.swiftFiles.count)")
+                    LabeledContent("Resources", value: "\(plan.resources.count)")
+                }
+                if !plan.issues.isEmpty {
+                    Section("Things to know") { ForEach(plan.issues, id: \.title) { IssueRow(issue: $0) } }
+                }
+            }
+            Section {
+                NavigationLink { FolderView(folder: model.project.folder) } label: { Label("Files", systemImage: "folder") }
+            }
+        }
+        .navigationTitle(model.project.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await model.load() }
+    }
+
+    @ViewBuilder private func buildSection(_ plan: BuildPlan) -> some View {
+        let obstacle = ProjectBuilder.obstacle(for: plan)
+        Section {
+            Button {
+                Task { await model.build() }
+            } label: {
+                HStack {
+                    Label(model.isBuilding ? "Building…" : "Build", systemImage: "hammer.fill").bold()
+                    if model.isBuilding { Spacer(); ProgressView() }
+                }
+            }
+            .disabled(model.isBuilding || obstacle != nil)
+            if let ipa = model.ipa {
+                ShareLink(item: ipa) { Label("Share IPA", systemImage: "square.and.arrow.up") }
+            }
+            if !model.log.isEmpty {
+                ScrollView(.horizontal) {
+                    Text(model.log).font(.caption.monospaced()).textSelection(.enabled)
+                }
+            }
+        } footer: {
+            if let obstacle { Text(obstacle) }
+        }
+    }
+}
+
+private struct IssueRow: View {
+    let issue: Issue
+
+    var body: some View {
+        Label {
+            VStack(alignment: .leading) {
+                Text(issue.title)
+                Text(issue.detail).font(.caption).foregroundStyle(.secondary)
+            }
+        } icon: {
+            switch issue.level {
+            case .blocked: Image(systemName: "xmark.octagon").foregroundStyle(.red)
+            case .risky: Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+            case .note: Image(systemName: "info.circle").foregroundStyle(.blue)
+            }
+        }
+    }
+}
