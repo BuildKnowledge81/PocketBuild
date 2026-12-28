@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(Darwin)
+import os
+#endif
 import ProjectImporter
 
 /// Turns an imported project into an unsigned IPA.
@@ -77,6 +80,8 @@ public struct ProjectBuilder {
             log("Compiling \(plan.swiftFiles.count) Swift \(plan.swiftFiles.count == 1 ? "file" : "files")\n")
             let object = scratch.appendingPathComponent("swift.o").path
             let sources = try swiftSources(plan, importedFolder: importedFolder, scratch: scratch)
+            let watcher = Self.watchMemory(log)
+            defer { watcher?.cancel() }
             guard engine.swift(swiftArguments(plan, files: sources, minimumOS: minimumOS, object: object), log: tidy) else {
                 throw ImportError("The Swift code didn't compile")
             }
@@ -147,6 +152,26 @@ public struct ProjectBuilder {
     static func languageMode(_ version: String) -> String {
         if version.hasPrefix("4.2") { return "4.2" }
         return ["4", "5", "6"].first { version.hasPrefix($0) } ?? "5"
+    }
+
+    /// Logs how much memory is in use whenever it has grown a lot, so it's clear how close iOS is to closing the app.
+    private static func watchMemory(_ log: @escaping (String) -> Void) -> DispatchSourceTimer? {
+        #if os(iOS)
+        func report() { log("  Memory: \((peakMemory() ?? 0) >> 20) MB used, \(os_proc_available_memory() >> 20) MB left\n") }
+        report()
+        var last = peakMemory() ?? 0
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "memory"))
+        timer.schedule(deadline: .now() + 0.25, repeating: 0.25)
+        timer.setEventHandler {
+            guard let now = peakMemory(), now - last >= 200 << 20 else { return }
+            last = now
+            report()
+        }
+        timer.resume()
+        return timer
+        #else
+        return nil
+        #endif
     }
 
     /// The most memory this app has used since it opened, in bytes. iOS closes apps that use too much.

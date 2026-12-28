@@ -55,9 +55,7 @@ struct ProjectView: View {
                 ShareLink(item: ipa) { Label("Share IPA", systemImage: "square.and.arrow.up") }
             }
             if !model.log.isEmpty {
-                ScrollView(.horizontal) {
-                    Text(model.log).font(.caption.monospaced()).textSelection(.enabled)
-                }
+                Text(model.log).font(.caption.monospaced()).textSelection(.enabled)
             }
         } footer: {
             if let obstacle { Text("Can't build yet. \(obstacle)") }

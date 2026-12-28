@@ -22,7 +22,16 @@ final class BuildModel: ObservableObject {
         try BuildEngine(library: Bundle.main.bundleURL.appendingPathComponent("Frameworks/BuildEngine.framework/BuildEngine"))
     }
 
-    init(project: SavedProject) { self.project = project }
+    /// The log of a build that's still running. If it's there when the app opens, iOS closed the app during that build.
+    private let unfinishedLog: URL
+
+    init(project: SavedProject) {
+        self.project = project
+        unfinishedLog = URL.cachesDirectory.appendingPathComponent("Unfinished \(project.name).txt")
+        if let text = try? String(contentsOf: unfinishedLog, encoding: .utf8) {
+            log = text + "\nPocketBuild closed before this build finished.\n"
+        }
+    }
 
     func load() async {
         let folder = project.folder
@@ -42,7 +51,11 @@ final class BuildModel: ObservableObject {
     func build() async {
         guard !isBuilding else { return }
         isBuilding = true
-        defer { isBuilding = false }
+        try? Data().write(to: unfinishedLog)
+        defer {
+            isBuilding = false
+            try? FileManager.default.removeItem(at: unfinishedLog)
+        }
         (log, ipa) = ("", nil)
         await load() // Files may have been edited since the last build.
         guard let plan else { return }
@@ -57,8 +70,13 @@ final class BuildModel: ObservableObject {
             let name = plan.target.replacingOccurrences(of: "/", with: "-")
             let output = URL.documentsDirectory.appendingPathComponent("\(name).ipa")
             let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("build")
+            // Appending is safe from several threads at once.
+            let saved = open(unfinishedLog.path, O_WRONLY | O_APPEND)
+            defer { if saved >= 0 { close(saved) } }
             try await ProjectBuilder.runWithLargeStack { [weak self] in
                 try builder.build(plan, importedFolder: folder, scratch: scratch, output: output) { text in
+                    // Saved straight away, because iOS gives no warning before closing an app.
+                    _ = Array(text.utf8).withUnsafeBytes { write(saved, $0.baseAddress, $0.count) }
                     Task { @MainActor in self?.log += text }
                 }
             }
