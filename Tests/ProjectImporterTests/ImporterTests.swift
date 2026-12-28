@@ -509,6 +509,9 @@ final class ImporterTests: XCTestCase {
             XCTAssertNil(PackageDownloader.Repository(bad), bad)
         }
         XCTAssertEqual(PackageDownload(location: "https://github.com/a/Kit.git").identity, "kit")
+        XCTAssertEqual(PackageDownloader.describe(received: 0, expected: -1), "connecting")
+        XCTAssertEqual(PackageDownloader.describe(received: 2_500_000, expected: -1), "2.5 MB")
+        XCTAssertEqual(PackageDownloader.describe(received: 50_000_000, expected: 200_000_000), "25% of 200 MB")
         let kept = ["Info.plist", "ios-arm64/x.a", "ios-arm64_armv7/x.a", "ios-arm64_x86_64-simulator/x.a", "ios-arm64_x86_64-maccatalyst/x.a", "macos-arm64/x.a"]
             .filter { PackageDownloader.isUseful("Kit-1/L.xcframework/" + $0) }
         XCTAssertEqual(kept, ["Info.plist", "ios-arm64/x.a", "ios-arm64_armv7/x.a"])

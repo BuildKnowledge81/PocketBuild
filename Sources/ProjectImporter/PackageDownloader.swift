@@ -84,16 +84,20 @@ public struct PackageDownloader {
     /// Exact versions that Xcode wrote down in `Package.resolved`, by package identity.
     let pins: [String: String]
     let log: (String) -> Void
+    let progress: (String) -> Void
 
-    public init(importedFolder: URL, log: @escaping (String) -> Void) {
+    public init(importedFolder: URL, log: @escaping (String) -> Void, progress: @escaping (String) -> Void = { _ in }) {
         folder = importedFolder.appendingPathComponent(Self.folderName)
         pins = Self.pins(in: importedFolder)
         self.log = log
+        self.progress = progress
     }
 
     /// Downloads everything `find` asks for, then looks again, because packages can need other packages.
-    public static func run(importedFolder: URL, log: @escaping (String) -> Void, find: () throws -> [PackageDownload]) async throws {
-        let downloader = PackageDownloader(importedFolder: importedFolder, log: log)
+    /// `progress` gets a short text about the current download, about twice a second.
+    public static func run(importedFolder: URL, log: @escaping (String) -> Void, progress: @escaping (String) -> Void = { _ in },
+                           find: () throws -> [PackageDownload]) async throws {
+        let downloader = PackageDownloader(importedFolder: importedFolder, log: log, progress: progress)
         var done: Set<String> = []
         for _ in 0..<20 {
             let wanted = try find().filter { !done.contains($0.location) }
@@ -190,9 +194,11 @@ public struct PackageDownloader {
     }
 
     private func fetch(_ url: URL, to target: URL, name: String, checksum: String? = nil, dropFirstFolder: Bool = true) async throws {
-        let (file, response) = try await URLSession.shared.download(from: url)
         let files = FileManager.default
+        let file = files.temporaryDirectory.appendingPathComponent("PocketBuild-\(UUID().uuidString).zip")
         defer { try? files.removeItem(at: file) }
+        let response = try await receive(url, as: file, name: name)
+        progress("\(name): unpacking")
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw ImportError("\(name) couldn't be downloaded") }
         let data = try Data(contentsOf: file, options: .mappedIfSafe)
         #if canImport(CryptoKit)
@@ -212,6 +218,53 @@ public struct PackageDownloader {
         }
         try? files.removeItem(at: target)
         try files.moveItem(at: contents, to: target)
+    }
+
+    /// Downloads a file while reporting how far it is.
+    private func receive(_ url: URL, as file: URL, name: String) async throws -> URLResponse? {
+        progress("\(name): connecting")
+        return try await withCheckedThrowingContinuation { continuation in
+            let receiver = Receiver(file: file, continuation: continuation) { [progress] received, expected in
+                progress("\(name): " + Self.describe(received: received, expected: expected))
+            }
+            let session = URLSession(configuration: .default, delegate: receiver, delegateQueue: nil)
+            session.downloadTask(with: url).resume()
+            session.finishTasksAndInvalidate()
+        }
+    }
+
+    /// The session calls these one at a time, so nothing here is used from two threads at once.
+    private final class Receiver: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+        private let file: URL, continuation: CheckedContinuation<URLResponse?, Error>, report: (Int64, Int64) -> Void
+        private var lastReport = Date.distantPast, problem: Error?
+
+        init(file: URL, continuation: CheckedContinuation<URLResponse?, Error>, report: @escaping (Int64, Int64) -> Void) {
+            (self.file, self.continuation, self.report) = (file, continuation, report)
+        }
+
+        func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
+                        totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+            guard Date().timeIntervalSince(lastReport) >= 0.5 else { return }
+            lastReport = Date()
+            report(totalBytesWritten, totalBytesExpectedToWrite)
+        }
+
+        func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+            // It's deleted as soon as this returns.
+            do { try FileManager.default.moveItem(at: location, to: file) } catch { problem = error }
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            if let error = error ?? problem { continuation.resume(throwing: error) } else { continuation.resume(returning: task.response) }
+        }
+    }
+
+    /// GitHub usually doesn't say how large a package is, so then there's only an amount and no percentage.
+    static func describe(received: Int64, expected: Int64) -> String {
+        func megabytes(_ bytes: Int64) -> String { String(format: bytes < 10_000_000 ? "%.1f MB" : "%.0f MB", Double(bytes) / 1_000_000) }
+        guard received > 0 else { return "connecting" }
+        guard expected >= received else { return megabytes(received) }
+        return "\(received * 100 / expected)% of \(megabytes(expected))"
     }
 
     /// Libraries come with versions for Macs, TVs and simulators, which are most of the download.

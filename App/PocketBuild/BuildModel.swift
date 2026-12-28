@@ -9,6 +9,8 @@ final class BuildModel: ObservableObject {
     @Published private(set) var problem: String?
     @Published private(set) var log = ""
     @Published private(set) var isBuilding = false
+    /// How far the current download is.
+    @Published private(set) var progress = ""
     @Published private(set) var ipa: URL?
 
     let project: SavedProject
@@ -53,11 +55,12 @@ final class BuildModel: ObservableObject {
         guard !isBuilding else { return }
         isBuilding = true
         defer { isBuilding = false }
-        (log, ipa) = ("", nil)
+        (log, ipa, progress) = ("", nil, "")
         let folder = project.folder, number = selected
         do {
             try await Task.detached(priority: .userInitiated) { [weak self] in
-                try await PackageDownloader.run(importedFolder: folder, log: { text in Task { @MainActor in self?.log += text } }) {
+                try await PackageDownloader.run(importedFolder: folder, log: { text in Task { @MainActor in self?.log += text } },
+                                                progress: { text in Task { @MainActor in self?.progress = text } }) {
                     guard let file = ProjectImporter.findProjects(in: folder).first else { throw ImportError("The Xcode project is missing") }
                     let plans = try ProjectImporter.plans(for: file, importedFolder: folder)
                     return plans.indices.contains(number) ? plans[number].downloads : []

@@ -51,6 +51,9 @@ struct ProjectView: View {
                     }
                 }
                 .disabled(model.isBuilding)
+                if model.isBuilding && !model.progress.isEmpty {
+                    Text(model.progress).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                }
             }
             Button {
                 Task { await model.build() }
