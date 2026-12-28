@@ -19,9 +19,50 @@ final class BuilderTests: XCTestCase {
         return try XCTUnwrap(ProjectImporter.plans(for: project, importedFolder: folder).first)
     }
 
-    func testSwiftProjectsAreExplained() throws {
+    var miniSDK: URL { repo.appendingPathComponent("Engine/MiniSDK") }
+
+    func testMissingSDKIsExplained() throws {
         try Data("import SwiftUI".utf8).write(to: folder.appendingPathComponent("Hello/HelloPhone/App.swift"))
-        XCTAssertEqual(ProjectBuilder.obstacle(for: try plan())?.contains("Swift compiler"), true)
+        XCTAssertEqual(ProjectBuilder.obstacle(for: try plan(), sdk: miniSDK)?.contains("needs SwiftUI"), true)
+    }
+
+    func testLanguageModes() {
+        XCTAssertEqual(["5.0", "5.9", "6.0", "4.2", "4.0", ""].map(ProjectBuilder.languageMode), ["5", "5", "6", "4.2", "4", "5"])
+    }
+
+    /// Needs the local engine, a swift-frontend for this computer, and the output of Engine/build-stdlib.sh.
+    func testBuildsSwift() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let engine = environment["BUILD_ENGINE"], environment["SWIFT_FRONTEND"] != nil, let library = environment["SWIFT_LIBRARY"] else {
+            throw XCTSkip("The Swift compiler isn't set up")
+        }
+        let folder = self.folder!, files = FileManager.default, stdlib = URL(fileURLWithPath: library)
+        try files.removeItem(at: folder.appendingPathComponent("Hello"))
+        try files.copyItem(at: repo.appendingPathComponent("Examples/HelloSwift"), to: folder.appendingPathComponent("Hello"))
+        let sdk = folder.appendingPathComponent("SDK")
+        try files.copyItem(at: miniSDK, to: sdk)
+        try files.copyItem(at: stdlib.appendingPathComponent("lib"), to: sdk.appendingPathComponent("usr/lib/swift"))
+        let builder = ProjectBuilder(engine: try BuildEngine(library: URL(fileURLWithPath: engine)), sdk: sdk,
+                                     swiftResources: stdlib.appendingPathComponent("resources"), moduleCache: folder.appendingPathComponent("cache"))
+        let output = folder.appendingPathComponent("Hello.ipa"), scratch = folder.appendingPathComponent("scratch")
+        final class Text: @unchecked Sendable { var value = "" }
+        func build() throws -> String {
+            let text = Text()
+            do {
+                try builder.build(try plan(), importedFolder: folder, scratch: scratch, output: output) { text.value += $0 }
+            } catch { text.value += "FAILED: \(error)" }
+            return text.value
+        }
+        var log = try build()
+        XCTAssertTrue(log.contains("Done in"), log)
+        if let keep = environment["KEEP_IPA"] {
+            try? files.removeItem(atPath: keep)
+            try files.copyItem(atPath: output.path, toPath: keep)
+        }
+        try Data("func broken() -> Int { return \"text\" }".utf8).write(to: folder.appendingPathComponent("Hello/HelloSwift/Message.swift"))
+        log = try build()
+        XCTAssertTrue(log.contains("Hello/HelloSwift/Message.swift:1:31: error: cannot convert return expression"), log)
+        XCTAssertTrue(log.contains("FAILED: The Swift code didn't compile"), log)
     }
 
     func testFrameworkFlags() {
@@ -31,7 +72,8 @@ final class BuilderTests: XCTestCase {
     /// Needs the engine built for this computer: see Engine/build-local.sh.
     func testBuildsAProjectFromStartToFinish() async throws {
         guard let path = ProcessInfo.processInfo.environment["BUILD_ENGINE"] else { throw XCTSkip("BUILD_ENGINE isn't set") }
-        let builder = ProjectBuilder(engine: try BuildEngine(library: URL(fileURLWithPath: path)), sdk: repo.appendingPathComponent("Engine/MiniSDK"))
+        let builder = ProjectBuilder(engine: try BuildEngine(library: URL(fileURLWithPath: path)), sdk: miniSDK,
+                                     swiftResources: miniSDK, moduleCache: self.folder)
         let folder = self.folder!, output = folder.appendingPathComponent("Hello.ipa"), scratch = folder.appendingPathComponent("scratch")
         let source = folder.appendingPathComponent("Hello/HelloPhone/main.c"), good = try Data(contentsOf: source)
         final class Text: @unchecked Sendable { var value = "" }

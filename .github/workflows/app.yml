@@ -6,26 +6,57 @@ on:
     paths: [App/**, Engine/**, Sources/**, Tests/**, Examples/**, Package.swift, .github/workflows/app.yml]
 permissions:
   contents: read
+  actions: read
 jobs:
   engine:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      # The run of swift-compiler.yml that made the compiler. GitHub keeps its files for 90 days.
+      COMPILER_RUN: 52277877788
     steps:
       - uses: actions/checkout@v7
       - id: cache
         uses: actions/cache@v6
         with:
           path: engine
-          key: engine-${{ hashFiles('Engine/Engine.*', 'Engine/build.sh') }}
+          key: engine-52277877788-${{ hashFiles('Engine/Engine.*', 'Engine/build.sh') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: swift-for-iphone
+          run-id: ${{ env.COMPILER_RUN }}
+          github-token: ${{ github.token }}
       - if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q clang-18 clang-tools-18 lld-18 llvm-18 cmake ninja-build python3-pip unzip
-          WORK="$RUNNER_TEMP/work" Engine/build.sh engine > engine.log 2>&1 || { grep -E 'error|Error' engine.log | head -20; tail -40 engine.log; exit 1; }
+          mkdir compiler && tar xzf swift-for-iphone.tar.gz -C compiler
+          Engine/build.sh compiler engine > engine.log 2>&1 || {
+            text=$(grep -vE '^ld: warning' engine.log | tail -40 | cut -c1-300 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            echo "::error title=Engine errors::$text"; exit 1; }
+          tail -30 engine.log
       - uses: actions/upload-artifact@v7
         with:
           name: engine
           path: engine
+  stdlib:
+    runs-on: ubuntu-24.04
+    container: swift:6.4.0-noble
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - id: cache
+        uses: actions/cache@v6
+        with:
+          path: stdlib
+          key: stdlib-6.4.0-${{ hashFiles('Engine/build-stdlib.sh', 'Engine/stdlib.py') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          command -v python3 > /dev/null || { apt-get update -q && apt-get install -y -q python3; }
+          Engine/build-stdlib.sh stdlib
+      - uses: actions/upload-artifact@v7
+        with:
+          name: stdlib
+          path: stdlib
   app:
     # Macs can take a long time to get, so a newer push waits for this job instead of taking its place in line.
     concurrency:
@@ -52,7 +83,7 @@ jobs:
           name: app-without-engine
           path: app.tar.gz
   ipa:
-    needs: [engine, app]
+    needs: [engine, stdlib, app]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -62,10 +93,12 @@ jobs:
           tar xzf app-without-engine/app.tar.gz
           app=Payload/PocketBuild.app
           mkdir -p $app/Frameworks
-          cp -r engine/BuildEngine.framework $app/Frameworks/
-          chmod +x $app/PocketBuild $app/Frameworks/BuildEngine.framework/BuildEngine
+          cp -r engine/* $app/Frameworks/
+          chmod +x $app/PocketBuild $app/Frameworks/BuildEngine.framework/BuildEngine $app/Frameworks/*.dylib
           cp -r Engine/MiniSDK $app/MiniSDK
-          cp -r Examples/HelloPhone $app/HelloPhone
+          cp -r stdlib/lib $app/MiniSDK/usr/lib/swift
+          cp -r stdlib/resources $app/SwiftResources
+          cp -r Examples/HelloPhone Examples/HelloSwift $app/
           rm -rf $app/HelloPhone/build.sh $app/HelloPhone/stubs
           zip -qr9 PocketBuild.ipa Payload
           ls -la PocketBuild.ipa

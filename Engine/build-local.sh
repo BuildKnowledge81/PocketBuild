@@ -5,6 +5,6 @@ set -euo pipefail
 output=$(realpath -m "${1:?Usage: build-local.sh <output.so>}")
 cd "$(dirname "$0")"
 llvm=/usr/lib/llvm-18
-clang++-18 -std=c++17 -fno-rtti -O1 -fPIC -shared -I$llvm/include Engine.cpp -o "$output" -L$llvm/lib -fuse-ld=lld \
+clang++-18 -std=c++17 -fno-rtti -O1 -fPIC -shared -I$llvm/include Engine.cpp LocalSwift.cpp -o "$output" -L$llvm/lib -fuse-ld=lld \
     -Wl,--start-group $llvm/lib/libclang{Frontend,CodeGen,Driver,Parse,Sema,Serialization,Analysis,Edit,AST,ASTMatchers,Lex,Basic,Support,APINotes}.a \
     $llvm/lib/liblld{MachO,Common}.a -Wl,--end-group -lLLVM-18

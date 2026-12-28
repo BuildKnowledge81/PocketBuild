@@ -8,6 +8,9 @@ public final class BuildEngine: @unchecked Sendable {
 
     private let clangTool: Tool
     private let linkTool: Tool
+    private let swiftTool: Tool?
+    /// Whether this engine includes the Swift compiler.
+    public var hasSwift: Bool { swiftTool != nil }
 
     /// - Parameter library: `BuildEngine.framework/BuildEngine` on an iPhone.
     public init(library: URL) throws {
@@ -20,10 +23,13 @@ public final class BuildEngine: @unchecked Sendable {
         }
         clangTool = try find("pb_clang")
         linkTool = try find("pb_link")
+        swiftTool = try? find("pb_swift")
     }
 
     func clang(_ arguments: [String], log: @escaping (String) -> Void) -> Bool { run(clangTool, arguments, log) }
     func link(_ arguments: [String], log: @escaping (String) -> Void) -> Bool { run(linkTool, arguments, log) }
+
+    func swift(_ arguments: [String], log: @escaping (String) -> Void) -> Bool { swiftTool.map { run($0, arguments, log) } ?? false }
 
     private final class Box {
         let log: (String) -> Void

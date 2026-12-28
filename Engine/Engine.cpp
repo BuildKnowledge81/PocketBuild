@@ -9,6 +9,15 @@
 #include "llvm/Support/CrashRecoveryContext.h"
 #include "llvm/Support/TargetSelect.h"
 #include "llvm/Support/raw_ostream.h"
+#if LLVM_VERSION_MAJOR >= 21
+#include "llvm/Support/VirtualFileSystem.h"
+#endif
+#ifdef WITH_SWIFT
+#include "swift/Basic/InitializeSwiftModules.h"
+#include "swift/FrontendTool/FrontendTool.h"
+#include <cstdio>
+#include <unistd.h>
+#endif
 
 #include <mutex>
 #include <string>
@@ -45,9 +54,16 @@ EXPORT int pb_clang(const char *const *arguments, int count, pb_log log, void *c
     bool worked = false;
     {
         llvm::raw_string_ostream stream(messages);
+#if LLVM_VERSION_MAJOR >= 21
+        clang::DiagnosticOptions options;
+        clang::CompilerInstance compiler;
+        compiler.createVirtualFileSystem();
+        compiler.createDiagnostics(new clang::TextDiagnosticPrinter(stream, options));
+#else
         auto options = llvm::makeIntrusiveRefCnt<clang::DiagnosticOptions>();
         clang::CompilerInstance compiler;
         compiler.createDiagnostics(new clang::TextDiagnosticPrinter(stream, options.get()));
+#endif
         if (clang::CompilerInvocation::CreateFromArgs(compiler.getInvocation(), llvm::ArrayRef(arguments, count), compiler.getDiagnostics())) {
             clang::EmitObjAction action;
             llvm::CrashRecoveryContext recovery;
@@ -75,3 +91,51 @@ EXPORT int pb_link(const char *const *arguments, int count, pb_log log, void *co
     if (!messages.empty()) log(context, messages.c_str());
     return result.retCode == 0;
 }
+
+#ifdef WITH_SWIFT
+/// Collects everything written to standard error, which is where the Swift compiler sends its messages.
+class ErrorCapture {
+    FILE *file = tmpfile();
+    int original = -1;
+
+public:
+    ErrorCapture() {
+        if (!file) return;
+        fflush(stderr);
+        original = dup(STDERR_FILENO);
+        dup2(fileno(file), STDERR_FILENO);
+    }
+    std::string finish() {
+        std::string text;
+        if (!file) return text;
+        llvm::errs().flush();
+        fflush(stderr);
+        if (original >= 0) {
+            dup2(original, STDERR_FILENO);
+            close(original);
+        }
+        rewind(file);
+        char buffer[4096];
+        while (size_t count = fread(buffer, 1, sizeof buffer, file)) text.append(buffer, count);
+        fclose(file);
+        file = nullptr;
+        return text;
+    }
+};
+
+EXPORT int pb_swift(const char *const *arguments, int count, pb_log log, void *context) {
+    prepare();
+    static std::once_flag once;
+    std::call_once(once, [] { initializeSwiftModules(); });
+    int code = 1;
+    ErrorCapture capture;
+    llvm::CrashRecoveryContext recovery;
+    bool finished = recovery.RunSafely([&] {
+        code = swift::performFrontend(llvm::ArrayRef(arguments, count), "swift-frontend", (void *)&pb_swift);
+    });
+    std::string messages = capture.finish();
+    if (!finished) messages += "The Swift compiler crashed. Close and reopen PocketBuild before trying again.\n";
+    if (!messages.empty()) log(context, messages.c_str());
+    return finished && code == 0;
+}
+#endif

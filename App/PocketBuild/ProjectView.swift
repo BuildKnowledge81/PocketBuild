@@ -39,7 +39,7 @@ struct ProjectView: View {
     }
 
     @ViewBuilder private func buildSection(_ plan: BuildPlan) -> some View {
-        let obstacle = ProjectBuilder.obstacle(for: plan)
+        let obstacle = ProjectBuilder.obstacle(for: plan, sdk: BuildModel.sdk)
         Section {
             Button {
                 Task { await model.build() }

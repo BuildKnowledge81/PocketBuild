@@ -14,6 +14,8 @@ final class BuildModel: ObservableObject {
     let project: SavedProject
     var plan: BuildPlan? { plans.indices.contains(selected) ? plans[selected] : nil }
 
+    static let sdk = Bundle.main.bundleURL.appendingPathComponent("MiniSDK")
+
     /// Loaded once, because the compiler can't be unloaded.
     private static let engine = Result {
         try BuildEngine(library: Bundle.main.bundleURL.appendingPathComponent("Frameworks/BuildEngine.framework/BuildEngine"))
@@ -44,7 +46,9 @@ final class BuildModel: ObservableObject {
         await load() // Files may have been edited since the last build.
         guard let plan else { return }
         do {
-            let builder = ProjectBuilder(engine: try Self.engine.get(), sdk: Bundle.main.bundleURL.appendingPathComponent("MiniSDK"))
+            let builder = ProjectBuilder(engine: try Self.engine.get(), sdk: Self.sdk,
+                                         swiftResources: Bundle.main.bundleURL.appendingPathComponent("SwiftResources"),
+                                         moduleCache: URL.cachesDirectory.appendingPathComponent("Modules"))
             let folder = project.folder
             let name = plan.target.replacingOccurrences(of: "/", with: "-")
             let output = URL.documentsDirectory.appendingPathComponent("\(name).ipa")

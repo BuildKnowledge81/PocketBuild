@@ -35,7 +35,8 @@ struct ProjectListView: View {
                     } actions: {
                         Button("Import Zip") { picking = .zip }.buttonStyle(.borderedProminent)
                         Button("Import Folder") { picking = .folder }
-                        Button("Add Example") { addExample() }
+                        Button("Add C Example") { addExample("HelloPhone") }
+                        Button("Add Swift Example") { addExample("HelloSwift") }
                     }
                 }
             }
@@ -45,7 +46,8 @@ struct ProjectListView: View {
                 Menu("Add", systemImage: "plus") {
                     Button("Import Zip", systemImage: "doc.zipper") { picking = .zip }
                     Button("Import Folder", systemImage: "folder") { picking = .folder }
-                    Button("Add Example", systemImage: "sparkles") { addExample() }
+                    Button("Add C Example", systemImage: "sparkles") { addExample("HelloPhone") }
+                    Button("Add Swift Example", systemImage: "swift") { addExample("HelloSwift") }
                 }
                 .disabled(library.isImporting)
             }
@@ -61,7 +63,7 @@ struct ProjectListView: View {
         }
     }
 
-    private func addExample() { add(Bundle.main.bundleURL.appendingPathComponent("HelloPhone")) }
+    private func addExample(_ name: String) { add(Bundle.main.bundleURL.appendingPathComponent(name)) }
 
     private func add(_ url: URL) {
         Task {
