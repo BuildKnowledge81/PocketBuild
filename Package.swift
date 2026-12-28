@@ -4,10 +4,12 @@ import PackageDescription
 let package = Package(
     name: "PocketBuild",
     platforms: [.iOS(.v17), .macOS(.v13)],
-    products: [.library(name: "ProjectImporter", targets: ["ProjectImporter"])],
+    products: [.library(name: "PocketBuildKit", targets: ["ProjectImporter", "ProjectBuilder"])],
     targets: [
         .target(name: "ProjectImporter"),
+        .target(name: "ProjectBuilder", dependencies: ["ProjectImporter"]),
         .executableTarget(name: "pocketbuild", dependencies: ["ProjectImporter"]),
         .testTarget(name: "ProjectImporterTests", dependencies: ["ProjectImporter"]),
+        .testTarget(name: "ProjectBuilderTests", dependencies: ["ProjectBuilder"]),
     ]
 )

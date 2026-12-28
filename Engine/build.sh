@@ -1,12 +1,12 @@
 #!/bin/bash
-# Builds PhoneBuilder.ipa on Linux: an iPhone app with a C compiler (Clang) and linker (LLD) inside.
+# Builds BuildEngine.framework on Linux: a C compiler (Clang) and linker (LLD) that run inside an iPhone app.
 # Uses no Xcode or Apple SDK. System headers are Apple's open-source ones, as shipped with Zig.
 #
-# Needs: swift, and on Ubuntu 24.04: apt install clang-18 clang-tools-18 lld-18 llvm-18 cmake ninja-build python3-pip unzip zip
-# Usage: ./build.sh [output.ipa]     WORK=folder chooses where the big build files go (about 5 GB).
+# Needs, on Ubuntu 24.04: apt install clang-18 clang-tools-18 lld-18 llvm-18 cmake ninja-build python3-pip unzip
+# Usage: ./build.sh [output folder]     WORK=folder chooses where the big build files go (about 5 GB).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-output=$(realpath -m "${1:-$here/PhoneBuilder.ipa}")
+output=$(realpath -m "${1:-$here/out}")
 work=$(realpath -m "${WORK:-$here/.work}")
 mkdir -p "$work" && cd "$work"
 target=arm64-apple-ios16.0
@@ -94,17 +94,26 @@ ninja -C b-llvm clangFrontend clangCodeGen lldMachO lldCommon LLVMAArch64CodeGen
 flags=(-target $target -isysroot sysroot -std=c++17 -fno-rtti -Os -Wall
        -isystem llvmsrc/llvm/include -isystem llvmsrc/clang/include -isystem llvmsrc/lld/include
        -isystem b-llvm/include -isystem b-llvm/tools/clang/include)
-clang++-18 "${flags[@]}" -c "$here/Sources/App.cpp" -o App.o
-clang++-18 "${flags[@]}" -c "$here/Sources/Engine.cpp" -o Engine.o
+clang++-18 "${flags[@]}" -fvisibility=hidden -c "$here/Engine.cpp" -o Engine.o
+framework="$output/BuildEngine.framework"
+rm -rf "$framework" && mkdir -p "$framework"
 # The header space leaves room for the signing tool to add its signature.
-ld64.lld-18 -arch arm64 -platform_version ios 16.0 17.0 -headerpad 0x4000 -dead_strip -S -x \
-    -syslibroot sysroot -o PhoneBuilder App.o Engine.o b-llvm/lib/lib{LLVM,clang,lld}*.a \
-    -lc++ -lSystem "$here/Resources/stubs/libobjc.tbd" \
-    -needed_library "$here/Resources/stubs/UIKit.tbd" -needed_library "$here/AppStubs/Foundation.tbd"
-
-swift run --package-path "$here/.." pocketbuild package "$here" "$work/PhoneBuilder" "$work/large.ipa"
-# Compress it, which makes it about a third of the size.
-rm -rf ipa "$output"
-unzip -q large.ipa -d ipa
-(cd ipa && zip -qr9 "$output" Payload)
-echo "Made $output"
+ld64.lld-18 -dylib -arch arm64 -platform_version ios 16.0 18.0 -headerpad 0x4000 -dead_strip -S -x \
+    -install_name @rpath/BuildEngine.framework/BuildEngine -exported_symbol _pb_clang -exported_symbol _pb_link \
+    -syslibroot sysroot -o "$framework/BuildEngine" Engine.o b-llvm/lib/lib{LLVM,clang,lld}*.a -lc++ -lSystem
+cat > "$framework/Info.plist" <<'P'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+	<key>CFBundleExecutable</key><string>BuildEngine</string>
+	<key>CFBundleIdentifier</key><string>com.pocketbuild.engine</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleName</key><string>BuildEngine</string>
+	<key>CFBundlePackageType</key><string>FMWK</string>
+	<key>CFBundleShortVersionString</key><string>1.0</string>
+	<key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
+	<key>CFBundleVersion</key><string>1</string>
+	<key>MinimumOSVersion</key><string>16.0</string>
+</dict></plist>
+P
+echo "Made $framework"
