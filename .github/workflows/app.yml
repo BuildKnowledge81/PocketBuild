@@ -27,10 +27,10 @@ jobs:
           name: engine
           path: engine
   app:
-    # Only this job is replaced by newer pushes. The engine is slow to build, so let it finish and be cached.
+    # Macs can take a long time to get, so a newer push waits for this job instead of taking its place in line.
     concurrency:
       group: app-${{ github.ref }}
-      cancel-in-progress: true
+      cancel-in-progress: false
     runs-on: macos-26
     timeout-minutes: 60
     steps:
