@@ -26,6 +26,15 @@ final class BuilderTests: XCTestCase {
         XCTAssertEqual(ProjectBuilder.obstacle(for: try plan(), sdk: miniSDK)?.contains("needs SwiftUI"), true)
     }
 
+    func testApplesSDKLeavesModulesToTheCompiler() throws {
+        let sdk = folder.appendingPathComponent("Apple")
+        var plan = try plan()
+        plan.imports = ["SQLite3"]
+        XCTAssertTrue(ProjectBuilder.obstacle(for: plan, sdk: sdk)?.contains("SQLite3") == true)
+        try FileManager.default.createDirectory(at: sdk.appendingPathComponent("usr/include"), withIntermediateDirectories: true)
+        XCTAssertFalse(ProjectBuilder.obstacle(for: plan, sdk: sdk)?.contains("SQLite3") == true)
+    }
+
     func testInstallsAnSDK() throws {
         func zip(_ canonicalName: String, _ root: String) throws -> Data {
             var zip = ZipWriter()

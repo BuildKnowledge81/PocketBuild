@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Makes test apps that together use every framework in frameworks.txt, to find the ones PocketBuild can't handle.
 
+IOKit is left out: PocketBuild 0.5 refuses to try it, because Apple gives it no module on iPhone.
+
 Usage: make.py <output folder>
 """
 import pathlib, sys

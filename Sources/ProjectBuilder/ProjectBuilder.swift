@@ -23,7 +23,9 @@ public struct ProjectBuilder {
 
     /// Why this version can't build the project, or nil if it can try.
     public static func obstacle(for plan: BuildPlan, sdk: URL) -> String? {
-        let missing = plan.imports.filter { !hasModule($0, in: sdk) }
+        // Apple's SDK keeps modules in many places and code can check for them itself, so the compiler decides.
+        let isApples = FileManager.default.fileExists(atPath: sdk.appendingPathComponent("usr/include").path)
+        let missing = isApples ? [] : plan.imports.filter { !hasModule($0, in: sdk) }
         if !missing.isEmpty { return "This project needs \(missing.joined(separator: ", ")), which comes with Apple's SDK. Import your copy of iPhoneOS.sdk as a zip." }
         let other = plan.clangFiles.filter { !$0.lowercased().hasSuffix(".c") }
         if let first = other.first { return "Only plain C files can be compiled so far, not \(URL(fileURLWithPath: first).lastPathComponent)." }
