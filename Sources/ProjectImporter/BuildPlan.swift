@@ -185,9 +185,6 @@ public enum ProjectImporter {
         if byType["atlas"] != nil {
             add(.risky, "Sprite atlas", "Game sprites need packing without Apple's TextureAtlas tool.")
         }
-        if byType["xcstrings"] != nil {
-            add(.risky, "String catalog", "Translations need converting to the older .strings format.")
-        }
         let frameworkNames = phases.filter { $0["isa"]?.string == "PBXFrameworksBuildPhase" }
             .flatMap { $0["files"]?.strings ?? [] }
             .compactMap { project.objects[$0]?["fileRef"]?.string }

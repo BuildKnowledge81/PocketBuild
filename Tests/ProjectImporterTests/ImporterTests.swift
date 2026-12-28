@@ -235,13 +235,14 @@ final class ImporterTests: XCTestCase {
         """)
         try write("Demo/Demo/fr.lproj/Localizable.strings", "bonjour")
         try write("Demo/Demo/Data.bundle/inner/a.txt", "a")
-        try write("Demo/Demo/Words.xcstrings")
+        try write("Demo/Demo/Shader.metal")
+        try write("Demo/Demo/Words.xcstrings", #"{"sourceLanguage":"en","strings":{},"version":"1.0"}"#)
         try write("Demo/Demo/Assets.xcassets/Pic.imageset/Contents.json", #"{"images":[{"filename":"p.jpg","idiom":"universal","scale":"2x"}]}"#)
         try write("Demo/Demo/Assets.xcassets/Pic.imageset/p.jpg", "jpeg")
         let (app, skipped) = try package(program())
-        XCTAssertEqual(skipped, ["Demo/Demo/Words.xcstrings"])
+        XCTAssertEqual(skipped, ["Demo/Demo/Shader.metal"])
         XCTAssertTrue(FileManager.default.fileExists(atPath: app.appendingPathComponent("Pic@2x.png").path))
-        for path in ["Demo", "PkgInfo", "logo.png", "fr.lproj/Localizable.strings", "Data.bundle/inner/a.txt"] {
+        for path in ["Demo", "PkgInfo", "logo.png", "fr.lproj/Localizable.strings", "Data.bundle/inner/a.txt", "en.lproj/Words.strings"] {
             XCTAssertTrue(FileManager.default.fileExists(atPath: app.appendingPathComponent(path).path), path)
         }
         let data = try Data(contentsOf: app.appendingPathComponent("Info.plist"))
@@ -316,5 +317,53 @@ final class ImporterTests: XCTestCase {
     func testAssetSymbolNames() {
         let names = AssetCatalog.symbols(["AccentColor", "brand-blue", "Red", "2nd", "Default", "Brand Blue", "--"], dropping: "Color")
         XCTAssertEqual(names.map(\.symbol), ["accent", "brandBlue", "_2nd", "`default`"])
+    }
+
+    // MARK: Translations
+
+    func testStringCatalog() throws {
+        let json = #"""
+        {"sourceLanguage":"en","version":"1.0","strings":{
+          "Hello":{"localizations":{"fr":{"stringUnit":{"state":"translated","value":"Bonjour"}},"de":{"stringUnit":{"state":"new","value":""}}}},
+          "Untranslated":{},
+          "Tap":{"localizations":{"fr":{"variations":{"device":{"mac":{"stringUnit":{"state":"translated","value":"Cliquer"}},"other":{"stringUnit":{"state":"translated","value":"Toucher"}}}}}}},
+          "%lld items":{"localizations":{"en":{"variations":{"plural":{"one":{"stringUnit":{"state":"translated","value":"%lld item"}},"other":{"stringUnit":{"state":"translated","value":"%lld items"}}}}}}},
+          "%@ has %lld":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"%1$@ has %#@n@"},
+            "substitutions":{"n":{"argNum":2,"formatSpecifier":"lld","variations":{"plural":{"one":{"stringUnit":{"state":"translated","value":"%arg cat"}},"other":{"stringUnit":{"state":"translated","value":"%arg cats"}}}}}}}}}
+        }}
+        """#
+        let files = Dictionary(uniqueKeysWithValues: try StringCatalog.convert(Data(json.utf8), table: "T").map { ($0.path, $0.data) })
+        XCTAssertEqual(files.keys.sorted(), ["de.lproj/T.strings", "en.lproj/T.strings", "en.lproj/T.stringsdict", "fr.lproj/T.strings"])
+        func read(_ path: String) throws -> [String: Any] {
+            try XCTUnwrap(PropertyListSerialization.propertyList(from: try XCTUnwrap(files[path]), format: nil) as? [String: Any])
+        }
+        XCTAssertEqual(try read("fr.lproj/T.strings") as? [String: String], ["Hello": "Bonjour", "Tap": "Toucher"])
+        XCTAssertEqual(try read("de.lproj/T.strings").count, 0)
+        let dict = try read("en.lproj/T.stringsdict")
+        let items = try XCTUnwrap((dict["%lld items"] as? [String: Any])?["value"] as? [String: String])
+        XCTAssertEqual(items, ["one": "%lld item", "other": "%lld items", "NSStringFormatSpecTypeKey": "NSStringPluralRuleType", "NSStringFormatValueTypeKey": "lld"])
+        let cats = try XCTUnwrap(dict["%@ has %lld"] as? [String: Any])
+        XCTAssertEqual(cats["NSStringLocalizedFormatKey"] as? String, "%1$@ has %2$#@n@")
+        XCTAssertEqual((cats["n"] as? [String: String])?["other"], "%lld cats")
+        XCTAssertThrowsError(try StringCatalog.convert(Data("{}".utf8), table: "T"))
+    }
+
+    func testNumberSpecifiers() {
+        XCTAssertEqual(["%lld a", "100%% of %d", "%2$lu x", "%@ only", "50%"].map(StringCatalog.firstNumberSpecifier), ["lld", "d", "lu", nil, nil])
+    }
+
+    /// Prints the generated asset code, so it can be compiled against stand-ins for SwiftUI.
+    func testGeneratedAssetCode() throws {
+        try write("A.xcassets/Brand.colorset/Contents.json", """
+        {"colors":[{"idiom":"universal","color":{"color-space":"srgb","components":{"red":"1.0","green":"0.0","blue":"0.0","alpha":"1.0"}}},
+        {"idiom":"universal","appearances":[{"appearance":"luminosity","value":"dark"}],"color":{"color-space":"srgb","components":{"red":"0.0","green":"0.0","blue":"1.0","alpha":"1.0"}}}]}
+        """)
+        try write("A.xcassets/Red.colorset/Contents.json", #"{"colors":[{"idiom":"universal","color":{"color-space":"srgb","components":{"red":"0.9","green":"0.0","blue":"0.0","alpha":"1.0"}}}]}"#)
+        try write("A.xcassets/Logo.imageset/Contents.json", #"{"images":[{"filename":"a.png","idiom":"universal"}]}"#)
+        try write("A.xcassets/Logo.imageset/a.png", "x")
+        let source = try AssetCatalog(catalogs: [folder.appendingPathComponent("A.xcassets")], icon: nil).swiftSource
+        XCTAssertTrue(source.contains("static var brand: Color"))
+        XCTAssertFalse(source.contains("static var red:"))
+        if let path = ProcessInfo.processInfo.environment["ASSET_SOURCE"] { try Data(source.utf8).write(to: URL(fileURLWithPath: path)) }
     }
 }
