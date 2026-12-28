@@ -1,0 +1,198 @@
+import Foundation
+
+/// Converts asset catalogs without Apple's `actool`. Images and icons become ordinary files in the app.
+/// Colors become Swift code, because iOS can only look up named colors in Apple's private compiled format.
+public struct AssetCatalog {
+    public private(set) var files: [(path: String, data: Data)] = []
+    public private(set) var infoPlist: [String: Any] = [:]
+    /// Things that will look or behave differently from an Xcode build.
+    public private(set) var problems: [String] = []
+
+    struct NamedColor {
+        let name: String
+        let light: [Double]
+        let dark: [Double]?
+    }
+    private(set) var colors: [NamedColor] = []
+    private(set) var images: [String] = []
+
+    private struct Contents: Decodable {
+        struct Appearance: Decodable { let appearance: String?; let value: String? }
+        struct Image: Decodable {
+            let filename: String?, idiom: String?, scale: String?, size: String?
+            let appearances: [Appearance]?
+        }
+        struct Color: Decodable {
+            struct Value: Decodable { let components: [String: String]? }
+            let color: Value?, idiom: String?
+            let appearances: [Appearance]?
+        }
+        struct Properties: Decodable {
+            let namespace: Bool?, intent: String?
+            enum CodingKeys: String, CodingKey { case namespace = "provides-namespace", intent = "template-rendering-intent" }
+        }
+        let images: [Image]?, colors: [Color]?
+        let properties: Properties?
+    }
+
+    /// - Parameter icon: the app icon's name, or nil to skip making icon files.
+    public init(catalogs: [URL], icon: String?) throws {
+        for catalog in catalogs { try walk(catalog, prefix: "", icon: icon) }
+        colors.sort { $0.name < $1.name }
+        images.sort()
+    }
+
+    private mutating func walk(_ folder: URL, prefix: String, icon: String?) throws {
+        for child in ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted() where !child.hasPrefix(".") {
+            let url = folder.appendingPathComponent(child)
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue else { continue }
+            let contents = (try? Data(contentsOf: url.appendingPathComponent("Contents.json")))
+                .flatMap { try? JSONDecoder().decode(Contents.self, from: $0) }
+            let base = url.deletingPathExtension().lastPathComponent, name = prefix + base
+            switch url.pathExtension {
+            case "":
+                try walk(url, prefix: contents?.properties?.namespace == true ? name + "/" : prefix, icon: icon)
+            case "imageset": addImage(name, url, contents)
+            case "colorset": addColor(name, contents)
+            case "appiconset": if base == icon { try addIcon(url, contents) }
+            case "launchimage", "brandassets", "complicationset": break
+            default: problems.append("\(name) (\(url.pathExtension)) is left out")
+            }
+        }
+    }
+
+    private static func isDark(_ appearances: [Contents.Appearance]?) -> Bool {
+        appearances?.count == 1 && appearances?[0].value == "dark"
+    }
+
+    private mutating func addImage(_ name: String, _ folder: URL, _ contents: Contents?) {
+        let all = (contents?.images ?? []).filter { $0.filename != nil }
+        guard !all.isEmpty else { return } // An empty slot, which Xcode ignores too.
+        let normal = all.filter { $0.appearances?.isEmpty ?? true }
+        let usable = normal.filter { ["universal", "iphone", nil].contains($0.idiom) }
+        var scales: Set<String> = []
+        for image in usable.isEmpty ? normal : usable {
+            guard let filename = image.filename,
+                  let data = try? Data(contentsOf: folder.appendingPathComponent(filename)) else { continue }
+            let type = URL(fileURLWithPath: filename).pathExtension.lowercased()
+            guard ["png", "jpg", "jpeg", "heic"].contains(type) else {
+                problems.append("\(name) is a \(type.uppercased()), so it's left out")
+                continue
+            }
+            let scale = image.scale.map { $0 == "1x" ? "" : "@\($0)" } ?? ""
+            guard scales.insert(scale).inserted else { continue }
+            // Lookup by name only tries .png. iOS checks the contents, so a JPEG inside still opens.
+            files.append(("\(name)\(scale).png", data))
+        }
+        if !scales.isEmpty { images.append(name) }
+        if normal.count < all.count { problems.append("\(name) always uses its light version") }
+        if contents?.properties?.intent == "template" { problems.append("\(name) won't be tinted automatically") }
+    }
+
+    private mutating func addColor(_ name: String, _ contents: Contents?) {
+        func value(_ color: Contents.Color?) -> [Double]? {
+            guard let parts = color?.color?.components else { return nil }
+            func number(_ key: String) -> Double? {
+                guard let text = parts[key]?.trimmingCharacters(in: .whitespaces).lowercased() else { return nil }
+                if text.hasPrefix("0x") { return Int(text.dropFirst(2), radix: 16).map { Double($0) / 255 } }
+                return text.contains(".") ? Double(text) : Double(text).map { $0 / 255 }
+            }
+            let alpha = parts["alpha"].flatMap(Double.init) ?? 1
+            if let white = number("white") { return [white, white, white, alpha] }
+            guard let r = number("red"), let g = number("green"), let b = number("blue") else { return nil }
+            return [r, g, b, alpha]
+        }
+        let all = (contents?.colors ?? []).filter { ["universal", "iphone", nil].contains($0.idiom) }
+        guard let light = value(all.first { $0.appearances?.isEmpty ?? true }) else {
+            // An AccentColor with nothing set is normal: it means the system's blue.
+            if name != "AccentColor" { problems.append("Color \(name) uses a format that isn't supported") }
+            return
+        }
+        colors.append(NamedColor(name: name, light: light, dark: value(all.first { Self.isDark($0.appearances) })))
+    }
+
+    private mutating func addIcon(_ folder: URL, _ contents: Contents?) throws {
+        let candidates = (contents?.images ?? [])
+            .filter { ($0.appearances?.isEmpty ?? true) && $0.idiom != "mac" && $0.idiom != "watch" }
+            .compactMap { image -> (Double, String)? in
+                guard let file = image.filename, let size = image.size?.split(separator: "x").first.flatMap({ Double($0) }) else { return nil }
+                return (size * (image.scale.flatMap { Double($0.dropLast()) } ?? 1), file)
+            }
+        guard let largest = candidates.max(by: { $0.0 < $1.0 })?.1,
+              let data = try? Data(contentsOf: folder.appendingPathComponent(largest)) else {
+            problems.append("The app icon is empty")
+            return
+        }
+        let icon = try PNGImage(data)
+        for (path, size) in [("AppIcon60x60@2x", 120), ("AppIcon60x60@3x", 180),
+                             ("AppIcon76x76@2x~ipad", 152), ("AppIcon83.5x83.5@2x~ipad", 167)] {
+            files.append((path + ".png", icon.resized(to: size, size).data))
+        }
+        func entry(_ names: [String]) -> [String: Any] { ["CFBundlePrimaryIcon": ["CFBundleIconFiles": names]] }
+        infoPlist = ["CFBundleIcons": entry(["AppIcon60x60"]),
+                     "CFBundleIcons~ipad": entry(["AppIcon60x60", "AppIcon76x76", "AppIcon83.5x83.5"])]
+    }
+
+    // MARK: Generated code
+
+    /// Swift code to compile into the app, standing in for the color lookups and names that Xcode provides.
+    /// Its `Color("Name")` is chosen over SwiftUI's own because it's declared inside the app.
+    public var swiftSource: String {
+        func literal(_ text: String) -> String {
+            "\"" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+        }
+        func color(_ v: [Double]) -> String { "UIColor(red: \(v[0]), green: \(v[1]), blue: \(v[2]), alpha: \(v[3]))" }
+        var lines = ["// Made by PocketBuild from the asset catalog.", "import SwiftUI", "import UIKit"]
+        if !colors.isEmpty {
+            lines += ["", "private let pocketBuildColors: [String: UIColor] = ["]
+            for c in colors {
+                let value = c.dark.map { "UIColor { $0.userInterfaceStyle == .dark ? \(color($0)) : \(color(c.light)) }" } ?? color(c.light)
+                lines.append("    \(literal(c.name)): \(value),")
+            }
+            lines += ["]", "", "extension Color {",
+                      "    init(_ name: String, bundle: Bundle? = nil) {",
+                      "        self.init(uiColor: pocketBuildColors[name] ?? UIColor(named: name, in: bundle, compatibleWith: nil) ?? .clear)",
+                      "    }", "}"]
+            let named = Self.symbols(colors.map(\.name), dropping: "Color")
+            for (header, type) in [("extension Color", "Color"), ("extension ShapeStyle where Self == Color", "Color"), ("extension UIColor", "UIColor")] {
+                lines += ["", "\(header) {"]
+                for (symbol, name) in named {
+                    let value = type == "Color" ? "Color(\(literal(name)))" : "pocketBuildColors[\(literal(name))]!"
+                    lines.append("    static var \(symbol): \(type) { \(value) }")
+                }
+                lines.append("}")
+            }
+        }
+        if !images.isEmpty {
+            lines += ["", "@available(iOS 17.0, *)", "extension ImageResource {"]
+            for (symbol, name) in Self.symbols(images, dropping: "Image") {
+                lines.append("    static var \(symbol): ImageResource { ImageResource(name: \(literal(name)), bundle: .main) }")
+            }
+            lines.append("}")
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// Turns names such as "Brand-Blue Color" into `brandBlue`, as Xcode does. Unusable or repeated names are dropped.
+    static func symbols(_ names: [String], dropping suffix: String) -> [(symbol: String, name: String)] {
+        let reserved: Set<String> = ["default", "in", "is", "as", "class", "import", "return", "self", "switch", "case", "public", "private",
+                                     "internal", "static", "true", "false", "nil", "repeat", "where", "for", "while", "if", "else", "func", "var", "let",
+                                     "init", "enum", "struct", "protocol", "extension", "operator", "do", "try", "catch", "throw", "break", "continue", "guard", "defer"]
+        // SwiftUI and UIKit already have these.
+        let builtIn: Set<String> = ["red", "green", "blue", "black", "white", "gray", "clear", "orange", "yellow", "pink", "purple", "primary",
+                                    "secondary", "brown", "cyan", "indigo", "mint", "teal", "magenta", "darkGray", "lightGray", "label", "link", "tint", "accentColor"]
+        var used: Set<String> = []
+        return names.compactMap { name in
+            var words = name.split { !($0.isLetter || $0.isNumber) }.map(String.init)
+            guard !words.isEmpty else { return nil }
+            words = [words[0]] + words.dropFirst().map { $0.prefix(1).uppercased() + $0.dropFirst() }
+            var symbol = words.joined()
+            if symbol.hasSuffix(suffix), symbol.count > suffix.count { symbol = String(symbol.dropLast(suffix.count)) }
+            symbol = symbol.prefix(1).lowercased() + symbol.dropFirst()
+            if symbol.first?.isNumber == true { symbol = "_" + symbol }
+            guard !(suffix == "Color" && builtIn.contains(symbol)), used.insert(symbol).inserted else { return nil }
+            return (reserved.contains(symbol) ? "`\(symbol)`" : symbol, name)
+        }
+    }
+}
