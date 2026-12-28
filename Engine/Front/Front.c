@@ -19,8 +19,10 @@ int snprintf(char *, size_t, const char *, ...);
 
 #ifdef __APPLE__
 #define ANYWHERE ((void *)-2)
+#define LIBRARY ".dylib"
 #else
 #define ANYWHERE ((void *)0)
+#define LIBRARY ".so"
 #endif
 
 static tool find(const char *name) {
@@ -61,18 +63,30 @@ EXPORT int pb_swift(const char *const *arguments, int count, pb_log log, void *c
         snprintf(text, sizeof text, "  Memory left before starting: %d MB\n", (int)(available() >> 20));
         log(context, text);
     }
-    const char **all = malloc((count + 2) * sizeof *all);
+    const char **all = malloc((count + 6) * sizeof *all);
     if (!all) return 0;
-    char folder[1024], images[1100];
+    char folder[1024], images[1100], macros[1100], loader[1100];
     int total = 0, has_assets = 0;
     for (; total < count; total++) {
         all[total] = arguments[total];
         const char *name = strrchr(arguments[total], '/');
         if (name && strcmp(name, "/PocketBuildAssets.swift") == 0) has_assets = 1;
     }
-    if (has_assets && app_folder(folder, sizeof folder)) {
+    int has_folder = app_folder(folder, sizeof folder);
+    if (has_assets && has_folder) {
         snprintf(images, sizeof images, "%s/SwiftResources/PocketBuildImages.swift", folder);
         if (access(images, 4) == 0) all[total++] = images;
+    }
+    // Macros such as @Observable are small libraries that the compiler loads through this one.
+    if (has_folder) {
+        snprintf(macros, sizeof macros, "%s/Frameworks", folder);
+        snprintf(loader, sizeof loader, "%s/libSwiftInProcPluginServer" LIBRARY, macros);
+        if (access(loader, 4) == 0) {
+            all[total++] = "-in-process-plugin-server-path";
+            all[total++] = loader;
+            all[total++] = "-plugin-path";
+            all[total++] = macros;
+        }
     }
     // Some things only exist when two modules are used together, such as PhotosPicker with PhotosUI and SwiftUI.
     all[total++] = "-enable-cross-import-overlays";

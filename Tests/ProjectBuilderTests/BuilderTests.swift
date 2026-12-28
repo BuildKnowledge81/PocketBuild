@@ -128,6 +128,16 @@ final class BuilderTests: XCTestCase {
             .write(to: folder.appendingPathComponent("Hello/HelloSwift/Message.swift"))
         log = try build()
         XCTAssertTrue(log.contains("Done in"), log)
+        // @Entry comes from SwiftUI, but the code behind it is PocketBuild's. This only works with the macro libraries next to the engine.
+        try addModule("SwiftUI", """
+        public protocol EnvironmentKey { associatedtype Value; static var defaultValue: Value { get } }
+        public struct EnvironmentValues { public subscript<K>(key: K.Type) -> K.Value where K : SwiftUI.EnvironmentKey { get set } }
+        @attached(accessor) @attached(peer, names: prefixed(__Key_)) public macro Entry() = #externalMacro(module: "SwiftUIMacros", type: "EntryMacro")
+        """)
+        try Data(("import SwiftUI\nextension EnvironmentValues { @Entry var size = 5 }\n" + message).utf8)
+            .write(to: folder.appendingPathComponent("Hello/HelloSwift/Message.swift"))
+        log = try build()
+        XCTAssertTrue(log.contains("Done in"), log)
         try Data("func broken() -> Int { return \"text\" }".utf8).write(to: folder.appendingPathComponent("Hello/HelloSwift/Message.swift"))
         log = try build()
         XCTAssertTrue(log.contains("Hello/HelloSwift/Message.swift:1:31: error: cannot convert return expression"), log)
