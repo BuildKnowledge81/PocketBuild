@@ -117,7 +117,7 @@ jobs:
   ipa:
     needs: [engine-ready, engine, stdlib, app]
     # The engine job is skipped when the engine is reused.
-    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') }}
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
