@@ -1,0 +1,30 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	objectVersion = 77;
+	objects = {
+		C00000000000000000000001 = { isa = PBXNativeTarget; name = Core; productType = "com.apple.product-type.framework"; buildConfigurationList = C00000000000000000000008; buildPhases = (); buildRules = (); dependencies = (); fileSystemSynchronizedGroups = (C00000000000000000000003, ); };
+		C00000000000000000000002 = { isa = PBXNativeTarget; name = Look; productType = "com.apple.product-type.framework"; buildConfigurationList = C00000000000000000000008; buildPhases = (); buildRules = (); dependencies = (C00000000000000000000005, ); fileSystemSynchronizedGroups = (C00000000000000000000004, ); };
+		C00000000000000000000003 = { isa = PBXFileSystemSynchronizedRootGroup; path = Core; sourceTree = "<group>"; exceptions = (C00000000000000000000007, ); };
+		C00000000000000000000004 = { isa = PBXFileSystemSynchronizedRootGroup; path = Look; sourceTree = "<group>"; };
+		C00000000000000000000005 = { isa = PBXTargetDependency; target = C00000000000000000000001; };
+		C00000000000000000000006 = { isa = PBXTargetDependency; target = C00000000000000000000002; };
+		C00000000000000000000007 = { isa = PBXFileSystemSynchronizedBuildFileExceptionSet; target = C00000000000000000000001; publicHeaders = (Core.h, Greeter.h, ); };
+		C00000000000000000000008 = { isa = XCConfigurationList; buildConfigurations = (C00000000000000000000009, ); defaultConfigurationName = Release; };
+		C00000000000000000000009 = { isa = XCBuildConfiguration; buildSettings = { CLANG_ENABLE_OBJC_ARC = YES; GENERATE_INFOPLIST_FILE = YES; PRODUCT_BUNDLE_IDENTIFIER = "com.pocketbuild.frameworkapp.$(TARGET_NAME)"; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 5.0; }; name = Release; };
+		A00000000000000000000001 = { isa = PBXProject; buildConfigurationList = A00000000000000000000006; developmentRegion = en; mainGroup = A00000000000000000000002; targets = (C00000000000000000000001, C00000000000000000000002, A00000000000000000000004, ); };
+		A00000000000000000000002 = { isa = PBXGroup; children = (A00000000000000000000003, C00000000000000000000003, C00000000000000000000004, A0000000000000000000000B, ); sourceTree = "<group>"; };
+		A00000000000000000000003 = { isa = PBXFileSystemSynchronizedRootGroup; path = FrameworkApp; sourceTree = "<group>"; };
+		A00000000000000000000004 = { isa = PBXNativeTarget; buildConfigurationList = A00000000000000000000008; buildPhases = (A0000000000000000000000C, A0000000000000000000000D, A0000000000000000000000E, ); buildRules = (); dependencies = (C00000000000000000000006, ); fileSystemSynchronizedGroups = (A00000000000000000000003, ); name = FrameworkApp; productName = FrameworkApp; productReference = A0000000000000000000000A; productType = "com.apple.product-type.application"; };
+		A00000000000000000000006 = { isa = XCConfigurationList; buildConfigurations = (A00000000000000000000007, ); defaultConfigurationName = Release; };
+		A00000000000000000000007 = { isa = XCBuildConfiguration; buildSettings = { IPHONEOS_DEPLOYMENT_TARGET = 17.0; SDKROOT = iphoneos; }; name = Release; };
+		A00000000000000000000008 = { isa = XCConfigurationList; buildConfigurations = (A00000000000000000000009, ); defaultConfigurationName = Release; };
+		A00000000000000000000009 = { isa = XCBuildConfiguration; buildSettings = { CURRENT_PROJECT_VERSION = 1; GENERATE_INFOPLIST_FILE = YES; SWIFT_VERSION = 5.0; INFOPLIST_KEY_CFBundleDisplayName = "Framework App"; INFOPLIST_KEY_UILaunchScreen_Generation = YES; INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait; MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = com.pocketbuild.frameworkapp; PRODUCT_NAME = "$(TARGET_NAME)"; TARGETED_DEVICE_FAMILY = 1; }; name = Release; };
+		A0000000000000000000000A = { isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = FrameworkApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A0000000000000000000000B = { isa = PBXGroup; children = (A0000000000000000000000A, ); name = Products; sourceTree = "<group>"; };
+		A0000000000000000000000C = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A0000000000000000000000D = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A0000000000000000000000E = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+	};
+	rootObject = A00000000000000000000001;
+}

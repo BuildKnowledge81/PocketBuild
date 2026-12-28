@@ -59,6 +59,41 @@ public struct XcodeProject {
         return targets.filter { ids.contains($0.id) }
     }
 
+    /// The project's own frameworks and libraries that a target needs, in the order they have to be built.
+    func frameworks(for target: Target) -> [Target] {
+        let all = targets.filter { ($0.type.contains("framework") || $0.type.contains("library")) && !$0.type.contains("bundle") }
+        var result: [Target] = [], visited: Set<String> = [target.id]
+        func visit(_ target: Target) {
+            // Xcode also builds frameworks that are only linked, without being listed as a dependency.
+            let linked = phases(of: target).filter { $0["isa"]?.string == "PBXFrameworksBuildPhase" }
+                .flatMap { $0["files"]?.strings ?? [] }.compactMap { objects[$0]?["fileRef"]?.string }
+            let listed = Set(dependencies(of: target).map(\.id))
+            for other in all where listed.contains(other.id) || other.object["productReference"]?.string.map(linked.contains) == true {
+                guard visited.insert(other.id).inserted else { continue }
+                visit(other)
+                result.append(other)
+            }
+        }
+        visit(target)
+        return result
+    }
+
+    /// The headers that a framework shows to the code using it.
+    func publicHeaders(of target: Target) -> [URL] {
+        let listed = phases(of: target).filter { $0["isa"]?.string == "PBXHeadersBuildPhase" }.flatMap { $0["files"]?.strings ?? [] }.compactMap { id -> URL? in
+            guard let file = objects[id], file["settings"]?.dict?["ATTRIBUTES"]?.strings.contains("Public") == true else { return nil }
+            return file["fileRef"]?.string.flatMap(url(for:))
+        }
+        // In Xcode 16's folders, public headers are listed on the side.
+        let owned = Set(target.object["fileSystemSynchronizedGroups"]?.strings ?? [])
+        let synced = owned.flatMap { id -> [URL] in
+            guard let folder = url(for: id) else { return [] }
+            return (objects[id]?["exceptions"]?.strings ?? []).compactMap { objects[$0] }.filter { $0["target"]?.string == target.id }
+                .flatMap { $0["publicHeaders"]?.strings ?? [] }.map { folder.appendingPathComponent($0).standardizedFileURL }
+        }
+        return (listed + synced).sorted { $0.path < $1.path }
+    }
+
     func phases(of target: Target) -> [Object] {
         (target.object["buildPhases"]?.strings ?? []).compactMap { objects[$0] }
     }

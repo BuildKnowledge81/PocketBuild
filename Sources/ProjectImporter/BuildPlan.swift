@@ -14,6 +14,34 @@ public struct Issue: Codable, Equatable {
     public let detail: String
 }
 
+extension BuildPlan {
+    /// Adds one of the project's own frameworks.
+    mutating func add(_ framework: BuildPlan) {
+        // Everything goes in the app's own folder, where the app's files win.
+        func place(_ path: String) -> String {
+            let parts = path.split(separator: "/").suffix(2)
+            return (parts.first?.hasSuffix(".lproj") == true ? parts.joined(separator: "/") : String(parts.last ?? "")).lowercased()
+        }
+        var used = Set(resources.filter { !$0.hasSuffix(".xcassets") }.map(place)), clashes: [String] = []
+        for path in framework.resources where !resources.contains(path) {
+            if path.hasSuffix(".xcassets") || used.insert(place(path)).inserted { resources.append(path) } else { clashes.append(place(path)) }
+        }
+        shaders += framework.shaders.filter { !shaders.contains($0) }
+        libraries += framework.libraries.filter { !libraries.contains($0) }
+        linkerArguments += framework.linkerArguments
+        imports = Set(imports + framework.imports).subtracting([framework.moduleName]).sorted()
+        macros = Set(macros + framework.macros).sorted()
+        for issue in framework.issues where !issues.contains(issue) {
+            issues.append(issue.level == .note ? issue : Issue(level: issue.level, title: issue.title, detail: "In \(framework.target): \(issue.detail)"))
+        }
+        if !clashes.isEmpty {
+            issues.append(Issue(level: .risky, title: "Files with the same name",
+                                detail: "The app already has its own, so these from \(framework.target) are left out: \(clashes.prefix(5).joined(separator: ", "))."))
+        }
+        frameworks.append(framework)
+    }
+}
+
 /// Everything needed to build one app, with paths relative to the imported folder.
 public struct BuildPlan: Codable {
     public var project: String
@@ -35,9 +63,14 @@ public struct BuildPlan: Codable {
     public var packages: [String] = []
     /// Package modules that came with the project, in the order they need compiling.
     public var packageModules: [PackageModule] = []
-    /// Libraries and frameworks that the project links itself: linker arguments, and paths of ones in the project.
+    /// The project's own frameworks, in the order they need compiling. They become part of the app's program.
+    /// Their packages, resources and libraries are listed with the app's.
+    public var frameworks: [BuildPlan] = []
+    /// The headers a framework shows to other code.
+    public var publicHeaders: [String] = []
     /// What to download before building.
     public var downloads: [PackageDownload] = []
+    /// Libraries and frameworks that the project links itself: linker arguments, and paths of ones in the project.
     public var linkerArguments: [String] = []
     public var libraries: [String] = []
     /// Folders in the project with headers, because Xcode finds a project's headers wherever they are.
@@ -48,7 +81,7 @@ public struct BuildPlan: Codable {
 
     private enum CodingKeys: String, CodingKey {
         case project, target, bundleID, minimumOS, swiftVersion, swiftFiles, clangFiles, resources, shaders
-        case infoPlist, entitlements, imports, macros, packageProducts, packages, packageModules, downloads, linkerArguments, libraries, headerFolders, issues
+        case infoPlist, entitlements, imports, macros, packageProducts, packages, packageModules, frameworks, publicHeaders, downloads, linkerArguments, libraries, headerFolders, issues
     }
 
     /// The app's asset catalogs, converted.
@@ -56,6 +89,12 @@ public struct BuildPlan: Codable {
         let catalogs = resources.filter { $0.hasSuffix(".xcassets") }
             .map { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : importedFolder.appendingPathComponent($0) }
         return try AssetCatalog(catalogs: catalogs, icon: includingIcon ? settings["ASSETCATALOG_COMPILER_APPICON_NAME"] : nil)
+    }
+
+    /// The name that other code imports this by.
+    public var moduleName: String {
+        let name = settings["PRODUCT_MODULE_NAME"] ?? ""
+        return String((name.isEmpty ? target : name).map { $0.isLetter || $0.isNumber ? $0 : "_" })
     }
 
     /// A Swift file as it should be compiled, or nil if it can be used as it is.
@@ -94,7 +133,12 @@ public enum ProjectImporter {
             return platforms.isEmpty || platforms.contains("$") ? ["iphoneos", "auto"].contains(s["SDKROOT"] ?? "") : platforms.contains("iphoneos")
         }
         guard !apps.isEmpty else { throw ImportError("\(project.name) has no iPhone app in it") }
-        return apps.map { plan($0, in: project, importedFolder: importedFolder) }
+        return apps.map { app in
+            let frameworks = project.frameworks(for: app)
+            var result = plan(app, products: frameworks.flatMap(project.packageProducts(of:)), in: project, importedFolder: importedFolder)
+            for framework in frameworks { result.add(plan(framework, in: project, importedFolder: importedFolder)) }
+            return result
+        }
     }
 
     private static func headerFolders(in folder: URL, depth: Int = 0) -> [URL] {
@@ -113,7 +157,8 @@ public enum ProjectImporter {
         return found
     }
 
-    private static func plan(_ target: XcodeProject.Target, in project: XcodeProject, importedFolder: URL) -> BuildPlan {
+    /// - Parameter products: package products that the target's frameworks need.
+    private static func plan(_ target: XcodeProject.Target, products: [String] = [], in project: XcodeProject, importedFolder: URL) -> BuildPlan {
         let base = importedFolder.standardizedFileURL.path
         func relative(_ url: URL) -> String {
             url.path.hasPrefix(base + "/") ? String(url.path.dropFirst(base.count + 1)) : url.path
@@ -167,7 +212,8 @@ public enum ProjectImporter {
         }
         plan.imports = imports.sorted()
         plan.macros = macros.sorted()
-        plan.packageProducts = project.packageProducts(of: target)
+        plan.packageProducts = Set(project.packageProducts(of: target) + products).sorted()
+        if !target.isApp { plan.publicHeaders = project.publicHeaders(of: target).filter(exists).map(relative) }
         plan.packages = project.packages.map(\.location)
 
         // A launch screen can be swapped for a blank one, so it doesn't need ibtool.
@@ -188,7 +234,7 @@ public enum ProjectImporter {
         if !missing.isEmpty {
             add(.blocked, "Missing files", "The project lists files that aren't in the zip: \(list(missing)).")
         }
-        if plan.swiftFiles.isEmpty && plan.clangFiles.isEmpty {
+        if plan.swiftFiles.isEmpty && plan.clangFiles.isEmpty && target.isApp {
             add(.blocked, "No code found", "This app has no Swift or Objective-C files to compile.")
         }
         for (types, title, why) in [
@@ -201,7 +247,7 @@ public enum ProjectImporter {
             let files = types.flatMap { byType[$0] ?? [] }
             if !files.isEmpty { add(.blocked, title, "\(list(files)): these \(why).") }
         }
-        if !plan.packageProducts.isEmpty {
+        if !plan.packageProducts.isEmpty && target.isApp {
             let resolved = PackageResolver(products: plan.packageProducts, sources: project.packages.filter { !$0.isLocal }.map {
                 PackageDownload(location: $0.location, requirement: $0.requirement)
             }, importedFolder: importedFolder)
@@ -219,10 +265,7 @@ public enum ProjectImporter {
 
         let phases = project.phases(of: target)
         let dependencies = project.dependencies(of: target)
-        let libraries = dependencies.filter { $0.type.contains("framework") || $0.type.contains("library") }
-        if !libraries.isEmpty {
-            add(.blocked, "Framework targets", "The app depends on other parts of the project that must be built first: \(list(libraries.map(\.name))).")
-        }
+        let libraries = project.frameworks(for: target)
 
         // Risky
         if !plan.shaders.isEmpty || plan.packageModules.contains(where: { !$0.shaders.isEmpty }) {
@@ -285,7 +328,7 @@ public enum ProjectImporter {
             add(.note, "Launch screen", "The custom launch screen would be replaced with a blank one.")
         }
         let extras = dependencies.filter { !libraries.map(\.id).contains($0.id) && !$0.isTest }
-        if !extras.isEmpty {
+        if !extras.isEmpty && target.isApp {
             add(.note, "Extensions left out", "The main app would be built without: \(list(extras.map(\.name))).")
         }
         return plan

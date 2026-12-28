@@ -182,6 +182,28 @@ final class ImporterTests: XCTestCase {
         XCTAssertEqual(project.files(of: widget).map(\.lastPathComponent), ["Shared.swift"])
     }
 
+    func testFrameworksOfTheProject() throws {
+        func framework(_ id: String, _ rest: String) -> String {
+            "\(id) = { isa = PBXNativeTarget; name = \(id); productType = \"com.apple.product-type.framework\"; buildConfigurationList = PL; productReference = R\(id); \(rest) };"
+        }
+        try writeProject(extra: framework("Core", "buildPhases = (HP); fileSystemSynchronizedGroups = (CF);")
+            + framework("Look", "dependencies = (DC);") + framework("Unused", "") + """
+              DC = { isa = PBXTargetDependency; target = Core; }; DL = { isa = PBXTargetDependency; target = Look; };
+              CF = { isa = PBXFileSystemSynchronizedRootGroup; path = Core; sourceTree = SOURCE_ROOT; };
+              HP = { isa = PBXHeadersBuildPhase; files = (H1, H2); };
+              H1 = { isa = PBXBuildFile; fileRef = HF; settings = { ATTRIBUTES = (Public, ); }; }; H2 = { isa = PBXBuildFile; fileRef = HF2; };
+              HF = { isa = PBXFileReference; path = Core/Core.h; sourceTree = SOURCE_ROOT; };
+              HF2 = { isa = PBXFileReference; path = Core/Private.h; sourceTree = SOURCE_ROOT; };
+              """, project: "targets = (T, W, Unused, Look, Core);", target: "dependencies = (DL);")
+        for name in ["Core.h", "Private.h", "a.swift", "logo.png", "extra.txt"] { try write("Demo/Core/" + name) }
+        let p = try plan()
+        XCTAssertEqual(p.frameworks.map(\.target), ["Core", "Look"]) // Core first, because Look needs it.
+        XCTAssertEqual(p.frameworks[0].publicHeaders, ["Demo/Core/Core.h"])
+        XCTAssertEqual(p.frameworks[0].swiftFiles, ["Demo/Core/a.swift"])
+        XCTAssertEqual(p.resources, ["Demo/Demo/logo.png", "Demo/Core/extra.txt"])
+        XCTAssertEqual(p.issues.map(\.title), ["Files with the same name"])
+    }
+
     func testProblemsAreReported() throws {
         try writeProject(
             extra: """

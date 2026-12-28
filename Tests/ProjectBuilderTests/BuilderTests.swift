@@ -162,6 +162,13 @@ final class BuilderTests: XCTestCase {
         XCTAssertTrue(log.contains("FAILED: The Swift code didn't compile"), log)
     }
 
+    func testSystemMessagesAreLeftOut() {
+        let noise = "2026-12-28 15:32:15.073 PocketBuild[10511:805606] IAPAppRegisterClient: capabilities 0x8020\n"
+        let real = "a.swift:1:2: error: wrong [see note]\n    let x = 1\n        ^\n"
+        XCTAssertEqual(ProjectBuilder.withoutSystemMessages(noise + real + noise), real)
+        XCTAssertEqual(ProjectBuilder.withoutSystemMessages(noise), "")
+    }
+
     func testLinkerFlags() {
         XCTAssertEqual(ProjectBuilder.linkerFlags("-framework UIKit -ObjC -lz -Xlinker x -weak_framework MapKit -framework"),
                        ["-framework", "UIKit", "-ObjC", "-lz", "-weak_framework", "MapKit"])
@@ -187,7 +194,23 @@ final class BuilderTests: XCTestCase {
         for (old, new) in [
             ("dependencies = ();", "dependencies = (); packageProductDependencies = (KIT, );"),
             ("SWIFT_VERSION = 5.0;", #"SWIFT_VERSION = 5.0; SWIFT_OBJC_BRIDGING_HEADER = "Bridge/Bridge.h"; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) EXTRA";"#),
-            ("objects = {", "objects = { KIT = { isa = XCSwiftPackageProductDependency; productName = Kit; };"),
+            ("targets = (", "targets = (TOP, BASE, "),
+            ("children = (A00000000000000000000003, ", "children = (A00000000000000000000003, TOPF, BASEF, "),
+            ("isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (", "isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (LINK, "),
+            ("objects = {", """
+            objects = { KIT = { isa = XCSwiftPackageProductDependency; productName = Kit; };
+            TOP = { isa = PBXNativeTarget; name = Top; productType = "com.apple.product-type.framework"; buildConfigurationList = FL; productReference = TOPR;
+                fileSystemSynchronizedGroups = (TOPF, ); dependencies = (DEP, ); packageProductDependencies = (KIT, ); };
+            BASE = { isa = PBXNativeTarget; name = Base; productType = "com.apple.product-type.framework"; buildConfigurationList = FL;
+                fileSystemSynchronizedGroups = (BASEF, ); };
+            DEP = { isa = PBXTargetDependency; target = BASE; }; LINK = { isa = PBXBuildFile; fileRef = TOPR; };
+            TOPR = { isa = PBXFileReference; path = Top.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+            TOPF = { isa = PBXFileSystemSynchronizedRootGroup; path = Top; sourceTree = "<group>"; };
+            BASEF = { isa = PBXFileSystemSynchronizedRootGroup; path = Base; sourceTree = "<group>"; exceptions = (HEAD, ); };
+            HEAD = { isa = PBXFileSystemSynchronizedBuildFileExceptionSet; target = BASE; publicHeaders = (Base.h, ); };
+            FL = { isa = XCConfigurationList; buildConfigurations = (FR, ); };
+            FR = { isa = XCBuildConfiguration; name = Release; buildSettings = { SWIFT_VERSION = 5.0; SWIFT_ACTIVE_COMPILATION_CONDITIONS = PART; }; };
+            """),
         ] {
             XCTAssertEqual(project.components(separatedBy: old).count, 2, old)
             project = project.replacingOccurrences(of: old, with: new)
@@ -222,9 +245,16 @@ final class BuilderTests: XCTestCase {
         try write("Hello/Kit/Sources/Objects/Counter.m", "#import \"Objects.h\"\n#import <math_add.h>\n@implementation Counter\n+ (int)count { return math_add(1, 1); }\n@end\nint objects_count(void) { return [Counter count]; }\n")
         try write("Hello/Bridge/Bridge.h", "#include \"Nearby.h\"\n")
         try write("Hello/Elsewhere/Nearby.h", "static inline int bridged(void) { return 7; }\n")
+        // The project's own frameworks. Base mixes Swift and Objective-C, and Top uses both it and the package.
+        try write("Hello/Base/Base.h", "int base_number(void);\n")
+        try write("Hello/Base/base.m", "#import <Base/Base.h>\n#import \"hidden.h\"\nint base_number(void) { return HIDDEN; }\n")
+        try write("Hello/Base/hidden.h", "#define HIDDEN 5\n")
+        try write("Hello/Base/Base.swift", "public func doubled() -> Int32 { base_number() * 2 }\n")
+        try write("Hello/Top/Top.swift", "import Base\nimport Kit\n#if !PART || EXTRA\n#error(\"Wrong settings\")\n#endif\npublic func top() -> Int32 { doubled() + base_number() + Kit().total() }\n")
+        try write("Hello/Top/note.txt", "From a framework")
         let message = try String(contentsOf: folder.appendingPathComponent("Hello/HelloSwift/Message.swift"), encoding: .utf8)
-        try write("Hello/HelloSwift/Message.swift", "import Kit\n#if !EXTRA\n#error(\"Missing setting\")\n#endif\n"
-            + message.replacingOccurrences(of: "buffer[i] = 0", with: "buffer[i] = CChar(truncatingIfNeeded: Kit().total() + bridged())"))
+        try write("Hello/HelloSwift/Message.swift", "import Kit\nimport Top\n#if !EXTRA\n#error(\"Missing setting\")\n#endif\n"
+            + message.replacingOccurrences(of: "buffer[i] = 0", with: "buffer[i] = CChar(truncatingIfNeeded: Kit().total() + bridged() + top())"))
 
         let sdk = folder.appendingPathComponent("SDK")
         try files.copyItem(at: miniSDK, to: sdk)
@@ -260,6 +290,16 @@ final class BuilderTests: XCTestCase {
         var log = try build()
         XCTAssertTrue(log.contains("Done in"), log)
         for name in ["c_math", "Objects", "Ready", "Kit"] { XCTAssertTrue(log.contains("Package \(name) ("), log) }
+        XCTAssertTrue(log.contains("Framework Base (1 of 2)"), log)
+        XCTAssertTrue(log.contains("Framework Top (2 of 2)"), log)
+        let out = folder.appendingPathComponent("out")
+        try ZipArchive.extract(Data(contentsOf: folder.appendingPathComponent("Hello.ipa")), to: out)
+        XCTAssertTrue(files.fileExists(atPath: out.appendingPathComponent("Payload/HelloSwift.app/note.txt").path))
+
+        try write("Hello/Top/Top.swift", "public func broken() -> Int { \"text\" }")
+        log = try build()
+        XCTAssertTrue(log.contains("Hello/Top/Top.swift:1:31: error"), log)
+        XCTAssertTrue(log.contains("FAILED: The framework Top didn't compile"), log)
 
         try write("Hello/Kit/Sources/Kit/Kit.swift", "public func broken() -> Int { \"text\" }")
         log = try build()
