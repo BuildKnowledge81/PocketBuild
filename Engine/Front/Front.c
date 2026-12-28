@@ -53,7 +53,27 @@ static int app_folder(char *path, size_t size) {
 }
 
 EXPORT int pb_clang(const char *const *arguments, int count, pb_log log, void *context) {
-    return run("pb_clang", arguments, count, log, context);
+    char frameworks[1100], more[1100];
+    const char **all = malloc((count + 5) * sizeof *all);
+    if (!all) return 0;
+    int total = 0;
+    for (; total < count; total++) all[total] = arguments[total];
+    // Since Clang 21 the compiler has to be told where Apple's frameworks are.
+    for (int i = 0; i + 1 < count; i++) {
+        if (strcmp(arguments[i], "-isysroot") != 0) continue;
+        snprintf(frameworks, sizeof frameworks, "%s/System/Library/Frameworks", arguments[i + 1]);
+        snprintf(more, sizeof more, "%s/System/Library/SubFrameworks", arguments[i + 1]);
+        all[total++] = "-iframework";
+        all[total++] = frameworks;
+        all[total++] = "-iframework";
+        all[total++] = more;
+        // Xcode's compiler accepts a bit more Objective-C this way.
+        all[total++] = "-fcompatibility-qualified-id-block-type-checking";
+        break;
+    }
+    int result = run("pb_clang", all, total, log, context);
+    free(all);
+    return result;
 }
 
 EXPORT int pb_swift(const char *const *arguments, int count, pb_log log, void *context) {
