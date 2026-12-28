@@ -17,7 +17,7 @@ final class BuildModel: ObservableObject {
     static let sdk = Bundle.main.bundleURL.appendingPathComponent("MiniSDK")
 
     /// Loaded once, because the compiler can't be unloaded.
-    private static let engine = Result {
+    private nonisolated static let engine = Result {
         try BuildEngine(library: Bundle.main.bundleURL.appendingPathComponent("Frameworks/BuildEngine.framework/BuildEngine"))
     }
 
@@ -46,7 +46,10 @@ final class BuildModel: ObservableObject {
         await load() // Files may have been edited since the last build.
         guard let plan else { return }
         do {
-            let builder = ProjectBuilder(engine: try Self.engine.get(), sdk: Self.sdk,
+            log = "Loading the compiler\n"
+            // It's large, so loading it here would freeze the screen.
+            let engine = try await Task.detached(priority: .userInitiated) { try Self.engine.get() }.value
+            let builder = ProjectBuilder(engine: engine, sdk: Self.sdk,
                                          swiftResources: Bundle.main.bundleURL.appendingPathComponent("SwiftResources"),
                                          moduleCache: URL.cachesDirectory.appendingPathComponent("Modules"))
             let folder = project.folder

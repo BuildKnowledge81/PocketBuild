@@ -50,6 +50,7 @@ struct ProjectView: View {
                 }
             }
             .disabled(model.isBuilding || obstacle != nil)
+            .opacity(obstacle == nil ? 1 : 0.4)
             if let ipa = model.ipa {
                 ShareLink(item: ipa) { Label("Share IPA", systemImage: "square.and.arrow.up") }
             }
@@ -59,7 +60,7 @@ struct ProjectView: View {
                 }
             }
         } footer: {
-            if let obstacle { Text(obstacle) }
+            if let obstacle { Text("Can't build yet. \(obstacle)") }
         }
     }
 }

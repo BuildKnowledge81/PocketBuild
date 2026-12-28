@@ -41,6 +41,10 @@ struct ProjectListView: View {
                 }
             }
             .navigationTitle("PocketBuild")
+            .safeAreaInset(edge: .bottom) {
+                Text("Version \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?")")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             .navigationDestination(for: SavedProject.self) { ProjectView(project: $0) }
             .toolbar {
                 Menu("Add", systemImage: "plus") {
