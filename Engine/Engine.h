@@ -10,7 +10,7 @@ typedef void (*pb_log)(void *context, const char *text);
 
 /// Arguments as for `clang -cc1`.
 int pb_clang(const char *const *arguments, int count, pb_log log, void *context);
-/// Arguments as for `swift-frontend -frontend`. Only in engines built with Swift.
+/// Arguments as for `swift-frontend`, but without the `-frontend` that comes first there. Only in engines built with Swift.
 int pb_swift(const char *const *arguments, int count, pb_log log, void *context);
 /// Arguments as for `ld64.lld`, without the program name.
 int pb_link(const char *const *arguments, int count, pb_log log, void *context);

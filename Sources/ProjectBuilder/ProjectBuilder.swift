@@ -97,7 +97,7 @@ public struct ProjectBuilder {
     func swiftArguments(_ plan: BuildPlan, files: [String], minimumOS: String, object: String) -> [String] {
         let name = String((plan.settings["PRODUCT_MODULE_NAME"] ?? plan.target).map { $0.isLetter || $0.isNumber ? $0 : "_" })
         var arguments = [
-            "-frontend", "-c", "-target", "arm64-apple-ios\(minimumOS)", "-sdk", sdk.path, "-resource-dir", swiftResources.path,
+            "-c", "-target", "arm64-apple-ios\(minimumOS)", "-sdk", sdk.path, "-resource-dir", swiftResources.path,
             "-module-name", name, "-module-cache-path", moduleCache.path, "-swift-version", Self.languageMode(plan.swiftVersion),
             "-O", "-enable-objc-interop", "-diagnostic-style", "llvm", "-no-color-diagnostics",
         ]
