@@ -1,0 +1,270 @@
+import Foundation
+
+/// Reads an `.xcodeproj` and answers questions about its targets and files.
+public struct XcodeProject {
+    typealias Object = [String: PlistValue]
+
+    /// Folders that Xcode treats as a single item.
+    static let opaqueFolders: Set<String> = [
+        "xcassets", "xcdatamodeld", "xcdatamodel", "bundle", "framework", "xcframework",
+        "mlpackage", "scnassets", "docc", "xcodeproj", "icon", "playground", "rkassets", "atlas",
+    ]
+
+    public let name: String
+    let root: URL
+    let objects: [String: Object]
+    let project: Object
+    private let parents: [String: String]
+
+    public init(projectFile: URL) throws {
+        let pbxproj = projectFile.appendingPathComponent("project.pbxproj")
+        guard let data = try? Data(contentsOf: pbxproj) else {
+            throw ImportError("\(projectFile.lastPathComponent) has no project.pbxproj inside")
+        }
+        let plist = try OpenStepPlistParser.parse(data)
+        guard let all = plist["objects"]?.dict, let rootID = plist["rootObject"]?.string,
+              let project = all[rootID]?.dict else {
+            throw ImportError("\(projectFile.lastPathComponent) is not a valid Xcode project")
+        }
+        self.project = project
+        objects = all.compactMapValues(\.dict)
+        name = projectFile.deletingPathExtension().lastPathComponent
+        let base = projectFile.deletingLastPathComponent()
+        let dir = project["projectDirPath"]?.string ?? ""
+        root = (dir.isEmpty ? base : base.appendingPathComponent(dir)).standardizedFileURL
+        var parents: [String: String] = [:]
+        for (id, object) in objects {
+            for child in object["children"]?.strings ?? [] { parents[child] = id }
+        }
+        self.parents = parents
+    }
+
+    // MARK: Targets
+
+    struct Target {
+        let id: String
+        let object: Object
+        var name: String { object["name"]?.string ?? "Unnamed" }
+        var type: String { object["productType"]?.string ?? "" }
+        var isApp: Bool { type == "com.apple.product-type.application" }
+        var isTest: Bool { type.contains("testing") }
+    }
+
+    var targets: [Target] {
+        (project["targets"]?.strings ?? []).compactMap { id in objects[id].map { Target(id: id, object: $0) } }
+    }
+
+    func dependencies(of target: Target) -> [Target] {
+        let ids = (target.object["dependencies"]?.strings ?? []).compactMap { objects[$0]?["target"]?.string }
+        return targets.filter { ids.contains($0.id) }
+    }
+
+    func phases(of target: Target) -> [Object] {
+        (target.object["buildPhases"]?.strings ?? []).compactMap { objects[$0] }
+    }
+
+    // MARK: Files
+
+    /// Location of a file or group on disk, or nil if it isn't part of the project folder (SDKs, build products).
+    func url(for id: String) -> URL? {
+        var parts: [String] = []
+        var current: String? = id
+        var seen: Set<String> = []
+        while let c = current, seen.insert(c).inserted, let object = objects[c] {
+            let path = object["path"]?.string ?? ""
+            if !path.isEmpty { parts.append(path) }
+            switch object["sourceTree"]?.string ?? "<group>" {
+            case "<group>": current = parents[c]
+            case "SOURCE_ROOT": current = nil
+            case "<absolute>": return URL(fileURLWithPath: path)
+            default: return nil
+            }
+        }
+        return locate(parts.reversed().joined(separator: "/"))
+    }
+
+    /// Finds a path inside the project. Macs usually ignore upper and lower case in file names but iPhones don't,
+    /// so a project can name a file slightly wrong and still work on a Mac.
+    func locate(_ path: String) -> URL {
+        let exact = root.appendingPathComponent(path).standardizedFileURL
+        let files = FileManager.default
+        guard !files.fileExists(atPath: exact.path) else { return exact }
+        var url = root
+        for part in path.split(separator: "/").map(String.init) {
+            var next = url.appendingPathComponent(part)
+            if part != "..", part != ".", !files.fileExists(atPath: next.path) {
+                let match = (try? files.contentsOfDirectory(atPath: url.path))?.first { $0.lowercased() == part.lowercased() }
+                guard let match else { return exact }
+                next = url.appendingPathComponent(match)
+            }
+            url = next
+        }
+        return url.standardizedFileURL
+    }
+
+    /// Every file the target compiles or copies, including Xcode 16 folders that sync automatically.
+    func files(of target: Target) -> [URL] {
+        var result: [URL] = []
+        for phase in phases(of: target) {
+            guard let isa = phase["isa"]?.string,
+                  isa == "PBXSourcesBuildPhase" || isa == "PBXResourcesBuildPhase" else { continue }
+            for file in phase["files"]?.strings ?? [] {
+                guard let ref = objects[file]?["fileRef"]?.string else { continue }
+                // Localized files are groups whose children are the real files.
+                let isGroup = objects[ref]?["isa"]?.string == "PBXVariantGroup"
+                let ids = isGroup ? objects[ref]?["children"]?.strings ?? [] : [ref]
+                result += ids.compactMap(url(for:))
+            }
+        }
+        let owned = Set(target.object["fileSystemSynchronizedGroups"]?.strings ?? [])
+        for (id, group) in objects where group["isa"]?.string == "PBXFileSystemSynchronizedRootGroup" {
+            guard let folder = url(for: id) else { continue }
+            let exceptions = (group["exceptions"]?.strings ?? [])
+                .compactMap { objects[$0] }
+                .filter { $0["isa"]?.string == "PBXFileSystemSynchronizedBuildFileExceptionSet" && $0["target"]?.string == target.id }
+                .flatMap { $0["membershipExceptions"]?.strings ?? [] }
+                .map { folder.appendingPathComponent($0).standardizedFileURL.path }
+            func excepted(_ file: URL) -> Bool {
+                exceptions.contains { file.path == $0 || file.path.hasPrefix($0 + "/") }
+            }
+            // Exceptions remove files from the owning target, and add them to any other target.
+            let isOwner = owned.contains(id)
+            if isOwner || !exceptions.isEmpty {
+                result += Self.walk(folder).filter { excepted($0) != isOwner }
+            }
+        }
+        var seen: Set<String> = []
+        return result.filter { seen.insert($0.path).inserted }.sorted { $0.path < $1.path }
+    }
+
+    static func walk(_ folder: URL) -> [URL] {
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted()
+        return names.filter { !$0.hasPrefix(".") }.flatMap { name -> [URL] in
+            let url = folder.appendingPathComponent(name).standardizedFileURL
+            var isDirectory: ObjCBool = false
+            _ = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
+            return isDirectory.boolValue && !opaqueFolders.contains(url.pathExtension.lowercased()) ? walk(url) : [url]
+        }
+    }
+
+    // MARK: Packages
+
+    struct PackageReference {
+        let name: String
+        let location: String
+        let isLocal: Bool
+    }
+
+    var packages: [PackageReference] {
+        (project["packageReferences"]?.strings ?? []).compactMap { objects[$0] }.map { ref in
+            if let url = ref["repositoryURL"]?.string {
+                let last = url.split(separator: "/").last.map(String.init) ?? url
+                return PackageReference(name: last.hasSuffix(".git") ? String(last.dropLast(4)) : last, location: url, isLocal: false)
+            }
+            let path = ref["relativePath"]?.string ?? ref["path"]?.string ?? ""
+            return PackageReference(name: URL(fileURLWithPath: path).lastPathComponent, location: path, isLocal: true)
+        }
+    }
+
+    /// Names of the package products a target uses. Packages that are just folders in the project appear only here.
+    func packageProducts(of target: Target) -> [String] {
+        let linked = phases(of: target).flatMap { $0["files"]?.strings ?? [] }.compactMap { objects[$0]?["productRef"]?.string }
+        let ids = Set(linked + (target.object["packageProductDependencies"]?.strings ?? []))
+        return Set(ids.compactMap { objects[$0]?["productName"]?.string }).sorted()
+    }
+
+    // MARK: Build settings
+
+    /// Release settings for a target when building for an iPhone, with `$(VARIABLES)` filled in.
+    func settings(for target: Target) -> [String: String] {
+        var result = [
+            "TARGET_NAME": target.name, "PROJECT_NAME": name, "PRODUCT_NAME": target.name,
+            "SRCROOT": root.path, "PROJECT_DIR": root.path, "CONFIGURATION": "Release",
+            "SDKROOT": "iphoneos", "PLATFORM_NAME": "iphoneos",
+        ]
+        for owner in [project, target.object] {
+            guard let list = owner["buildConfigurationList"]?.string.flatMap({ objects[$0] }) else { continue }
+            let configs = (list["buildConfigurations"]?.strings ?? []).compactMap { objects[$0] }
+            let fallback = list["defaultConfigurationName"]?.string
+            guard let config = configs.first(where: { $0["name"]?.string == "Release" })
+                    ?? configs.first(where: { $0["name"]?.string == fallback }) ?? configs.first else { continue }
+            if let base = config["baseConfigurationReference"]?.string, let file = url(for: base) {
+                apply(Self.xcconfig(file), to: &result)
+            }
+            let values = config["buildSettings"]?.dict ?? [:]
+            apply(values.map { ($0.key, $0.value.strings.joined(separator: " ")) }.sorted { $0.0 < $1.0 }, to: &result)
+        }
+        return result.mapValues { Self.expand($0, using: result) }
+    }
+
+    private func apply(_ values: [(String, String)], to result: inout [String: String]) {
+        for (rawKey, rawValue) in values {
+            var key = rawKey
+            if let bracket = rawKey.firstIndex(of: "[") {
+                // e.g. CODE_SIGN_IDENTITY[sdk=iphoneos*]; other conditions don't describe a phone build.
+                guard ["[sdk=iphoneos*]", "[sdk=*]", "[arch=arm64]", "[arch=*]"].contains(String(rawKey[bracket...])) else { continue }
+                key = String(rawKey[..<bracket])
+            }
+            let inherited = result[key] ?? ""
+            // A setting that mentions itself, like "$(FOO) more", also means the inherited value.
+            result[key] = ["$(inherited)", "${inherited}", "$(\(key))", "${\(key)}"]
+                .reduce(rawValue) { $0.replacingOccurrences(of: $1, with: inherited) }
+        }
+    }
+
+    static func xcconfig(_ file: URL, depth: Int = 0) -> [(String, String)] {
+        guard depth < 10, let text = try? String(contentsOf: file, encoding: .utf8) else { return [] }
+        return text.split(whereSeparator: \.isNewline).flatMap { raw -> [(String, String)] in
+            var line = String(raw)
+            if let comment = line.range(of: "//") { line = String(line[..<comment.lowerBound]) }
+            line = line.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("#include") {
+                let parts = line.split(separator: "\"")
+                guard parts.count > 1 else { return [] }
+                return xcconfig(file.deletingLastPathComponent().appendingPathComponent(String(parts[1])), depth: depth + 1)
+            }
+            // The '=' inside a condition such as [sdk=iphoneos*] isn't the assignment.
+            let from = line.lastIndex(of: "]").flatMap { b in line[..<b].contains("[") && !line[..<b].contains(" = ") ? b : nil } ?? line.startIndex
+            guard let equals = line[from...].firstIndex(of: "=") else { return [] }
+            return [(line[..<equals].trimmingCharacters(in: .whitespaces),
+                     line[line.index(after: equals)...].trimmingCharacters(in: .whitespaces))]
+        }
+    }
+
+    static func expand(_ text: String, using settings: [String: String], depth: Int = 0) -> String {
+        guard depth < 20, text.contains("$") else { return text }
+        var result = "", rest = Substring(text)
+        while let dollar = rest.firstIndex(of: "$") {
+            result += rest[..<dollar]
+            let open = rest.index(after: dollar)
+            guard open < rest.endIndex, rest[open] == "(" || rest[open] == "{" else {
+                result += "$"; rest = rest[open...]; continue
+            }
+            // Match the closing bracket, since variables can be nested.
+            let (o, c): (Character, Character) = rest[open] == "(" ? ("(", ")") : ("{", "}")
+            var level = 0
+            guard let close = rest[open...].indices.first(where: { i in
+                if rest[i] == o { level += 1 } else if rest[i] == c { level -= 1 }
+                return level == 0
+            }) else { result += rest[dollar...]; return result }
+            let inner = expand(String(rest[rest.index(after: open)..<close]), using: settings, depth: depth + 1)
+            let pieces = inner.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+            var value = expand(settings[pieces[0]] ?? "", using: settings, depth: depth + 1)
+            for op in pieces.dropFirst() {
+                switch op {
+                case "lower": value = value.lowercased()
+                case "upper": value = value.uppercased()
+                case "c99extidentifier", "identifier":
+                    value = String(value.map { $0.isLetter || $0.isNumber || $0 == "_" ? $0 : "_" })
+                case "rfc1034identifier":
+                    value = String(value.map { $0.isASCII && ($0.isLetter || $0.isNumber) || $0 == "-" || $0 == "." ? $0 : "-" })
+                default:
+                    if op.hasPrefix("default="), value.isEmpty { value = String(op.dropFirst(8)) }
+                }
+            }
+            result += value
+            rest = rest[rest.index(after: close)...]
+        }
+        return result + rest
+    }
+}

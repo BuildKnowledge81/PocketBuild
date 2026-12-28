@@ -1,0 +1,208 @@
+import XCTest
+@testable import ProjectImporter
+
+final class ImporterTests: XCTestCase {
+    var folder: URL!
+
+    override func setUpWithError() throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("pb-" + UUID().uuidString).standardizedFileURL
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() { try? FileManager.default.removeItem(at: folder) }
+
+    func write(_ path: String, _ text: String = "") throws {
+        let url = folder.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: url)
+    }
+
+    // MARK: Property list
+
+    func testPlistParsing() throws {
+        let text = "// !$*UTF8*$!\n{ a = b/c.swift /* note */; \"q k\" = \"x\\n\\\"y\\\"\"; list = (1, /* c */ two, ); d = { }; }"
+        let v = try OpenStepPlistParser.parse(Data(text.utf8))
+        XCTAssertEqual(v["a"], .string("b/c.swift"))
+        XCTAssertEqual(v["q k"], .string("x\n\"y\""))
+        XCTAssertEqual(v["list"]?.strings, ["1", "two"])
+        XCTAssertEqual(v["d"], .dict([:]))
+    }
+
+    func testDamagedPlistThrows() {
+        for text in ["", "{ a = ", "{ a = \"b", "( 1 2 )", "{ a = b; } extra", "/* never", String(repeating: "(", count: 5000)] {
+            XCTAssertThrowsError(try OpenStepPlistParser.parse(Data(text.utf8)), text)
+        }
+    }
+
+    // MARK: Zip
+
+    func zip(name: String, body: [UInt8], method: UInt16 = 0, size: Int? = nil, crc: UInt32? = nil, mode: UInt32 = 0o100644) -> Data {
+        func le(_ v: Int, _ n: Int) -> [UInt8] { (0..<n).map { UInt8(v >> (8 * $0) & 0xFF) } }
+        let c = Int(crc ?? ZipArchive.crc32(body)), full = size ?? body.count, n = Array(name.utf8)
+        let common = le(0, 2) + le(Int(method), 2) + le(0, 4) + le(c, 4) + le(body.count, 4) + le(full, 4) + le(n.count, 2) + le(0, 2)
+        let local = le(0x0403_4b50, 4) + le(20, 2) + common + n + body
+        let central = le(0x0201_4b50, 4) + le(20, 2) + le(20, 2) + common + le(0, 2) + le(0, 2) + le(0, 2) + le(Int(mode) << 16, 4) + le(0, 4) + n
+        let end = le(0x0605_4b50, 4) + le(0, 4) + le(1, 2) + le(1, 2) + le(central.count, 4) + le(local.count, 4) + le(0, 2)
+        return Data(local + central + end)
+    }
+
+    func testStoredZip() throws {
+        try ZipArchive.extract(zip(name: "a/b.txt", body: Array("hi".utf8)), to: folder)
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("a/b.txt"), encoding: .utf8), "hi")
+    }
+
+    func testUnsafeZipPathsAreRefused() {
+        for name in ["../evil", "a/../../evil", "/etc/evil", "a\\..\\evil"] {
+            XCTAssertThrowsError(try ZipArchive.extract(zip(name: name, body: [1]), to: folder), name)
+        }
+    }
+
+    func testSymlinksAreSkipped() throws {
+        try ZipArchive.extract(zip(name: "link", body: Array("/etc/passwd".utf8), mode: 0o120777), to: folder)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [])
+    }
+
+    func testDamagedZipThrows() {
+        let good = zip(name: "a", body: [1, 2, 3])
+        XCTAssertThrowsError(try ZipArchive.extract(Data("not a zip, just some ordinary text".utf8), to: folder))
+        XCTAssertThrowsError(try ZipArchive.extract(zip(name: "a", body: [1, 2, 3], crc: 7), to: folder))
+        XCTAssertThrowsError(try ZipArchive.extract(zip(name: "a", body: [1, 2, 3], size: 1 << 31), to: folder))
+        XCTAssertThrowsError(try ZipArchive.extract(zip(name: "a", body: [0xFF, 0xFF], method: 8, size: 10), to: folder))
+        // Cutting or flipping any byte must never crash.
+        for i in 0..<good.count {
+            try? ZipArchive.extract(good.prefix(i), to: folder)
+            var flipped = good
+            flipped[i] ^= 0xFF
+            try? ZipArchive.extract(flipped, to: folder)
+        }
+    }
+
+    // MARK: Source scanning
+
+    func testScannerIgnoresCommentsAndStrings() {
+        let source = """
+        import SwiftUI
+        @testable import MyKit
+        import struct Foundation.URL; import MapKit
+        // import Fake
+        /* @Model /* nested */ import Fake2 */
+        let a = "#Preview \\(b("@Query")) import Fake3"
+        let c = #"@Entry " still "#
+        @Observable class Real { @State var x = 1 }
+        """
+        let found = SourceScanner.scan(source)
+        XCTAssertEqual(found.imports, ["SwiftUI", "MyKit", "Foundation", "MapKit"])
+        XCTAssertEqual(found.macros, ["@Observable"])
+    }
+
+    // MARK: Settings
+
+    func testVariableExpansion() {
+        let s = ["TARGET_NAME": "My App", "PRODUCT_NAME": "$(TARGET_NAME)", "LOOP": "$(LOOP)", "KEY": "TARGET"]
+        XCTAssertEqual(XcodeProject.expand("com.me.$(PRODUCT_NAME:rfc1034identifier)", using: s), "com.me.My-App")
+        XCTAssertEqual(XcodeProject.expand("${PRODUCT_NAME:c99extidentifier}!", using: s), "My_App!")
+        XCTAssertEqual(XcodeProject.expand("$($(KEY)_NAME)", using: s), "My App")
+        XCTAssertEqual(XcodeProject.expand("$(NOPE:default=x) $5 $(open", using: s), "x $5 $(open")
+        _ = XcodeProject.expand("$(LOOP)", using: s)
+    }
+
+    func testXcconfig() throws {
+        try write("Base.xcconfig", "A = 1 // note\n")
+        try write("App.xcconfig", "#include \"Base.xcconfig\"\nB[sdk=iphoneos*] = two words\nC = x=y\n")
+        let values = XcodeProject.xcconfig(folder.appendingPathComponent("App.xcconfig"))
+        XCTAssertEqual(values.map(\.0), ["A", "B[sdk=iphoneos*]", "C"])
+        XCTAssertEqual(values.map(\.1), ["1", "two words", "x=y"])
+    }
+
+    // MARK: Whole projects
+
+    /// An Xcode 16 style project, where the app's folder syncs automatically.
+    func writeProject(extra: String = "", project: String = "", target: String = "", phases: String = "") throws {
+        try write("Demo/Demo.xcodeproj/project.pbxproj", """
+        // !$*UTF8*$!
+        { archiveVersion = 1; objectVersion = 77; rootObject = P; objects = {
+          P = { isa = PBXProject; buildConfigurationList = PL; mainGroup = G; targets = (T, W); projectDirPath = ""; \(project) };
+          G = { isa = PBXGroup; children = (S, K, EXT); sourceTree = "<group>"; };
+          S = { isa = PBXFileSystemSynchronizedRootGroup; path = Demo; sourceTree = "<group>"; exceptions = (X, X2); };
+          X = { isa = PBXFileSystemSynchronizedBuildFileExceptionSet; target = T; membershipExceptions = (Info.plist, Skip.swift); };
+          X2 = { isa = PBXFileSystemSynchronizedBuildFileExceptionSet; target = W; membershipExceptions = (Shared.swift); };
+          K = { isa = PBXGroup; path = Old; children = (F); sourceTree = "<group>"; };
+          F = { isa = PBXFileReference; path = Classic.swift; sourceTree = "<group>"; };
+          BF = { isa = PBXBuildFile; fileRef = F; };
+          SP = { isa = PBXSourcesBuildPhase; files = (BF); };
+          T = { isa = PBXNativeTarget; name = Demo; productType = "com.apple.product-type.application";
+                buildConfigurationList = TL; buildPhases = (SP, \(phases)); fileSystemSynchronizedGroups = (S); \(target) };
+          W = { isa = PBXNativeTarget; name = Widget; productType = "com.apple.product-type.app-extension"; buildConfigurationList = PL; };
+          PL = { isa = XCConfigurationList; buildConfigurations = (PD, PR); };
+          PD = { isa = XCBuildConfiguration; name = Debug; buildSettings = { SWIFT_VERSION = 4.0; }; };
+          PR = { isa = XCBuildConfiguration; name = Release; buildSettings = { SDKROOT = iphoneos; SWIFT_VERSION = 5.0; IPHONEOS_DEPLOYMENT_TARGET = 17.0; }; };
+          TL = { isa = XCConfigurationList; buildConfigurations = (TR); };
+          TR = { isa = XCBuildConfiguration; name = Release; buildSettings = {
+                PRODUCT_BUNDLE_IDENTIFIER = "com.me.$(PRODUCT_NAME)"; INFOPLIST_FILE = Demo/Info.plist; SWIFT_VERSION = 6.0; }; };
+          \(extra)
+        }; }
+        """)
+        try write("Demo/Demo/DemoApp.swift", "import SwiftUI")
+        try write("Demo/Demo/Skip.swift")
+        try write("Demo/Demo/Shared.swift")
+        try write("Demo/Demo/Info.plist")
+        try write("Demo/Demo/Views/Home.swift")
+        try write("Demo/Demo/logo.png")
+        try write("Demo/Old/Classic.swift")
+    }
+
+    func plan() throws -> BuildPlan {
+        let file = try XCTUnwrap(ProjectImporter.findProjects(in: folder).first)
+        return try XCTUnwrap(ProjectImporter.plans(for: file, importedFolder: folder).first)
+    }
+
+    func testSimpleProjectIsReady() throws {
+        try writeProject()
+        let p = try plan()
+        XCTAssertEqual(p.swiftFiles, ["Demo/Demo/DemoApp.swift", "Demo/Demo/Shared.swift", "Demo/Demo/Views/Home.swift", "Demo/Old/Classic.swift"])
+        XCTAssertEqual(p.resources, ["Demo/Demo/logo.png"])
+        XCTAssertEqual(p.infoPlist, "Demo/Demo/Info.plist")
+        XCTAssertEqual([p.bundleID, p.minimumOS, p.swiftVersion], ["com.me.Demo", "17.0", "6.0"])
+        XCTAssertEqual(p.issues, [])
+    }
+
+    func testWrongCapitalizationStillFindsFiles() throws {
+        try writeProject()
+        try FileManager.default.moveItem(at: folder.appendingPathComponent("Demo/Demo"), to: folder.appendingPathComponent("Demo/dEMO"))
+        let p = try plan()
+        XCTAssertEqual(p.issues, [])
+        XCTAssertEqual(p.infoPlist, "Demo/dEMO/Info.plist")
+        XCTAssertEqual(p.swiftFiles.count, 4)
+    }
+
+    func testSharedFileJoinsOtherTarget() throws {
+        try writeProject()
+        let project = try XcodeProject(projectFile: folder.appendingPathComponent("Demo/Demo.xcodeproj"))
+        let widget = try XCTUnwrap(project.targets.first { $0.name == "Widget" })
+        XCTAssertEqual(project.files(of: widget).map(\.lastPathComponent), ["Shared.swift"])
+    }
+
+    func testProblemsAreReported() throws {
+        try writeProject(
+            extra: """
+              R = { isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/a/Kit.git"; };
+              SH = { isa = PBXShellScriptBuildPhase; name = Lint; };
+              LP = { isa = XCSwiftPackageProductDependency; productName = LocalKit; };
+              D = { isa = PBXTargetDependency; target = W; };
+              """,
+            project: "packageReferences = (R);", target: "dependencies = (D); packageProductDependencies = (LP);", phases: "SH")
+        try write("Demo/Demo/Main.storyboard")
+        try write("Demo/Demo/LaunchScreen.storyboard")
+        try write("Demo/Demo/Assets.xcassets/Contents.json")
+        try write("Demo/Demo/Store.swift", "@Model class A {}")
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("Demo/Old/Classic.swift"))
+        let p = try plan()
+        XCTAssertEqual(p.worst, .blocked)
+        XCTAssertEqual(p.issues.map(\.title), ["Missing files", "Storyboards", "Swift packages", "Swift macros",
+                                               "Asset catalog", "Build scripts", "Launch screen", "Extensions left out"])
+        XCTAssertEqual(p.packageProducts, ["LocalKit"])
+        XCTAssertFalse(p.resources.contains("Demo/Demo/LaunchScreen.storyboard"))
+        XCTAssertTrue(p.resources.contains("Demo/Demo/Assets.xcassets"))
+        XCTAssertEqual(p.macros, ["@Model"])
+    }
+}

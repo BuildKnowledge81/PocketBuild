@@ -1,0 +1,53 @@
+import Foundation
+import ProjectImporter
+
+func fail(_ message: String) -> Never {
+    FileHandle.standardError.write(Data((message + "\n").utf8))
+    exit(1)
+}
+
+var arguments = Array(CommandLine.arguments.dropFirst())
+let json = arguments.contains("--json")
+arguments.removeAll { $0 == "--json" }
+guard arguments.count == 1 else { fail("Usage: pocketbuild [--json] <project.zip or folder>") }
+
+let input = URL(fileURLWithPath: arguments[0]).standardizedFileURL
+var isDirectory: ObjCBool = false
+guard FileManager.default.fileExists(atPath: input.path, isDirectory: &isDirectory) else { fail("No such file: \(input.path)") }
+
+var folder = input
+var temporary: URL?
+func cleanUp() { if let temporary { try? FileManager.default.removeItem(at: temporary) } }
+
+do {
+    if !isDirectory.boolValue {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("pocketbuild-" + UUID().uuidString)
+        temporary = folder
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try ZipArchive.extract(Data(contentsOf: input), to: folder)
+    }
+    guard let project = ProjectImporter.findProjects(in: folder).first else { throw ImportError("No .xcodeproj found in there") }
+    let plans = try ProjectImporter.plans(for: project, importedFolder: folder)
+    if json {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        print(String(decoding: try encoder.encode(plans), as: UTF8.self))
+    } else {
+        for plan in plans {
+            print("\(plan.target)  (\(plan.bundleID), iOS \(plan.minimumOS)+, Swift \(plan.swiftVersion))")
+            print("  \(plan.swiftFiles.count) Swift files, \(plan.clangFiles.count) C/Objective-C files, \(plan.resources.count) resources")
+            print("  Uses: \(plan.imports.joined(separator: ", "))")
+            switch plan.worst {
+            case .blocked: print("  Result: can't build on the phone yet")
+            case .risky: print("  Result: might build on the phone")
+            default: print("  Result: nothing found that would stop a phone build")
+            }
+            for issue in plan.issues { print("  [\(issue.level.rawValue)] \(issue.title): \(issue.detail)") }
+            print("")
+        }
+    }
+    cleanUp()
+} catch {
+    cleanUp()
+    fail("Import failed: \(error)")
+}

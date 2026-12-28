@@ -1,0 +1,198 @@
+import Foundation
+
+public struct Issue: Codable, Equatable {
+    public enum Level: String, Codable {
+        /// Builds, but something is left out or simplified.
+        case note
+        /// Not proven to work on the phone.
+        case risky
+        /// Can't be built on the phone yet.
+        case blocked
+    }
+    public let level: Level
+    public let title: String
+    public let detail: String
+}
+
+/// Everything needed to build one app, with paths relative to the imported folder.
+public struct BuildPlan: Codable {
+    public var project: String
+    public var target: String
+    public var bundleID: String
+    public var minimumOS: String
+    public var swiftVersion: String
+    public var swiftFiles: [String] = []
+    public var clangFiles: [String] = []
+    public var resources: [String] = []
+    public var infoPlist: String?
+    public var entitlements: String?
+    public var imports: [String] = []
+    public var macros: [String] = []
+    /// Package products the app links, and where the project's packages come from.
+    public var packageProducts: [String] = []
+    public var packages: [String] = []
+    public var issues: [Issue] = []
+
+    /// The most serious issue level, or nil if there are no issues.
+    public var worst: Issue.Level? {
+        [.blocked, .risky, .note].first { level in issues.contains { $0.level == level } }
+    }
+}
+
+public enum ProjectImporter {
+    /// Finds `.xcodeproj` folders, nearest to the top first, skipping dependencies.
+    public static func findProjects(in folder: URL, depth: Int = 0) -> [URL] {
+        guard depth < 6 else { return [] }
+        let skip: Set<String> = ["Pods", "Carthage", "node_modules", "DerivedData", "SourcePackages", "build"]
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted()
+            .filter { !$0.hasPrefix(".") && !skip.contains($0) }
+        let here = names.filter { $0.hasSuffix(".xcodeproj") }.map { folder.appendingPathComponent($0) }
+        let below = names.filter { !$0.contains(".xc") }.flatMap { findProjects(in: folder.appendingPathComponent($0), depth: depth + 1) }
+        return (here + below).sorted { $0.pathComponents.count < $1.pathComponents.count }
+    }
+
+    /// Makes a plan for each iPhone app in the project.
+    public static func plans(for projectFile: URL, importedFolder: URL) throws -> [BuildPlan] {
+        let project = try XcodeProject(projectFile: projectFile)
+        let apps = project.targets.filter { target in
+            guard target.isApp else { return false }
+            let s = project.settings(for: target)
+            let platforms = s["SUPPORTED_PLATFORMS"] ?? ""
+            return platforms.isEmpty || platforms.contains("$") ? ["iphoneos", "auto"].contains(s["SDKROOT"] ?? "") : platforms.contains("iphoneos")
+        }
+        guard !apps.isEmpty else { throw ImportError("\(project.name) has no iPhone app in it") }
+        return apps.map { plan($0, in: project, importedFolder: importedFolder) }
+    }
+
+    private static func plan(_ target: XcodeProject.Target, in project: XcodeProject, importedFolder: URL) -> BuildPlan {
+        let base = importedFolder.standardizedFileURL.path
+        func relative(_ url: URL) -> String {
+            url.path.hasPrefix(base + "/") ? String(url.path.dropFirst(base.count + 1)) : url.path
+        }
+        let exists = { (url: URL) in FileManager.default.fileExists(atPath: url.path) }
+        func setting(_ s: [String: String], file key: String) -> URL? {
+            guard let path = s[key], !path.isEmpty else { return nil }
+            return path.hasPrefix("/") ? URL(fileURLWithPath: path).standardizedFileURL : project.locate(path)
+        }
+
+        let settings = project.settings(for: target)
+        var plan = BuildPlan(project: project.name, target: target.name,
+                             bundleID: settings["PRODUCT_BUNDLE_IDENTIFIER"] ?? "",
+                             minimumOS: settings["IPHONEOS_DEPLOYMENT_TARGET"] ?? "",
+                             swiftVersion: settings["SWIFT_VERSION"] ?? "5.0")
+        func add(_ level: Issue.Level, _ title: String, _ detail: String) {
+            plan.issues.append(Issue(level: level, title: title, detail: detail))
+        }
+        func list(_ names: [String], limit: Int = 5) -> String {
+            let shown = names.prefix(limit).joined(separator: ", ")
+            return names.count > limit ? "\(shown) and \(names.count - limit) more" : shown
+        }
+
+        let plist = setting(settings, file: "INFOPLIST_FILE")
+        let entitlements = setting(settings, file: "CODE_SIGN_ENTITLEMENTS")
+        var missing = [plist, entitlements].compactMap { $0 }.filter { !exists($0) }.map(relative)
+        plan.infoPlist = plist.map(relative)
+        plan.entitlements = entitlements.map(relative)
+
+        var byType: [String: [String]] = [:]
+        var imports: Set<String> = [], macros: Set<String> = []
+        for file in project.files(of: target) where file != plist && file != entitlements {
+            guard exists(file) else { missing.append(relative(file)); continue }
+            let ext = file.pathExtension.lowercased(), path = relative(file)
+            byType[ext, default: []].append(path)
+            switch ext {
+            case "swift":
+                plan.swiftFiles.append(path)
+                if let data = try? Data(contentsOf: file) {
+                    let found = SourceScanner.scan(String(decoding: data, as: UTF8.self))
+                    imports.formUnion(found.imports)
+                    macros.formUnion(found.macros)
+                }
+            case "m", "mm", "c", "cc", "cpp", "cxx", "s": plan.clangFiles.append(path)
+            case "h", "hpp", "pch", "modulemap", "xcconfig", "entitlements", "docc": break
+            default: plan.resources.append(path)
+            }
+        }
+        plan.imports = imports.sorted()
+        plan.macros = macros.sorted()
+        plan.packageProducts = project.packageProducts(of: target)
+        plan.packages = project.packages.map(\.location)
+
+        // A launch screen can be swapped for a blank one, so it doesn't need ibtool.
+        let isLaunchScreen = { (path: String) in
+            let name = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
+            return name == "LaunchScreen" || name == "Launch Screen"
+        }
+        let launchScreens = ["storyboard", "xib"].flatMap { byType[$0] ?? [] }.filter(isLaunchScreen)
+        for type in ["storyboard", "xib"] { byType[type]?.removeAll(where: isLaunchScreen) }
+        plan.resources.removeAll(where: launchScreens.contains)
+
+        // Blocked
+        if !missing.isEmpty {
+            add(.blocked, "Missing files", "The project lists files that aren't in the zip: \(list(missing)).")
+        }
+        if plan.swiftFiles.isEmpty && plan.clangFiles.isEmpty {
+            add(.blocked, "No code found", "This app has no Swift or Objective-C files to compile.")
+        }
+        for (types, title, why) in [
+            (["storyboard", "xib"], "Storyboards", "need Apple's ibtool, which only runs on a Mac"),
+            (["xcdatamodeld", "xcdatamodel"], "Core Data models", "need Apple's momc, which only runs on a Mac"),
+            (["metal"], "Metal shaders", "need Apple's Metal compiler"),
+            (["mlmodel", "mlpackage"], "Core ML models", "need Apple's coremlc, which only runs on a Mac"),
+            (["intentdefinition"], "Siri intent files", "need Apple's intent compiler"),
+        ] {
+            let files = types.flatMap { byType[$0] ?? [] }
+            if !files.isEmpty { add(.blocked, title, "\(list(files)): these \(why).") }
+        }
+        if !plan.packageProducts.isEmpty {
+            add(.blocked, "Swift packages", "Not supported yet: \(list(plan.packageProducts)).")
+        }
+        let podfile = exists(project.root.appendingPathComponent("Podfile"))
+        if podfile { add(.blocked, "CocoaPods", "This project uses a Podfile, which isn't supported.") }
+
+        let phases = project.phases(of: target)
+        let dependencies = project.dependencies(of: target)
+        let libraries = dependencies.filter { $0.type.contains("framework") || $0.type.contains("library") }
+        if !libraries.isEmpty {
+            add(.blocked, "Framework targets", "The app depends on other parts of the project that must be built first: \(list(libraries.map(\.name))).")
+        }
+
+        // Risky
+        if !macros.isEmpty {
+            add(.risky, "Swift macros", "Uses \(list(plan.macros)). Macros on the phone are unproven.")
+        }
+        if byType["xcassets"] != nil || byType["icon"] != nil {
+            add(.risky, "Asset catalog", "Icons, colors and images need converting without Apple's actool.")
+        }
+        if byType["atlas"] != nil {
+            add(.risky, "Sprite atlas", "Game sprites need packing without Apple's TextureAtlas tool.")
+        }
+        if byType["xcstrings"] != nil {
+            add(.risky, "String catalog", "Translations need converting to the older .strings format.")
+        }
+        let frameworkNames = phases.filter { $0["isa"]?.string == "PBXFrameworksBuildPhase" }
+            .flatMap { $0["files"]?.strings ?? [] }
+            .compactMap { project.objects[$0]?["fileRef"]?.string }
+            .filter { project.objects[$0]?["sourceTree"]?.string != "BUILT_PRODUCTS_DIR" }
+            .compactMap(project.url(for:))
+            .filter { ["framework", "xcframework", "a"].contains($0.pathExtension) && !$0.path.hasPrefix("/System/") }
+        if !frameworkNames.isEmpty {
+            add(.risky, "Prebuilt libraries", "Must include an iPhone version: \(list(frameworkNames.map(\.lastPathComponent))).")
+        }
+        let scripts = phases.filter { $0["isa"]?.string == "PBXShellScriptBuildPhase" }
+            .map { $0["name"]?.string ?? "Run Script" }
+        if !scripts.isEmpty {
+            add(.risky, "Build scripts", "iOS can't run these, so they'd be skipped: \(list(scripts)).")
+        }
+
+        // Notes
+        if !launchScreens.isEmpty {
+            add(.note, "Launch screen", "The custom launch screen would be replaced with a blank one.")
+        }
+        let extras = dependencies.filter { !libraries.map(\.id).contains($0.id) && !$0.isTest }
+        if !extras.isEmpty {
+            add(.note, "Extensions left out", "The main app would be built without: \(list(extras.map(\.name))).")
+        }
+        return plan
+    }
+}
