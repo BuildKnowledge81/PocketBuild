@@ -20,6 +20,10 @@ if [ ! -d swiftsrc ]; then
 fi
 rm -rf "$output" std && mkdir -p "$output/lib/Swift.swiftmodule" "$output/resources/clang" std
 cp -r swiftsrc/stdlib/public/SwiftShims/swift/shims "$output/resources/shims"
+# With an SDK that says its version, the compiler doesn't look for these in subfolders by itself.
+grep -oE '^module \w+' "$output/resources/shims/module.modulemap" | while read -r _ name; do
+    echo "extern module $name \"shims/module.modulemap\""
+done > "$output/resources/module.modulemap"
 cp -r "$swift"/lib/clang/*/include "$output/resources/clang/include"
 
 python3 "$here/stdlib.py" arguments swiftsrc std $minimum
