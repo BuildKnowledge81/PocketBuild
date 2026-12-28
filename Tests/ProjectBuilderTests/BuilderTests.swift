@@ -104,6 +104,30 @@ final class BuilderTests: XCTestCase {
             .write(to: sdk.appendingPathComponent("SDKSettings.plist"))
         log = try build()
         XCTAssertTrue(log.contains("Done in"), log)
+        // PhotosPicker is in a module that's only loaded when an app uses both PhotosUI and SwiftUI.
+        let frameworks = sdk.appendingPathComponent("System/Library/Frameworks")
+        func addModule(_ name: String, _ code: String) throws {
+            let folder = frameworks.appendingPathComponent("\(name).framework/Modules/\(name).swiftmodule")
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data("""
+            // swift-interface-format-version: 1.0
+            // swift-compiler-version: Swift version 6.4
+            // swift-module-flags: -target arm64e-apple-ios17.0 -module-name \(name) -enable-library-evolution -swift-version 5 -O \
+            -disable-implicit-concurrency-module-import -disable-implicit-string-processing-module-import
+            import Swift
+            \(code)
+            """.utf8).write(to: folder.appendingPathComponent("arm64e-apple-ios.swiftinterface"))
+        }
+        try addModule("Screens", "")
+        try addModule("Pictures", "")
+        try addModule("_Pictures_Screens", "@_exported import Pictures\n@_alwaysEmitIntoClient public func picker() -> Int { return 5 }")
+        let combined = frameworks.appendingPathComponent("Pictures.framework/Modules/Pictures.swiftcrossimport")
+        try files.createDirectory(at: combined, withIntermediateDirectories: true)
+        try Data("---\nversion: 1\nmodules:\n- name: _Pictures_Screens\n".utf8).write(to: combined.appendingPathComponent("Screens.swiftoverlay"))
+        try Data(("import Pictures\nimport Screens\n" + message.replacingOccurrences(of: "= 65 }", with: "= CChar(picker()) }")).utf8)
+            .write(to: folder.appendingPathComponent("Hello/HelloSwift/Message.swift"))
+        log = try build()
+        XCTAssertTrue(log.contains("Done in"), log)
         try Data("func broken() -> Int { return \"text\" }".utf8).write(to: folder.appendingPathComponent("Hello/HelloSwift/Message.swift"))
         log = try build()
         XCTAssertTrue(log.contains("Hello/HelloSwift/Message.swift:1:31: error: cannot convert return expression"), log)

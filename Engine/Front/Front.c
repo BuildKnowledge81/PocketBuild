@@ -61,7 +61,14 @@ EXPORT int pb_swift(const char *const *arguments, int count, pb_log log, void *c
         snprintf(text, sizeof text, "  Memory left before starting: %d MB\n", (int)(available() >> 20));
         log(context, text);
     }
-    return run("pb_swift", arguments, count, log, context);
+    const char **all = malloc((count + 1) * sizeof *all);
+    if (!all) return 0;
+    for (int i = 0; i < count; i++) all[i] = arguments[i];
+    // Some things only exist when two modules are used together, such as PhotosPicker with PhotosUI and SwiftUI.
+    all[count] = "-enable-cross-import-overlays";
+    int result = run("pb_swift", all, count + 1, log, context);
+    free(all);
+    return result;
 }
 
 EXPORT int pb_link(const char *const *arguments, int count, pb_log log, void *context) {
