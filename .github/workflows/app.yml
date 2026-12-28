@@ -8,7 +8,39 @@ permissions:
   contents: read
   actions: read
 jobs:
+  # Macs can take hours to get, so one is only asked for when the engine's code has changed.
+  engine-ready:
+    runs-on: ubuntu-24.04
+    outputs:
+      same: ${{ steps.compare.outputs.same }}
+    env:
+      # A run of this workflow whose engine can be used again, and the code it was made from.
+      ENGINE_RUN: 52347817125
+      ENGINE_CODE: e78b592b7a08e549b779b130ea16bb4b2cf21549
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: compare
+        run: |
+          # Comments in Engine.h don't matter; its functions are all defined in Engine.cpp.
+          if git diff --quiet "$ENGINE_CODE" HEAD -- Engine/Engine.cpp Engine/build.sh; then same=true; else same=false; fi
+          echo "same=$same" >> "$GITHUB_OUTPUT"
+      - if: steps.compare.outputs.same == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: engine
+          path: engine
+          run-id: ${{ env.ENGINE_RUN }}
+          github-token: ${{ github.token }}
+      - if: steps.compare.outputs.same == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: engine
+          path: engine
   engine:
+    needs: engine-ready
+    if: needs.engine-ready.outputs.same != 'true'
     runs-on: macos-26
     timeout-minutes: 60
     env:
@@ -83,7 +115,9 @@ jobs:
           name: app-without-engine
           path: app.tar.gz
   ipa:
-    needs: [engine, stdlib, app]
+    needs: [engine-ready, engine, stdlib, app]
+    # The engine job is skipped when the engine is reused.
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
