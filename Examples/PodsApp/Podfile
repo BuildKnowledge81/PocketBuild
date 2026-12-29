@@ -1,0 +1,11 @@
+platform :ios, '17.0'
+use_frameworks!
+
+target 'PodsApp' do
+  pod 'SnapKit', '~> 5.7'
+  pod 'SwiftyJSON', '~> 5.0'
+  pod 'SDWebImage', '~> 5.21'
+  pod 'MJRefresh', '~> 3.7'
+  pod 'SSZipArchive', '~> 2.4'
+  pod 'Toolbox', :path => 'Toolbox'
+end

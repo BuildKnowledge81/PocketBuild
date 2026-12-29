@@ -120,7 +120,11 @@ public struct ProjectBuilder {
         func url(_ path: String) -> URL { path.hasPrefix("/") ? URL(fileURLWithPath: path) : importedFolder.appendingPathComponent(path) }
         let settings = plan.settings, root = URL(fileURLWithPath: settings["SRCROOT"] ?? importedFolder.path)
         func folders(_ key: String) -> [String] {
-            Self.words(settings[key] ?? "").map { $0.hasPrefix("/") ? $0 : root.appendingPathComponent($0).standardizedFileURL.path }
+            Self.words(settings[key] ?? "").map { folder in
+                // Some projects look inside Apple's SDK themselves, for example for libxml2.
+                if folder.hasPrefix("iphoneos/usr/") { return sdk.path + folder.dropFirst(8) }
+                return folder.hasPrefix("/usr/include") ? sdk.path + folder : folder
+            }.map { $0.hasPrefix("/") ? $0 : root.appendingPathComponent($0).standardizedFileURL.path }
                 .map { $0.hasSuffix("/**") ? String($0.dropLast(3)) : $0 }
         }
         products.libraryFolders += folders("LIBRARY_SEARCH_PATHS")
@@ -129,14 +133,20 @@ public struct ProjectBuilder {
         for folder in folders("HEADER_SEARCH_PATHS") + folders("USER_HEADER_SEARCH_PATHS") { search += ["-I", folder] }
         let own = Set(plan.clangFiles.map { url($0).deletingLastPathComponent().path }).sorted()
         for folder in own + plan.headerFolders.map({ url($0).path }).filter({ !own.contains($0) }) { search += ["-iquote", folder, "-I", folder] }
-        let defines = Self.words(settings["GCC_PREPROCESSOR_DEFINITIONS"] ?? "").map { "-D" + $0 }
+        let flags = Self.clangFlags(Self.words(settings["OTHER_CFLAGS"] ?? ""))
+        let defines = Self.words(settings["GCC_PREPROCESSOR_DEFINITIONS"] ?? "").map { "-D" + $0 } + flags.arguments
         let moduleName = plan.moduleName
 
         // A framework's public headers are found as <Name/Header.h>, and describe its Objective-C code to Swift.
         let publicFolder = modules.appendingPathComponent(moduleName)
         if isFramework {
             try files.createDirectory(at: publicFolder, withIntermediateDirectories: true)
-            for path in plan.publicHeaders {
+            if let pod = plan.pod {
+                search += try preparePod(pod, module: moduleName, modules: modules, scratch: scratch, url: url)
+                for folder in Set(pod.publicPlaces.values.map { $0.split(separator: "/").first.map(String.init) ?? "" }) { products.podFolders.append(modules.appendingPathComponent(folder).path) }
+                products.podFolders.sort()
+            }
+            for path in plan.pod == nil ? plan.publicHeaders : [] {
                 let copy = publicFolder.appendingPathComponent(url(path).lastPathComponent)
                 try? files.removeItem(at: copy)
                 try files.copyItem(at: url(path), to: copy)
@@ -144,7 +154,7 @@ public struct ProjectBuilder {
             products.addSwift(folder: modules)
             if !plan.publicHeaders.isEmpty {
                 let map = publicFolder.appendingPathComponent("module.modulemap")
-                try Data(Self.moduleMap(name: moduleName, headers: publicFolder).utf8).write(to: map)
+                if !files.fileExists(atPath: map.path) { try Data(Self.moduleMap(name: moduleName, headers: publicFolder).utf8).write(to: map) }
                 products.addHeaders(modules, moduleMap: map)
                 search += products.headerArguments
             }
@@ -204,11 +214,47 @@ public struct ProjectBuilder {
             log("Compiling \(url(file).lastPathComponent) (\(number + 1) of \(plan.clangFiles.count))\n")
             // Files in different folders can share a name.
             let object = scratch.appendingPathComponent("\(number).o").path
-            let arguments = clangArguments(url(file), minimumOS: minimumOS, object: object, arc: settings["CLANG_ENABLE_OBJC_ARC"] == "YES", extra: search + defines)
+            let own = Self.clangFlags((plan.fileFlags[file] ?? []).flatMap(Self.words))
+            let arguments = clangArguments(url(file), minimumOS: minimumOS, object: object, arc: own.arc ?? flags.arc ?? (settings["CLANG_ENABLE_OBJC_ARC"] == "YES"),
+                                           extra: search + defines + own.arguments)
             guard engine.clang(arguments, log: tidy) else { throw ImportError("\(url(file).lastPathComponent) didn't compile") }
             products.objects.append(object)
             products.hasCPlusPlus = products.hasCPlusPlus || Self.isCPlusPlus(url(file))
         }
+    }
+
+    /// Puts a pod's headers where code expects them, and returns the arguments for compiling the pod itself.
+    private func preparePod(_ pod: PodDetails, module: String, modules: URL, scratch: URL, url: (String) -> URL) throws -> [String] {
+        let files = FileManager.default, folder = modules.appendingPathComponent(module), everything = scratch.appendingPathComponent("Headers")
+        func place(_ headers: [String: String], in folder: URL) throws {
+            for (path, name) in headers.sorted(by: { $0.key < $1.key }) {
+                // Links, because the compiler has to notice that a header it finds in two places is the same one.
+                let link = folder.appendingPathComponent(name)
+                try files.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? files.removeItem(at: link)
+                try files.createSymbolicLink(at: link, withDestinationURL: url(path))
+            }
+        }
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        try place(pod.publicPlaces, in: modules)
+        try place(pod.privatePlaces, in: everything)
+        if !pod.publicPlaces.isEmpty {
+            let map = folder.appendingPathComponent("module.modulemap")
+            if let own = pod.moduleMap, let data = try? Data(contentsOf: url(own)) {
+                try Data(String(decoding: data, as: UTF8.self).replacingOccurrences(of: "framework module", with: "module").utf8).write(to: map)
+            } else {
+                let umbrella = folder.appendingPathComponent("\(module)-umbrella.h")
+                let list = Set(pod.publicPlaces.values).sorted().map { "#import \"" + ($0.hasPrefix(module + "/") ? String($0.dropFirst(module.count + 1)) : "../" + $0) + "\"\n" }
+                try Data(("#ifdef __OBJC__\n#import <UIKit/UIKit.h>\n#endif\n\n" + list.joined()).utf8).write(to: umbrella)
+                // The header that describes a pod's Swift code asks for this one.
+                let main = folder.appendingPathComponent(module + ".h")
+                if !files.fileExists(atPath: main.path) { try Data("#import \"\(umbrella.lastPathComponent)\"\n".utf8).write(to: main) }
+                try Data("module \(module) {\n    umbrella header \"\(umbrella.path)\"\n    export *\n    module * { export * }\n}\n".utf8).write(to: map)
+            }
+        }
+        let prefix = scratch.appendingPathComponent("Prefix.pch")
+        try Data(pod.prefix.utf8).write(to: prefix)
+        return ["-I", everything.path, "-include", prefix.path]
     }
 
     /// iOS writes its own messages to the same place as the compiler, such as

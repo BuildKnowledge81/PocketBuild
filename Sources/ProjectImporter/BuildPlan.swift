@@ -68,6 +68,12 @@ public struct BuildPlan: Codable {
     public var frameworks: [BuildPlan] = []
     /// The headers a framework shows to other code.
     public var publicHeaders: [String] = []
+    /// Set for a pod, which is compiled like one of the project's own frameworks.
+    public var pod: PodDetails?
+    /// Extra compiler flags for some C and Objective-C files.
+    public var fileFlags: [String: [String]] = [:]
+    /// Resources that belong in a bundle of their own, by its name.
+    public var resourceBundles: [String: [String]] = [:]
     /// What to download before building.
     public var downloads: [PackageDownload] = []
     /// Libraries and frameworks that the project links itself: linker arguments, and paths of ones in the project.
@@ -81,7 +87,7 @@ public struct BuildPlan: Codable {
 
     private enum CodingKeys: String, CodingKey {
         case project, target, bundleID, minimumOS, swiftVersion, swiftFiles, clangFiles, resources, shaders
-        case infoPlist, entitlements, imports, macros, packageProducts, packages, packageModules, frameworks, publicHeaders, downloads, linkerArguments, libraries, headerFolders, issues
+        case infoPlist, entitlements, imports, macros, packageProducts, packages, packageModules, frameworks, publicHeaders, pod, fileFlags, resourceBundles, downloads, linkerArguments, libraries, headerFolders, issues
     }
 
     /// The app's asset catalogs, converted.
@@ -157,9 +163,29 @@ public enum ProjectImporter {
         return apps.map { app in
             let frameworks = project.frameworks(for: app)
             var result = plan(app, products: frameworks.flatMap(project.packageProducts(of:)), in: project, importedFolder: importedFolder)
+            addPods(to: &result, for: [app] + frameworks, project: projectFile, importedFolder: importedFolder)
             for framework in frameworks { result.add(plan(framework, in: project, importedFolder: importedFolder)) }
             return result
         }
+    }
+
+    private static func addPods(to plan: inout BuildPlan, for targets: [XcodeProject.Target], project: URL, importedFolder: URL) {
+        guard let folder = Podfile.find(for: project, in: importedFolder) else { return }
+        func block(_ title: String, _ names: [String]) {
+            guard !names.isEmpty else { return }
+            plan.issues.append(Issue(level: .blocked, title: title, detail: names.prefix(5).joined(separator: ", ") + (names.count > 5 ? " and \(names.count - 5) more." : ".")))
+        }
+        do {
+            let podfile = try Podfile(folder: folder)
+            var pods: [Podfile.Pod] = []
+            for pod in targets.flatMap({ podfile.pods(for: $0.name) }) where !pods.contains(pod) { pods.append(pod) }
+            if !podfile.problems.isEmpty { block("CocoaPods", ["The Podfile uses " + podfile.problems.joined(separator: ", ")]); return }
+            let resolved = PodResolver(pods, podfile: podfile, minimumOS: plan.minimumOS, importedFolder: importedFolder)
+            plan.downloads += resolved.downloads
+            block("Packages to download", resolved.missing)
+            block("Pods that can't be built", resolved.problems)
+            for pod in resolved.plans { plan.add(pod) }
+        } catch { block("CocoaPods", ["\(error)"]) }
     }
 
     private static func headerFolders(in folder: URL, depth: Int = 0) -> [URL] {
@@ -231,6 +257,7 @@ public enum ProjectImporter {
             default: plan.resources.append(path)
             }
         }
+        for (path, flags) in project.fileFlags(of: target) { plan.fileFlags[relative(URL(fileURLWithPath: path))] = flags }
         plan.imports = imports.sorted()
         plan.macros = macros.sorted()
         plan.packageProducts = Set(project.packageProducts(of: target) + products).sorted()
@@ -296,9 +323,6 @@ public enum ProjectImporter {
                 add(.blocked, "Packages that can't be built", list(resolved.problems, limit: 3) + ".")
             }
         }
-        let podfile = exists(project.root.appendingPathComponent("Podfile"))
-        if podfile { add(.blocked, "CocoaPods", "This project uses a Podfile, which isn't supported.") }
-
         let phases = project.phases(of: target)
         let dependencies = project.dependencies(of: target)
         let libraries = project.frameworks(for: target)
@@ -354,7 +378,7 @@ public enum ProjectImporter {
         let assembly = plan.clangFiles.filter { $0.lowercased().hasSuffix(".s") }
         if !assembly.isEmpty { add(.blocked, "Assembly code", "Can't be compiled yet: \(list(assembly)).") }
         let scripts = phases.filter { $0["isa"]?.string == "PBXShellScriptBuildPhase" }
-            .map { $0["name"]?.string ?? "Run Script" }
+            .map { $0["name"]?.string ?? "Run Script" }.filter { !$0.hasPrefix("[CP]") }
         if !scripts.isEmpty {
             add(.risky, "Build scripts", "iOS can't run these, so they'd be skipped: \(list(scripts)).")
         }

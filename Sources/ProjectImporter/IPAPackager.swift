@@ -69,15 +69,21 @@ public enum IPAPackager {
             try Shaders.combined(paths.map { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : importedFolder.appendingPathComponent($0) })
         }
         if !plan.shaders.isEmpty { try add(Shaders.fileName, shaders(plan.shaders)) }
+        func add(bundle: String, _ resources: [String], module: String) throws {
+            let info = ["CFBundleIdentifier": bundle.dropLast(7).map { $0.isASCII && ($0.isLetter || $0.isNumber) ? String($0) : "-" }.joined() + ".resources",
+                        "CFBundlePackageType": "BNDL", "CFBundleInfoDictionaryVersion": "6.0"]
+            try add(bundle + "/Info.plist", PropertyListSerialization.data(fromPropertyList: info, format: .binary, options: 0))
+            let catalogs = resources.filter { $0.hasSuffix(".xcassets") }.map { importedFolder.file($0) }
+            for file in try AssetCatalog(catalogs: catalogs, icon: nil).files { try add("\(bundle)/\(file.path)", file.data) }
+            for resource in resources where !resource.hasSuffix(".xcassets") { try add(resource: resource, in: bundle + "/", module: module) }
+        }
         // Each package keeps its resources in its own bundle.
         for module in plan.packageModules where module.hasBundle {
             if !module.shaders.isEmpty { try add("\(module.bundle)/\(Shaders.fileName)", shaders(module.shaders)) }
-            let info = ["CFBundleIdentifier": module.bundle.dropLast(7).map { $0.isASCII && ($0.isLetter || $0.isNumber) ? String($0) : "-" }.joined() + ".resources",
-                        "CFBundlePackageType": "BNDL", "CFBundleInfoDictionaryVersion": "6.0"]
-            try add(module.bundle + "/Info.plist", PropertyListSerialization.data(fromPropertyList: info, format: .binary, options: 0))
-            let catalogs = module.resources.filter { $0.hasSuffix(".xcassets") }.map { importedFolder.appendingPathComponent($0) }
-            for file in try AssetCatalog(catalogs: catalogs, icon: nil).files { try add("\(module.bundle)/\(file.path)", file.data) }
-            for resource in module.resources where !resource.hasSuffix(".xcassets") { try add(resource: resource, in: module.bundle + "/", module: module.name) }
+            try add(bundle: module.bundle, module.resources, module: module.name)
+        }
+        for framework in plan.frameworks {
+            for (bundle, resources) in framework.resourceBundles.sorted(by: { $0.key < $1.key }) { try add(bundle: bundle, resources, module: framework.moduleName) }
         }
         for framework in frameworks { try copy(framework, as: "Frameworks/\(framework.lastPathComponent)", add: { try add($0, $1) }) }
         try zip.finish().write(to: output, options: .atomic)

@@ -240,7 +240,8 @@ public struct XcodeProject {
             let fallback = list["defaultConfigurationName"]?.string
             guard let config = configs.first(where: { $0["name"]?.string == "Release" })
                     ?? configs.first(where: { $0["name"]?.string == fallback }) ?? configs.first else { continue }
-            if let base = config["baseConfigurationReference"]?.string, let file = url(for: base) {
+            // CocoaPods makes the last kind on a computer, for libraries that PocketBuild compiles itself.
+            if let base = config["baseConfigurationReference"]?.string, let file = url(for: base), !file.path.contains("/Target Support Files/") {
                 apply(Self.xcconfig(file), to: &result)
             }
             let values = config["buildSettings"]?.dict ?? [:]
@@ -251,12 +252,7 @@ public struct XcodeProject {
 
     private func apply(_ values: [(String, String)], to result: inout [String: String]) {
         for (rawKey, rawValue) in values {
-            var key = rawKey
-            if let bracket = rawKey.firstIndex(of: "[") {
-                // e.g. CODE_SIGN_IDENTITY[sdk=iphoneos*]; other conditions don't describe a phone build.
-                guard ["[sdk=iphoneos*]", "[sdk=*]", "[arch=arm64]", "[arch=*]"].contains(String(rawKey[bracket...])) else { continue }
-                key = String(rawKey[..<bracket])
-            }
+            guard let key = Self.phoneKey(rawKey) else { continue }
             let inherited = result[key] ?? ""
             // A setting that mentions itself, like "$(FOO) more", also means the inherited value.
             result[key] = ["$(inherited)", "${inherited}", "$(\(key))", "${\(key)}"]
@@ -264,8 +260,26 @@ public struct XcodeProject {
         }
     }
 
+    /// A setting's name without its condition, such as CODE_SIGN_IDENTITY[sdk=iphoneos*], or nil if that doesn't describe a phone build.
+    static func phoneKey(_ key: String) -> String? {
+        guard let bracket = key.firstIndex(of: "[") else { return key }
+        return ["[sdk=iphoneos*]", "[sdk=*]", "[arch=arm64]", "[arch=*]"].contains(String(key[bracket...])) ? String(key[..<bracket]) : nil
+    }
+
+    /// The flags that some files are compiled with, by path.
+    func fileFlags(of target: Target) -> [String: [String]] {
+        var result: [String: [String]] = [:]
+        for phase in phases(of: target) where phase["isa"]?.string == "PBXSourcesBuildPhase" {
+            for id in phase["files"]?.strings ?? [] {
+                guard let flags = objects[id]?["settings"]?.dict?["COMPILER_FLAGS"], let ref = objects[id]?["fileRef"]?.string, let file = url(for: ref) else { continue }
+                result[file.path] = flags.strings
+            }
+        }
+        return result
+    }
+
     static func xcconfig(_ file: URL, depth: Int = 0) -> [(String, String)] {
-        guard depth < 10, let text = try? String(contentsOf: file, encoding: .utf8) else { return [] }
+        guard depth < 10, !file.standardizedFileURL.path.contains("/Target Support Files/"), let text = try? String(contentsOf: file, encoding: .utf8) else { return [] }
         return text.split(whereSeparator: \.isNewline).flatMap { raw -> [(String, String)] in
             var line = String(raw)
             if let comment = line.range(of: "//") { line = String(line[..<comment.lowerBound]) }

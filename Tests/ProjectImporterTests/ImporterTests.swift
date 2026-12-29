@@ -437,6 +437,97 @@ final class ImporterTests: XCTestCase {
         XCTAssertEqual(try problem("<model><entity name='B'/></model>"), "")
     }
 
+    func testPodVersions() {
+        func fitting(_ rules: String...) -> [String] {
+            ["0.9", "1.2", "1.2.3", "1.9.0", "2.0.0-beta.1", "2.0", "3.1.15.7"].filter { PodVersion($0).fits(rules) }
+        }
+        XCTAssertEqual(fitting("~> 1.2"), ["1.2", "1.2.3", "1.9.0"])
+        XCTAssertEqual(fitting("~> 1.2.0"), ["1.2", "1.2.3"])
+        XCTAssertEqual(fitting("~> 3.1.15.7"), ["3.1.15.7"])
+        XCTAssertEqual(fitting(">= 1.9, < 3"), ["1.9.0", "2.0"])
+        XCTAssertEqual(fitting("1.2.0"), ["1.2"])
+        XCTAssertEqual(fitting("2.0.0-beta.1"), ["2.0.0-beta.1"])
+        XCTAssertEqual(["1.10", "1.9", "1.0-rc1", "1.0", "1.0-beta2"].map { PodVersion($0) }.sorted().map(\.text), ["1.0-beta2", "1.0-rc1", "1.0", "1.9", "1.10"])
+        XCTAssertEqual(MD5.hex(Data("Alamofire".utf8)), "da208d9cbd49253cc75271c6c269ebce")
+        XCTAssertEqual(MD5.hex(Data(repeating: 97, count: 64)), "014842d480b571495a4a0363793f7367")
+    }
+
+    func testPodfile() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try Data("""
+            # pod 'NotThis'
+            platform :ios, '15.0'
+            pod 'Everywhere'
+            def shared(extra = false)
+              pod "Quoted+Name", "~> 1.0", :inhibit_warnings => true # and a note
+            end
+            abstract_target 'Base' do
+              pod 'Parts', '2.0', :subspecs => ['One', 'Two']
+              target 'App' do
+                shared
+                pod 'Fork', :git => 'https://github.com/a/fork.git',
+                            :branch => 'main'
+                pod 'DebugOnly', configurations: %w[Debug]
+                if ENV['X']
+                  pod 'Perhaps'
+                end
+                target 'AppTests' do
+                  inherit! :search_paths
+                  pod 'OnlyTests'
+                end
+              end
+              target 'Other' do
+                inherit! :none
+                pod 'Alone', path: '../alone'
+              end
+            end
+            post_install do |installer|
+              installer.pods_project.targets.each do |target|
+                target.build_configurations.each { |config| config.build_settings['A'] = 'B' }
+              end
+            end
+            """.utf8).write(to: folder.appendingPathComponent("Podfile"))
+        try Data("""
+            PODS:
+              - "Quoted+Name (1.4)":
+                - Parts/One (= 2.0)
+              - Parts/One (2.0)
+
+            CHECKOUT OPTIONS:
+              Fork:
+                :commit: abc123
+                :git: https://github.com/a/fork.git
+
+            COCOAPODS: 1.15.2
+            """.utf8).write(to: folder.appendingPathComponent("Podfile.lock"))
+        let podfile = try Podfile(folder: folder)
+        XCTAssertEqual(podfile.problems, [])
+        XCTAssertEqual(podfile.versions, ["Quoted+Name": "1.4", "Parts": "2.0"])
+        XCTAssertEqual(podfile.pods(for: "App").map(\.name), ["Quoted+Name", "Fork", "Perhaps", "Parts/One", "Parts/Two", "Everywhere"])
+        XCTAssertEqual(podfile.pods(for: "App")[0].rules, ["~> 1.0"])
+        XCTAssertEqual(podfile.pods(for: "App")[1].source, ["git": "https://github.com/a/fork.git", "branch": "main", "commit": "abc123"])
+        XCTAssertEqual(podfile.pods(for: "Other"), [Podfile.Pod(name: "Alone", source: ["path": "../alone"])])
+        XCTAssertEqual(podfile.pods(for: "Missing"), [])
+    }
+
+    func testPodFiles() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for path in ["A/x.h", "A/x.m", "A/deep/er/y.M", "A/deep/z.swift", "R/en.lproj/L.strings", "R/P.bundle/i.png", "R/P.bundle/j.png", "LICENSE"] {
+            let file = folder.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: file)
+        }
+        let files = PodFiles(folder: folder)
+        XCTAssertEqual(files.matching(["A/**/*.{h,m}"]), ["A/x.h", "A/x.m", "A/deep/er/y.M"])
+        XCTAssertEqual(files.matching(["A/*.[mh]"]), ["A/x.h", "A/x.m"])
+        XCTAssertEqual(files.expandingFolders(files.matching(["A"])), ["A/x.h", "A/x.m"])
+        XCTAssertEqual(files.resources(files.matching(["R/**/*"])), ["R/P.bundle", "R/en.lproj/L.strings"])
+        XCTAssertEqual(PodFiles.alternatives("{a,b{1,2}}.{h}"), ["a.h", "b1.h", "b2.h"])
+    }
+
     func testColorsForUIKit() throws {
         let color = folder.appendingPathComponent("A.xcassets/Brand Blue.colorset")
         try FileManager.default.createDirectory(at: color, withIntermediateDirectories: true)

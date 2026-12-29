@@ -13,6 +13,8 @@ public enum PackageRequirement: Codable, Equatable {
     /// Any version from the first up to, but not including, the second.
     case range(from: String, to: String)
     case exact(String)
+    /// A version by its exact name on the site it comes from.
+    case tag(String)
     case any
 
     static func upToNextMajor(_ version: String) -> PackageRequirement { next(version, keeping: 1) }
@@ -25,7 +27,7 @@ public enum PackageRequirement: Codable, Equatable {
 
     func allows(_ version: PackageVersion) -> Bool {
         switch self {
-        case .branch, .revision: return false
+        case .branch, .revision, .tag: return false
         case .exact(let text): return PackageVersion(text) == version
         case .any: return version.suffix.isEmpty
         case .range(let from, let to):
@@ -67,6 +69,12 @@ public struct PackageDownload: Codable, Equatable {
     /// For a library that's downloaded by itself: its folder, and a code that proves it's the right file.
     public var libraryFolder: String?
     public var checksum: String?
+    /// Where to put a package or a single file, when that isn't up to its name.
+    public var folder: String?
+    public var file: String?
+
+    /// Different things can come from the same address, such as two versions.
+    var key: String { [location, folder ?? "", libraryFolder ?? "", file ?? ""].joined(separator: "\n") }
 
     /// How packages are told apart: the last part of the address, in lowercase.
     public var identity: String {
@@ -99,10 +107,10 @@ public struct PackageDownloader {
                            find: () throws -> [PackageDownload]) async throws {
         let downloader = PackageDownloader(importedFolder: importedFolder, log: log, progress: progress)
         var done: Set<String> = []
-        for _ in 0..<20 {
-            let wanted = try find().filter { !done.contains($0.location) }
+        for _ in 0..<60 {
+            let wanted = try find().filter { !done.contains($0.key) }
             if wanted.isEmpty { return }
-            for package in wanted where done.insert(package.location).inserted {
+            for package in wanted where done.insert(package.key).inserted {
                 try Task.checkCancellation()
                 try await downloader.download(package)
             }
@@ -133,6 +141,7 @@ public struct PackageDownloader {
 
     private func download(_ package: PackageDownload) async throws {
         if let library = package.libraryFolder { return try await downloadLibrary(package, to: library) }
+        if let file = package.file { return try await downloadFile(package, to: file) }
         guard let repository = Repository(package.location) else {
             throw ImportError("Packages can only be downloaded from GitHub and GitLab, not \(package.location)")
         }
@@ -141,12 +150,13 @@ public struct PackageDownloader {
         let commit: String, version: String
         switch (package.requirement, pins[id]) {
         case (.revision(let revision), _): (commit, version) = (revision, String(revision.prefix(7)))
-        case (_, let pin?): (commit, version) = (pin, String(pin.prefix(7)))
+        case (_, let pin?) where package.folder == nil: (commit, version) = (pin, String(pin.prefix(7)))
         default: (commit, version) = try await choose(package, from: repository)
         }
         guard commit.count <= 64, !commit.isEmpty, commit.allSatisfy({ $0.isHexDigit }) else { throw ImportError("\(id) has an unusual version, \(commit)") }
         log("Downloading \(id) (\(version))\n")
-        try await fetch(repository.zip(commit), to: folder.appendingPathComponent(id), name: id)
+        let target = package.folder.map { folder.deletingLastPathComponent().appendingPathComponent($0) } ?? folder.appendingPathComponent(id)
+        try await fetch(repository.zip(commit), to: target, name: id)
     }
 
     /// Finds the newest version that fits, by asking for the list that git itself uses.
@@ -157,7 +167,11 @@ public struct PackageDownloader {
         }
         let found = Self.references(in: data)
         if case .branch(let name) = package.requirement {
-            guard let commit = found["refs/heads/" + name] else { throw ImportError("\(package.identity) has no branch called \(name)") }
+            guard let commit = name == "HEAD" ? Self.newest(in: data) : found["refs/heads/" + name] else { throw ImportError("\(package.identity) has no branch called \(name)") }
+            return (commit, name)
+        }
+        if case .tag(let name) = package.requirement {
+            guard let commit = found["refs/tags/" + name] else { throw ImportError("\(package.identity) has no version called \(name)") }
             return (commit, name)
         }
         let versions = found.compactMap { name, commit -> (PackageVersion, String, String)? in
@@ -182,6 +196,24 @@ public struct PackageDownloader {
             else if result[String(words[1])] == nil { result[String(words[1])] = commit }
         }
         return result
+    }
+
+    /// The commit that a repository opens with. It's the first in the list, before the branches.
+    static func newest(in data: Data) -> String? {
+        for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
+            let words = line.prefix { $0 != "\0" }.split(separator: " ")
+            if words.count == 2, words[1] == "HEAD", words[0].count >= 40 { return String(words[0].suffix(40)) }
+        }
+        return nil
+    }
+
+    private func downloadFile(_ package: PackageDownload, to path: String) async throws {
+        guard let url = URL(string: package.location), url.scheme == "https" else { throw ImportError("\(package.location) isn't a usable address") }
+        let (data, response) = try await URLSession.shared.data(from: url)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw ImportError("\(url.lastPathComponent) couldn't be downloaded") }
+        let target = folder.deletingLastPathComponent().appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: target, options: .atomic)
     }
 
     private func downloadLibrary(_ package: PackageDownload, to path: String) async throws {

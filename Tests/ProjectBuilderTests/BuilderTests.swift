@@ -74,6 +74,147 @@ final class BuilderTests: XCTestCase {
     }
 
     /// Needs the local engine, a swift-frontend for this computer, and the output of Engine/build-stdlib.sh.
+    /// Pods with the things that usually go wrong: headers in several folders, code without automatic memory,
+    /// parts, and Swift and Objective-C that use each other.
+    func testBuildsSwiftPods() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let engine = environment["BUILD_ENGINE"], environment["SWIFT_FRONTEND"] != nil, let library = environment["SWIFT_LIBRARY"] else {
+            throw XCTSkip("The Swift compiler isn't set up")
+        }
+        let folder = self.folder!, files = FileManager.default, stdlib = URL(fileURLWithPath: library), sdk = folder.appendingPathComponent("SDK")
+        try files.removeItem(at: folder.appendingPathComponent("Hello"))
+        try files.copyItem(at: repo.appendingPathComponent("Examples/HelloSwift"), to: folder.appendingPathComponent("Hello"))
+        try files.copyItem(at: miniSDK, to: sdk)
+        try files.copyItem(at: stdlib.appendingPathComponent("lib"), to: sdk.appendingPathComponent("usr/lib/swift"))
+        func write(_ path: String, _ text: String) throws {
+            let file = folder.appendingPathComponent(path)
+            try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: file)
+        }
+        let tbd = sdk.appendingPathComponent("usr/lib/libobjc.tbd")
+        let runtime = ["objc_retain", "objc_release", "objc_msgSendSuper2", "_objc_empty_cache", "objc_allocWithZone", "objc_opt_self", "objc_alloc_init", "objc_alloc",
+                       "objc_autoreleaseReturnValue", "objc_retainAutoreleasedReturnValue", "OBJC_CLASS_$_NSObject", "OBJC_METACLASS_$_NSObject"].map { "'_\($0)'" }.joined(separator: ", ")
+        try Data(String(contentsOf: tbd, encoding: .utf8).replacingOccurrences(of: "_objc_msgSend", with: runtime + ", _objc_msgSend").utf8).write(to: tbd)
+        // Just enough of an SDK for Objective-C.
+        try write("SDK/usr/include/module.modulemap", "module ObjectiveC [system] { header \"objc/objc.h\" export * }\n")
+        try write("SDK/usr/include/objc/objc.h", "typedef signed char BOOL;\n")
+        try write("SDK/usr/include/string.h", "#include <stddef.h>\nvoid *memcpy(void *, const void *, size_t);\n")
+        try write("SDK/usr/include/stdint.h", "#pragma once\n" + ["8", "16", "32"].map { "typedef __INT\($0)_TYPE__ int\($0)_t;\ntypedef __UINT\($0)_TYPE__ uint\($0)_t;\ntypedef uint\($0)_t uint_least\($0)_t;\n" }.joined())
+        for (name, header) in [("Foundation", """
+            #include <objc/objc.h>
+            typedef long NSInteger;
+            __attribute__((objc_root_class)) @interface NSObject
+            + (instancetype)alloc;
+            - (instancetype)init;
+            - (void)dealloc;
+            - (instancetype)retain __attribute__((availability(swift, unavailable)));
+            @end
+            """), ("UIKit", "#import <Foundation/Foundation.h>\n")] {
+            try write("SDK/System/Library/Frameworks/\(name).framework/Headers/\(name).h", header)
+            try write("SDK/System/Library/Frameworks/\(name).framework/Modules/module.modulemap",
+                      "framework module \(name) { umbrella header \"\(name).h\" export * module * { export * } }\n")
+        }
+
+        try write("Hello/Podfile", """
+            platform :ios, '15.0'
+            def shared
+              pod 'Mixed', :path => 'Mixed'
+            end
+            target 'HelloSwift' do
+              shared
+              pod 'Old+Code/Extra', :path => './Old'
+              pod 'OnlyForTests', :configurations => ['Debug']
+            end
+            post_install do |installer|
+              installer.pods_project.targets.each do |target|
+                puts target
+              end
+            end
+            """)
+        try write("Hello/Old/Old+Code.podspec", """
+            version = '1.2'
+            Pod::Spec.new do |s|
+              s.name         = "Old+Code"
+              s.version      = version
+              s.description  = <<-DESC
+                An end that isn't one: end
+              DESC
+              s.source       = { :git => "https://example.com/old.git", :tag => "v#{s.version}" }
+              s.ios.deployment_target = '9.0'
+              s.default_subspec = 'Core'
+              s.requires_arc = false
+              s.subspec 'Core' do |core|
+                core.source_files = 'Classes/**/*.{h,m}'
+                core.private_header_files = 'Classes/Secret/*.h'
+                core.exclude_files = 'Classes/Broken/*'
+              end
+              s.subspec 'Extra' do |ss|
+                ss.dependency 'Old+Code/Core'
+                ss.source_files = 'Extra'
+                ss.pod_target_xcconfig = { 'GCC_PREPROCESSOR_DEFINITIONS' => '$(inherited) EXTRA=30' }
+              end
+            end
+            """)
+        try write("Hello/Old/Classes/Main/OldThing.h", "#import <UIKit/UIKit.h>\n#import \"OldKind.h\"\n@interface OldThing : NSObject\n- (OldKind)kind;\n@end\n")
+        try write("Hello/Old/Classes/Kinds/OldKind.h", "typedef enum { OldKindOne = 1 } OldKind;\n")
+        try write("Hello/Old/Classes/Secret/OldSecret.h", "@interface OldThing (Secret)\n- (void)secret;\n@end\n")
+        // Uses a header in two ways, and memory by hand.
+        try write("Hello/Old/Classes/Main/OldThing.m", """
+            #import "OldThing.h"
+            #import <Old_Code/OldKind.h>
+            #import <Old_Code/OldSecret.h>
+            @implementation OldThing
+            - (OldKind)kind { [self retain]; return OldKindOne; }
+            - (void)secret {}
+            - (void)dealloc { [super dealloc]; }
+            @end
+            """)
+        try write("Hello/Old/Classes/Broken/Broken.m", "this isn't code")
+        try write("Hello/Old/Extra/OldExtra.h", "#import <Foundation/Foundation.h>\nNSInteger OldExtraNumber(void);\n")
+        try write("Hello/Old/Extra/OldExtra.m", "#import \"OldExtra.h\"\nNSInteger OldExtraNumber(void) { return EXTRA; }\n")
+
+        try write("Hello/Mixed/Mixed.podspec", """
+            Pod::Spec.new do |s|
+              s.name = 'Mixed'
+              s.version = '0.1'
+              s.platform = :ios, '12.0'
+              s.swift_versions = ['5.0', '5.9']
+              s.source_files = ['Sources/**/*.swift', 'Sources/**/*.{h,m}']
+              s.dependency 'Old+Code', '~> 1.0'
+            end
+            """)
+        try write("Hello/Mixed/Sources/MixedHelper.h", "#import <Old_Code/OldThing.h>\n@interface MixedHelper : NSObject\n- (NSInteger)number;\n@end\n")
+        try write("Hello/Mixed/Sources/MixedHelper.m", """
+            #import "MixedHelper.h"
+            #import <Mixed/Mixed-Swift.h>
+            @implementation MixedHelper
+            - (NSInteger)number { return [[[OldThing alloc] init] kind] + [[[Counter alloc] init] five]; }
+            @end
+            """)
+        try write("Hello/Mixed/Sources/Counter.swift", """
+            import Foundation
+            import Old_Code
+            @objc(Counter) public class Counter: NSObject {
+                @objc public func five() -> Int { 5 }
+                @objc public func helper() -> MixedHelper { MixedHelper() }
+                public static func total() -> Int { MixedHelper().number() + OldExtraNumber() }
+            }
+            """)
+        let message = folder.appendingPathComponent("Hello/HelloSwift/Message.swift")
+        try Data(("import Mixed\nimport Old_Code\n" + String(contentsOf: message, encoding: .utf8)
+            .replacingOccurrences(of: "Swift works!", with: "\\(Counter.total() + Int(OldThing().kind().rawValue)) works!")).utf8).write(to: message)
+
+        let builder = ProjectBuilder(engine: try BuildEngine(library: URL(fileURLWithPath: engine)), sdk: sdk,
+                                     swiftResources: stdlib.appendingPathComponent("resources"), moduleCache: folder.appendingPathComponent("cache"))
+        let plan = try plan()
+        XCTAssertEqual(plan.issues.filter { $0.level == .blocked }, [])
+        XCTAssertEqual(plan.frameworks.map(\.target), ["Old+Code", "Mixed"])
+        final class Text: @unchecked Sendable { var value = "" }
+        let text = Text()
+        try? builder.build(plan, importedFolder: folder, scratch: folder.appendingPathComponent("scratch"), output: folder.appendingPathComponent("Hello.ipa")) { text.value += $0 }
+        XCTAssertTrue(text.value.contains("Done in"), text.value)
+    }
+
     func testBuildsSwift() async throws {
         let environment = ProcessInfo.processInfo.environment
         guard let engine = environment["BUILD_ENGINE"], environment["SWIFT_FRONTEND"] != nil, let library = environment["SWIFT_LIBRARY"] else {

@@ -14,6 +14,8 @@ struct Products {
     private var swiftFolders: [String] = []
     private var headerFolders: [String] = []
     private var moduleMaps: [String] = []
+    /// Folders of pods' headers, for code that doesn't say which pod a header is from.
+    var podFolders: [String] = []
 
     mutating func add(_ library: PrebuiltLibrary) {
         guard !libraries.contains(where: { $0.file == library.file }) else { return }
@@ -40,7 +42,7 @@ struct Products {
     }
 
     var headerArguments: [String] {
-        headerFolders.flatMap { ["-I", $0] } + frameworkFolders.map { "-F" + $0 } + moduleMaps.map { "-fmodule-map-file=" + $0 }
+        (headerFolders + podFolders).flatMap { ["-I", $0] } + frameworkFolders.map { "-F" + $0 } + moduleMaps.map { "-fmodule-map-file=" + $0 }
     }
 
     var swiftArguments: [String] {
@@ -187,6 +189,21 @@ extension ProjectBuilder {
         } else { arguments.append("-ffreestanding") }
         let language = (isObjectiveC ? "objective-" : "") + (isCPlusPlus ? "c++" : "c")
         return arguments + extra + ["-main-file-name", file.lastPathComponent, "-o", object, "-x", language, file.path]
+    }
+
+    /// The flags from a project that mean something to the part of the compiler that PocketBuild uses.
+    static func clangFlags(_ flags: [String]) -> (arguments: [String], arc: Bool?) {
+        var arguments: [String] = [], arc: Bool?, isValue = false
+        for (index, flag) in flags.enumerated() {
+            if isValue { isValue = false; continue }
+            if flag == "-fobjc-arc" || flag == "-fno-objc-arc" { arc = flag == "-fobjc-arc"; continue }
+            if ["-D", "-U", "-I", "-include", "-iquote", "-isystem"].contains(flag) {
+                isValue = true
+                if index + 1 < flags.count { arguments += [flag, flags[index + 1]] }
+            } else if ["-D", "-U", "-I", "-std="].contains(where: flag.hasPrefix) || flag == "-w"
+                        || flag.hasPrefix("-W") && ![",", "="].contains(where: flag.contains) { arguments.append(flag) }
+        }
+        return (arguments, arc)
     }
 
     /// Splits a build setting into its parts. Quotes keep spaces.
