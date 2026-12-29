@@ -15,7 +15,10 @@ enum ClosingReason {
 struct PocketBuildApp: App {
     @StateObject private var library = ProjectLibrary()
 
-    init() { ClosingReason.startSaving() }
+    init() {
+        ClosingReason.startSaving()
+        BackgroundBuild.register()
+    }
 
     var body: some Scene {
         WindowGroup {

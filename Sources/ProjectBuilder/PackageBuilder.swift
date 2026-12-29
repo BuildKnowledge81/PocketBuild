@@ -192,14 +192,23 @@ extension ProjectBuilder {
     func compileSwift(_ arguments: [String], sources: [String], context: [String], outputs: [String], object: String, willCompile: () -> Void = {},
                       log: @escaping (String) -> Void) -> (worked: Bool, key: String) {
         guard let memory else { return (engine.swift(arguments, log: log), "") }
-        return memory.run(arguments, sources: sources, context: context, outputs: [object, Self.intentValues(object: object)] + outputs, object: object,
-                          log: log, willCompile: willCompile) { engine.swift(arguments, log: $0) }
+        return progress.run(BuildProgress.swift(sources)) {
+            memory.run(arguments, sources: sources, context: context, outputs: [object, Self.intentValues(object: object)] + outputs, object: object,
+                       log: log, willCompile: willCompile) { engine.swift(arguments, log: $0) }
+        }
     }
 
     /// Compiles a file in C, Objective-C, C++ or assembly, unless the result of an earlier time can be used.
     /// - Parameter context: fingerprints of the files that it can include.
     func compile(_ file: URL, minimumOS: String, object: String, arc: Bool, extra: [String], context: [String] = [], willCompile: () -> Void = {},
                  log: @escaping (String) -> Void) -> Bool {
+        progress.run(BuildProgress.clang(file.path)) {
+            compileOrReuse(file, minimumOS: minimumOS, object: object, arc: arc, extra: extra, context: context, willCompile: willCompile, log: log)
+        }
+    }
+
+    private func compileOrReuse(_ file: URL, minimumOS: String, object: String, arc: Bool, extra: [String], context: [String], willCompile: () -> Void,
+                                log: @escaping (String) -> Void) -> Bool {
         guard let memory, memory.cache != nil else {
             var isSafe = false
             willCompile()

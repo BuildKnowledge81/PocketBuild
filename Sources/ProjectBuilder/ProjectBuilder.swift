@@ -15,6 +15,8 @@ public struct ProjectBuilder {
     public let moduleCache: URL
     /// What was compiled before, to use again. Without it, everything is compiled every time.
     public var cache: BuildCache?
+    /// How far the current build is.
+    public var progress = BuildProgress()
     /// Only during a build.
     var memory: BuildMemory?
     /// What a new version of PocketBuild gets, if that's what is being built.
@@ -87,6 +89,7 @@ public struct ProjectBuilder {
             log([importedFolder.path + "/", scratch.appendingPathComponent("Prepared").path + "/", scratch.path + "/", sdk.path + "/"]
                 .reduce(text) { $0.replacingOccurrences(of: $1, with: "") })
         }
+        progress.begin(plan, url: url)
         let minimumOS = plan.minimumOS.isEmpty ? "15.0" : plan.minimumOS
         let hasSwift = !plan.swiftFiles.isEmpty || (plan.packageModules.map(\.swiftFiles) + plan.frameworks.map(\.swiftFiles)).contains { !$0.isEmpty }
         if hasSwift && !engine.hasSwift { throw ImportError("This copy of PocketBuild has no Swift compiler") }
@@ -171,14 +174,17 @@ public struct ProjectBuilder {
         log("Packaging\n")
         if ownCompiler != nil, OwnCompiler.isNeeded(by: plan) { log("Copying this PocketBuild's compiler into the new version\n") }
         let skipped = try Self.timed(log) {
-            try IPAPackager.package(plan, importedFolder: importedFolder, executable: program, frameworks: embedded, extensions: extensions, intents: intents,
-                                    compiler: ownCompiler, to: output)
+            try progress.run(BuildProgress.finishing) {
+                try IPAPackager.package(plan, importedFolder: importedFolder, executable: program, frameworks: embedded, extensions: extensions, intents: intents,
+                                        compiler: ownCompiler, to: output)
+            }
         }
         for skipped in skipped {
             log("  Left out: \(skipped)\n")
         }
         if !leftOut.isEmpty { log("The app was built WITHOUT \(leftOut.joined(separator: ", ")). See above for why.\n") }
         if memory.reused > 0 { log("Reused \(memory.reused) \(memory.reused == 1 ? "part" : "parts") from earlier, because nothing changed there\n") }
+        progress.finish()
         log(String(format: "Done in %.1f seconds\n", Date().timeIntervalSince(start)))
     }
 

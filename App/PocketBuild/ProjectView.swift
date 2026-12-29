@@ -4,8 +4,9 @@ import SwiftUI
 
 struct ProjectView: View {
     @StateObject private var model: BuildModel
+    @ObservedObject private var background = BackgroundBuild.shared
 
-    init(project: SavedProject) { _model = StateObject(wrappedValue: BuildModel(project: project)) }
+    init(project: SavedProject) { _model = StateObject(wrappedValue: BuildModel.model(for: project)) }
 
     var body: some View {
         List {
@@ -53,6 +54,8 @@ struct ProjectView: View {
             } label: { Label("More", systemImage: "ellipsis.circle") }
         }
         .task {
+            // Someone can come back to a build that's still running.
+            guard !model.isBuilding else { return }
             await model.load()
             if model.update == .unknown { await model.checkForUpdate(isQuiet: true) }
         }
@@ -87,6 +90,25 @@ struct ProjectView: View {
             }
             .disabled(model.isBuilding || obstacle != nil)
             .opacity(obstacle == nil ? 1 : 0.4)
+            if let fraction = model.fraction {
+                VStack(alignment: .leading, spacing: 6) {
+                    ProgressView(value: fraction).tint(.blue)
+                    HStack {
+                        Text(model.isBuilding ? model.step : "Finished").lineLimit(1)
+                        Spacer()
+                        Text("\(Int(fraction * 100))%").monospacedDigit()
+                    }
+                    .font(.callout).foregroundStyle(.secondary)
+                    if model.isBuilding {
+                        switch background.state {
+                        case .waiting: EmptyView()
+                        case .allowed: Label("You can leave PocketBuild. The build goes on.", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.secondary)
+                        case .refused(let reason): Label("Keep PocketBuild open until it's done. \(reason).", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
+            }
             if let ipa = model.ipa {
                 ShareLink(item: ipa) { Label("Share IPA", systemImage: "square.and.arrow.up") }
             }

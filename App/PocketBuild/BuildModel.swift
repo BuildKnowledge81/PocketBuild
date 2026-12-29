@@ -12,6 +12,10 @@ final class BuildModel: ObservableObject {
     /// How far the current download is.
     @Published private(set) var progress = ""
     @Published private(set) var ipa: URL?
+    /// How far the build is, from 0 to 1. Nothing if there wasn't one, or if it failed.
+    @Published private(set) var fraction: Double?
+    /// What it's doing now.
+    @Published private(set) var step = ""
 
     /// All Xcode projects in the folder, with the one that's built first.
     @Published private(set) var projectFiles: [URL] = []
@@ -66,6 +70,14 @@ final class BuildModel: ObservableObject {
     /// The log of a build that's still running. If it's there when the app opens, iOS closed the app during that build.
     private let unfinishedLog: URL
 
+    /// The one that's building. Someone can leave its page and come back, and only one build fits in memory.
+    private static var building: BuildModel?
+
+    static func model(for project: SavedProject) -> BuildModel {
+        if let building, building.project == project { return building }
+        return BuildModel(project: project)
+    }
+
     init(project: SavedProject) {
         self.project = project
         unfinishedLog = URL.cachesDirectory.appendingPathComponent("Unfinished \(project.name).txt")
@@ -96,7 +108,7 @@ final class BuildModel: ObservableObject {
     func choose(_ file: URL) async {
         guard !isBuilding, file != projectFiles.first else { return }
         do { try ProjectImporter.choose(file, in: project.folder) } catch { problem = error.localizedDescription }
-        (selected, log, ipa) = (0, "", nil)
+        (selected, log, ipa, fraction) = (0, "", nil, nil)
         await load()
     }
 
@@ -131,7 +143,7 @@ final class BuildModel: ObservableObject {
                 try RepositoryImporter.replace(folder, with: new)
                 return notes
             }.value
-            (update, log, ipa) = (.current, "", nil)
+            (update, log, ipa, fraction) = (.current, "", nil, nil)
             if !notes.isEmpty { updateProblem = notes.joined(separator: "\n") }
         } catch {
             update = .available(commit)
@@ -146,7 +158,7 @@ final class BuildModel: ObservableObject {
         guard !isBuilding else { return }
         isBuilding = true
         defer { isBuilding = false }
-        (log, ipa, progress) = ("", nil, "")
+        (log, ipa, progress, fraction) = ("", nil, "", nil)
         let folder = project.folder, number = selected, token = GitHubToken.saved
         do {
             try await Task.detached(priority: .userInitiated) { [weak self] in
@@ -168,11 +180,31 @@ final class BuildModel: ObservableObject {
 
     func build() async {
         guard !isBuilding else { return }
+        if let other = Self.building {
+            log = "\(other.project.name) is still being built. Wait until it's finished.\n"
+            return
+        }
         isBuilding = true
+        Self.building = self
+        BackgroundBuild.shared.start("Building \(project.name)")
+        (fraction, step) = (0, "Starting")
+        let tracker = BuildProgress()
+        let updates = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                fraction = tracker.fraction
+                BackgroundBuild.shared.update(tracker.fraction, step: step)
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+        }
         try? Data().write(to: unfinishedLog)
         try? FileManager.default.removeItem(at: ClosingReason.file)
         defer {
+            updates.cancel()
+            fraction = ipa == nil ? nil : 1
             isBuilding = false
+            Self.building = nil
+            BackgroundBuild.shared.finish(ipa != nil)
             try? FileManager.default.removeItem(at: unfinishedLog)
         }
         (log, ipa) = ("", nil)
@@ -186,6 +218,7 @@ final class BuildModel: ObservableObject {
                                          swiftResources: Bundle.main.bundleURL.appendingPathComponent("SwiftResources"),
                                          moduleCache: URL.cachesDirectory.appendingPathComponent("Modules"))
             builder.cache = Self.cache
+            builder.progress = tracker
             builder.ownCompiler = OwnCompiler(app: Bundle.main.bundleURL)
             builder.swiftLibraries = Bundle.main.bundleURL.appendingPathComponent("Frameworks")
             let folder = project.folder
@@ -199,7 +232,13 @@ final class BuildModel: ObservableObject {
                 try builder.build(plan, importedFolder: folder, scratch: scratch, output: output) { text in
                     // Saved straight away, because iOS gives no warning before closing an app.
                     _ = Array(text.utf8).withUnsafeBytes { write(saved, $0.baseAddress, $0.count) }
-                    Task { @MainActor in self?.log += text }
+                    Task { @MainActor in
+                        self?.log += text
+                        // Lines that start with a space are about the step before them.
+                        if ["Package ", "Framework ", "Extension ", "Compiling ", "Linking", "Packaging"].contains(where: text.hasPrefix) {
+                            self?.step = text.trimmingCharacters(in: .newlines)
+                        }
+                    }
                 }
             }
             ipa = output
