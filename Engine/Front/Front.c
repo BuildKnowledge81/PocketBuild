@@ -18,6 +18,8 @@ int access(const char *, int);
 int mkdir(const char *, int);
 int unlink(const char *);
 int strncmp(const char *, const char *, size_t);
+size_t strlen(const char *);
+char *strstr(const char *, const char *);
 int snprintf(char *, size_t, const char *, ...);
 
 #ifdef __APPLE__
@@ -87,8 +89,8 @@ static int lowercase_names(const char *const *arguments, int count, const char *
 }
 
 EXPORT int pb_clang(const char *const *arguments, int count, pb_log log, void *context) {
-    char frameworks[1100], more[1100], names[1100];
-    const char **all = malloc((count + 7) * sizeof *all);
+    char frameworks[1100], more[1100], names[1100], module[300];
+    const char **all = malloc((count + 8) * sizeof *all);
     if (!all) return 0;
     int total = 0;
     for (; total < count; total++) all[total] = arguments[total];
@@ -112,6 +114,21 @@ EXPORT int pb_clang(const char *const *arguments, int count, pb_log log, void *c
             all[total++] = names;
         }
         break;
+    }
+    // A framework's own files must read its headers directly. As a module, the header that describes its Swift code would be
+    // left out. A framework is being compiled when the folder of a module map is searched by itself.
+    for (int i = 0; i + 1 < count; i++) {
+        const char *folder = arguments[i + 1], *name = strrchr(folder, '/');
+        if (strcmp(arguments[i], "-I") != 0 || !name || strlen(name + 1) + 15 > sizeof module) continue;
+        size_t length = strlen(folder);
+        for (int j = 0; j < count; j++) {
+            if (strncmp(arguments[j], "-fmodule-map-file=", 18) != 0 || strncmp(arguments[j] + 18, folder, length) != 0
+                || strcmp(arguments[j] + 18 + length, "/module.modulemap") != 0 || !strstr(folder, "/Modules/")) continue;
+            snprintf(module, sizeof module, "-fmodule-name=%s", name + 1);
+            all[total++] = module;
+            i = count;
+            break;
+        }
     }
     int result = run("pb_clang", all, total, log, context);
     free(all);

@@ -195,6 +195,8 @@ public struct ProjectBuilder {
             }
         }
 
+        // A framework's own files read its headers directly, so that they see the one that describes its Swift code.
+        if isFramework { search += ["-fmodule-name=" + moduleName, "-Wno-incomplete-umbrella"] }
         if let prefix = settings["GCC_PREFIX_HEADER"], !prefix.isEmpty {
             search += ["-include", prefix.hasPrefix("/") ? prefix : root.appendingPathComponent(prefix).path]
         }
