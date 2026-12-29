@@ -272,11 +272,12 @@ struct PackageResolver {
                 if ext == "metal", type == .typeRegular { module.shaders.append(path); continue }
                 let isCopy = copies.contains(url.path)
                 // The files in a processed folder are placed one by one, but some folders are really a single item.
-                if isCopy || ["xcassets", "xcstrings"].contains(ext)
+                if isCopy || ["xcassets", "xcstrings", "xcdatamodeld"].contains(ext)
                     || matches(url, resources) && (type == .typeRegular || ["bundle", "xcdatamodeld", "xcdatamodel", "scnassets"].contains(ext)) {
                     module.resources.append(path)
                 } else if type == .typeDirectory {
-                    pending.append(url)
+                    // Documentation and playgrounds can have code in them that isn't part of the package.
+                    if !["docc", "playground", "xcodeproj", "xcworkspace", "xcdatamodel"].contains(ext) { pending.append(url) }
                 } else if type == .typeRegular, sources.isEmpty || matches(url, sources) {
                     if ext == "swift" { module.swiftFiles.append(path) }
                     if ["m", "mm", "c", "cc", "cpp", "cxx", "s"].contains(ext) { module.clangFiles.append(path) }

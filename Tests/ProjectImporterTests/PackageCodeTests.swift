@@ -190,6 +190,14 @@ final class PackageCodeTests: XCTestCase {
         XCTAssertNil(BuildPlan.prepared("#if compiler(>=6.4)"))
     }
 
+    func testDocumentationIsNotCode() throws {
+        try write("App/P/Package.swift", #"let package = Package(name: "P", products: [.library(name: "P", targets: ["P"])], targets: [.target(name: "P")])"#)
+        for path in ["A.swift", "Sub.Folder/B.swift", "P.docc/Tutorials/C.swift", "Try.playground/D.swift", "M.xcdatamodeld/M.xcdatamodel/contents"] { try write("App/P/Sources/P/" + path) }
+        let module = try XCTUnwrap(PackageResolver(products: ["P"], importedFolder: folder).modules.first)
+        XCTAssertEqual(module.swiftFiles, ["App/P/Sources/P/A.swift", "App/P/Sources/P/Sub.Folder/B.swift"])
+        XCTAssertEqual(module.resources, ["App/P/Sources/P/M.xcdatamodeld"])
+    }
+
     func testPackageSettings() throws {
         func manifest(_ platforms: String) throws -> PackageManifest {
             try PackageManifest(source: #"""
