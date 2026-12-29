@@ -7,7 +7,7 @@ public struct XcodeProject {
     /// Folders that Xcode treats as a single item.
     static let opaqueFolders: Set<String> = [
         "xcassets", "xcdatamodeld", "xcdatamodel", "bundle", "framework", "xcframework",
-        "mlpackage", "scnassets", "docc", "xcodeproj", "icon", "playground", "rkassets", "atlas",
+        "mlpackage", "mlmodelc", "scnassets", "docc", "xcodeproj", "icon", "playground", "rkassets", "atlas",
     ]
 
     public let name: String

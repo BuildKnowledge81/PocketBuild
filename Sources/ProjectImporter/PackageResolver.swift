@@ -8,6 +8,8 @@ public struct PackageModule: Codable, Equatable {
     public var swiftFiles: [String] = []
     public var clangFiles: [String] = []
     public var resources: [String] = []
+    /// Core ML models that the package wants as they are. These are in `resources` too.
+    public var copiedModels: [String] = []
     /// Metal code that the app compiles when it runs.
     public var shaders: [String] = []
     /// Modules that must be compiled before this one.
@@ -272,9 +274,10 @@ struct PackageResolver {
                 if ext == "metal", type == .typeRegular { module.shaders.append(path); continue }
                 let isCopy = copies.contains(url.path)
                 // The files in a processed folder are placed one by one, but some folders are really a single item.
-                if isCopy || ["xcassets", "xcstrings", "xcdatamodeld"].contains(ext)
-                    || matches(url, resources) && (type == .typeRegular || ["bundle", "xcdatamodeld", "xcdatamodel", "scnassets"].contains(ext)) {
+                if isCopy || ["xcassets", "xcstrings", "xcdatamodeld", "mlmodel", "mlpackage"].contains(ext)
+                    || matches(url, resources) && (type == .typeRegular || ["bundle", "xcdatamodeld", "xcdatamodel", "scnassets", "mlmodelc"].contains(ext)) {
                     module.resources.append(path)
+                    if isCopy, MachineModel.types.contains(ext) { module.copiedModels.append(path) }
                 } else if type == .typeDirectory {
                     // Documentation and playgrounds can have code in them that isn't part of the package.
                     if !["docc", "playground", "xcodeproj", "xcworkspace", "xcdatamodel"].contains(ext) { pending.append(url) }

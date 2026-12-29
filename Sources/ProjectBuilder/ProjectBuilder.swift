@@ -390,6 +390,11 @@ public struct ProjectBuilder {
         for file in try BuildPlan.dataModelSources(plan.resources.filter { !shared.contains($0) }, importedFolder: importedFolder) {
             result.append(try save(file.text, as: "DataModels/\(file.name)"))
         }
+        if plan.settings["COREML_CODEGEN_LANGUAGE"] != "None" {
+            for file in try BuildPlan.machineModelSources(plan.resources.filter { !shared.contains($0) }, importedFolder: importedFolder) {
+                result.append(try save(file.text, as: "Models/\(file.name)"))
+            }
+        }
         for file in try plan.intentSources(plan.resources.filter { !shared.contains($0) }, importedFolder: importedFolder, code: code) {
             result.append(try save(file.text, as: "Intents/\(file.name)"))
         }

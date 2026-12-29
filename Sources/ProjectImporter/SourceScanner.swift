@@ -10,7 +10,7 @@ enum SourceScanner {
     ]
 
     /// Macros that PocketBuild doesn't have a library for. `Engine/Macros/build.sh` makes the others.
-    static let missingMacros: Set<String> = ["#Playground", "#Rule"]
+    static let missingMacros: Set<String> = ["#Playground"]
 
     static func scan(_ source: String) -> (imports: Set<String>, macros: Set<String>) {
         let code = strip(source)

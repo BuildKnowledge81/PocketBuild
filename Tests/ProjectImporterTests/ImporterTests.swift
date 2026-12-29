@@ -217,7 +217,7 @@ final class ImporterTests: XCTestCase {
         try write("Demo/Demo/Main.storyboard")
         try write("Demo/Demo/LaunchScreen.storyboard")
         try write("Demo/Demo/Assets.xcassets/Contents.json")
-        try write("Demo/Demo/Store.swift", "let a = #Rule(b)")
+        try write("Demo/Demo/Store.swift", "let a = #Playground(b)")
         try FileManager.default.removeItem(at: folder.appendingPathComponent("Demo/Old/Classic.swift"))
         let p = try plan()
         XCTAssertEqual(p.worst, .blocked)
@@ -226,7 +226,7 @@ final class ImporterTests: XCTestCase {
         XCTAssertEqual(p.packageProducts, ["LocalKit"])
         XCTAssertFalse(p.resources.contains("Demo/Demo/LaunchScreen.storyboard"))
         XCTAssertTrue(p.resources.contains("Demo/Demo/Assets.xcassets"))
-        XCTAssertEqual(p.macros, ["#Rule"])
+        XCTAssertEqual(p.macros, ["#Playground"])
     }
 
     // MARK: Packaging
@@ -394,6 +394,53 @@ final class ImporterTests: XCTestCase {
     private struct TestPicture: Picture {
         let width = 10.0, height = 20.0, text: String
         func png(scale: Double) -> Data? { Data("\(text) \(scale)".utf8) }
+    }
+
+    func testMachineModels() throws {
+        let example = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Examples/ModelApp").standardizedFileURL
+        let prices = try MachineModel(example.appendingPathComponent("ModelApp/Prices.mlmodel"))
+        XCTAssertEqual(prices.inputs, [.init(name: "features", kind: .array(element: "Double"), isOptional: false)])
+        XCTAssertEqual(prices.outputs.map(\.name), ["price"])
+        let colors = try MachineModel(example.appendingPathComponent("ModelApp/MainColor.mlpackage"))
+        XCTAssertEqual(colors.inputs, [.init(name: "image", kind: .image(width: 32, height: 32, pixels: "kCVPixelFormatType_32ARGB"), isOptional: false)])
+        XCTAssertEqual(colors.outputs.map(\.kind), [.string, .dictionary(key: "String")])
+        XCTAssertEqual(MachineModel.identifier("2 fast-model"), "_2_fast_model")
+        XCTAssertThrowsError(try MachineModel(example.appendingPathComponent("make-models.py")))
+
+        let plan = try XCTUnwrap(ProjectImporter.plans(for: example.appendingPathComponent("ModelApp.xcodeproj"), importedFolder: example).first)
+        XCTAssertEqual(plan.issues.filter { $0.level != .note }, [])
+        XCTAssertEqual(plan.resources.sorted(), ["ModelApp/MainColor.mlpackage", "ModelApp/Prices.mlmodel"])
+        let sources = try BuildPlan.machineModelSources(plan.resources, importedFolder: example)
+        XCTAssertEqual(sources.map(\.name).sorted(), ["MainColorModel.swift", "PricesModel.swift"])
+        XCTAssertTrue(sources.contains { $0.text.contains("convenience init(imageWith image: CGImage) throws") })
+        // A package may have a class of its own, or not use one at all.
+        for (code, count) in [("let a = Prices()", 1), ("class Prices {}", 0), ("", 0)] {
+            XCTAssertEqual(try BuildPlan.machineModelSources(["ModelApp/Prices.mlmodel"], importedFolder: example, code: [code]).count, count)
+        }
+
+        IPAPackager.models = ModelCompiler { file in
+            let result = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mlmodelc")
+            try FileManager.default.createDirectory(at: result, withIntermediateDirectories: true)
+            try Data(file.lastPathComponent.utf8).write(to: result.appendingPathComponent("model.mil"))
+            return result
+        }
+        defer { IPAPackager.models = .system }
+        let program = folder.appendingPathComponent("program"), ipa = folder.appendingPathComponent("App.ipa"), out = folder.appendingPathComponent("out")
+        try self.program().write(to: program)
+        XCTAssertEqual(try IPAPackager.package(plan, importedFolder: example, executable: program, to: ipa), [])
+        try ZipArchive.extract(Data(contentsOf: ipa), to: out)
+        let app = out.appendingPathComponent("Payload/ModelApp.app")
+        for name in ["Prices.mlmodel", "MainColor.mlpackage"] {
+            let model = app.appendingPathComponent(name.split(separator: ".")[0] + ".mlmodelc/model.mil")
+            XCTAssertEqual(try String(contentsOf: model, encoding: .utf8), name)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: app.appendingPathComponent(name).path))
+        }
+        if let place = ProcessInfo.processInfo.environment["MODEL_SOURCE"] {
+            let folder = URL(fileURLWithPath: place), files = try FileManager.default.contentsOfDirectory(atPath: place + "/in")
+            for source in try BuildPlan.machineModelSources(files, importedFolder: folder.appendingPathComponent("in")) {
+                try Data(source.text.utf8).write(to: folder.appendingPathComponent("out/" + source.name))
+            }
+        }
     }
 
     func testDrawings() throws {

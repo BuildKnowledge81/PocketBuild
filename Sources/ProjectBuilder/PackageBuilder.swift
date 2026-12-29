@@ -98,6 +98,15 @@ extension ProjectBuilder {
                 try Data(source.text.utf8).write(to: file)
                 sources.append(file.path)
             }
+            let models = module.resources.filter { !module.copiedModels.contains($0) }.map { url($0).path }
+            if models.contains(where: { $0.hasSuffix(".mlmodel") || $0.hasSuffix(".mlpackage") }) {
+                let code = sources.compactMap { try? String(contentsOfFile: $0, encoding: .utf8) }
+                for source in try BuildPlan.machineModelSources(models, importedFolder: folder, code: code, bundle: "Bundle.module") {
+                    let file = folder.appendingPathComponent(source.name)
+                    try Data(source.text.utf8).write(to: file)
+                    sources.append(file.path)
+                }
+            }
             let options = module.options, object = folder.appendingPathComponent("module.o").path
             var extra = products.swiftArguments + [
                 "-emit-module-path", modules.appendingPathComponent(module.name + ".swiftmodule").path,

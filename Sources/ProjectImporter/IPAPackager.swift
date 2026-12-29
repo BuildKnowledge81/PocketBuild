@@ -4,10 +4,12 @@ import Foundation
 public enum IPAPackager {
     /// How drawings become pictures.
     nonisolated(unsafe) static var pictures = Pictures.system
+    /// How Core ML models become what apps use.
+    nonisolated(unsafe) static var models = ModelCompiler.system
 
     /// Files that must be converted before an iPhone can read them.
     private static let needsConversion: Set<String> = [
-        "metal", "mlmodel", "mlpackage", "atlas",
+        "metal", "atlas",
     ]
 
     /// Returns the resources that were left out because they need converting first.
@@ -78,6 +80,8 @@ public enum IPAPackager {
         for file in assets.files { try add(file.path, file.data) }
         for (path, data) in (intents ?? [:]).sorted(by: { $0.key < $1.key }) { try add("Metadata.appintents/" + path, data) }
 
+        // An app can also bring a model as it is, and have iOS prepare it later.
+        let copied = Set(plan.packageModules.flatMap(\.copiedModels))
         func add(resource: String, in folder: String = "", module: String? = nil) throws {
             let file = resource.hasPrefix("/") ? URL(fileURLWithPath: resource) : importedFolder.appendingPathComponent(resource)
             if needsConversion.contains(file.pathExtension.lowercased()) { skipped.append(resource); return }
@@ -94,6 +98,15 @@ public enum IPAPackager {
                 skipped.append(resource)
                 #endif
                 return
+            }
+            if MachineModel.types.contains(file.pathExtension.lowercased()), !copied.contains(resource) {
+                let compiled: URL?
+                do { compiled = try models.compile(file) } catch {
+                    throw ImportError("iOS can't use the Core ML model \(file.lastPathComponent): \(error.localizedDescription)")
+                }
+                guard let compiled else { skipped.append(resource); return }
+                defer { try? FileManager.default.removeItem(at: compiled) }
+                return try copy(compiled, as: folder + file.deletingPathExtension().lastPathComponent + ".mlmodelc", add: { try add($0, $1) })
             }
             // Resources go at the top level, except translations, which keep their language folder.
             let language = file.deletingLastPathComponent().lastPathComponent
@@ -140,7 +153,7 @@ public enum IPAPackager {
         guard FileManager.default.fileExists(atPath: file.path, isDirectory: &isDirectory) else {
             throw ImportError("Missing file: \(place)")
         }
-        guard isDirectory.boolValue else { return try add(place, Data(contentsOf: file)) }
+        guard isDirectory.boolValue else { return try add(place, Data(contentsOf: file, options: .mappedIfSafe)) }
         for child in try FileManager.default.contentsOfDirectory(atPath: file.path).sorted() where child != ".DS_Store" {
             try copy(file.appendingPathComponent(child), as: "\(place)/\(child)", add: add)
         }

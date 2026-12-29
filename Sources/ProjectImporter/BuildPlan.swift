@@ -158,6 +158,20 @@ public struct BuildPlan: Codable {
             .flatMap { try DataModel(importedFolder.file($0)).swiftSources() }
     }
 
+    /// The Swift classes that Xcode makes from Core ML models.
+    /// - Parameters:
+    ///   - code: what's in the Swift files, if it's a package. Its own classes come first.
+    ///   - bundle: code for the bundle with the models in it, if that isn't the app.
+    public static func machineModelSources(_ resources: [String], importedFolder: URL, code: [String]? = nil, bundle: String? = nil) throws -> [(name: String, text: String)] {
+        try resources.map { importedFolder.file($0) }.filter { MachineModel.types.contains($0.pathExtension.lowercased()) }.compactMap { file in
+            let model = try MachineModel(file)
+            if let code {
+                guard code.contains(where: { $0.contains(model.name) }), !code.contains(where: { $0.contains("class \(model.name)") }) else { return nil }
+            }
+            return (model.name + "Model.swift", model.swiftSource(bundle: bundle))
+        }
+    }
+
     /// The Swift classes that Xcode makes from Siri intent files.
     /// - Parameter code: the project's Swift files, which show how the classes are used.
     public func intentSources(_ resources: [String], importedFolder: URL, code: [String]) throws -> [(name: String, text: String)] {
@@ -381,10 +395,15 @@ public enum ProjectImporter {
         }
         for (types, title, why) in [
             (["metal"], "Metal shaders", "need Apple's Metal compiler"),
-            (["mlmodel", "mlpackage"], "Core ML models", "need Apple's coremlc, which only runs on a Mac"),
         ] {
             let files = types.flatMap { byType[$0] ?? [] }
             if !files.isEmpty { add(.blocked, title, "\(list(files)): these \(why).") }
+        }
+        let machineModels = MachineModel.types.sorted().flatMap { byType[$0] ?? [] }
+        let badMachineModels = machineModels.filter { (try? MachineModel(importedFolder.file($0))) == nil }
+        if !badMachineModels.isEmpty { add(.blocked, "Core ML models", "Some can't be read: \(list(badMachineModels)).") }
+        if !machineModels.isEmpty, settings["COREML_CODEGEN_LANGUAGE"] == "Objective-C" || plan.swiftFiles.isEmpty {
+            add(.risky, "Core ML models", "PocketBuild makes Swift classes for these, but no Objective-C ones: \(list(machineModels)).")
         }
         if !badModels.isEmpty { add(.blocked, "Core Data models", "Some can't be converted: \(list(badModels)).") }
         if !modelProblems.isEmpty { add(.risky, "Core Data models", "Some parts will be left out: \(list(Set(modelProblems).sorted())).") }

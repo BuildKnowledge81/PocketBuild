@@ -73,6 +73,10 @@ sed -i 's/^private struct AnimatableContext: Codable/struct AnimatableContext/' 
 make SwiftUIMacros "$here"/{SwiftUIMacros,AnimatableNote}.swift "$theirs/SwiftUIMacros/AnimatableMacro.swift" "$base/MacroError.swift"
 make SwiftDataMacros "$theirs"/SwiftDataMacros/{StubMacros,PersistedPropertyMacro,PersistentModelMacro}.swift
 make FoundationMacros "$theirs"/FoundationMacros/Vendored/{PredicateMacro,BundleMacro}.swift
+# The conditions of tips work like #Predicate, and can also count when something happened. TipKit has its own code for that.
+sed -e 's/\\(raw: moduleName())::build_/build_/' -e 's/^private let _knownSupportedFunctions.*/&\
+    FunctionStructure("donatedWithin", arguments: [.unlabeled]),/' "$theirs/FoundationMacros/Vendored/PredicateMacro.swift" > "$work/TipConditions.swift"
+make TipKitMacros "$here/TipKitMacros.swift" "$work/TipConditions.swift"
 make FoundationModelsMacros "$theirs"/FoundationModelsMacros/{GenerableMacro,GuideMacro,SessionPropertyEntryMacro}.swift "$base/MacroError.swift"
 sed '/^package var all/,/^}/d' "$theirs/PreviewsMacros/Macros.swift" > "$work/Previews.swift"
 make PreviewsMacros "$work/Previews.swift"
