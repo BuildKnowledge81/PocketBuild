@@ -50,7 +50,7 @@ struct ProjectView: View {
                     BuildModel.forgetEarlierBuilds()
                     Task { await model.build() }
                 }
-                .disabled(model.isBuilding || model.plan.map { ProjectBuilder.obstacle(for: $0, sdk: BuildModel.sdk) != nil } ?? true)
+                .disabled(model.isBuilding || model.plan == nil || model.obstacle != nil)
             } label: { Label("More", systemImage: "ellipsis.circle") }
         }
         .task {
@@ -62,7 +62,7 @@ struct ProjectView: View {
     }
 
     @ViewBuilder private func buildSection(_ plan: BuildPlan) -> some View {
-        let obstacle = ProjectBuilder.obstacle(for: plan, sdk: BuildModel.sdk)
+        let obstacle = model.obstacle, missing = model.missingLibraries.map { "lib" + $0 }.joined(separator: ", ")
         let isWorking = model.isBuilding && model.update != .installing
         let isRunning = isWorking && plan.downloads.isEmpty
         Section {
@@ -79,6 +79,15 @@ struct ProjectView: View {
                 if isWorking && !model.progress.isEmpty {
                     Text(model.progress).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                 }
+            }
+            if !missing.isEmpty {
+                Toggle(isOn: Binding(get: { model.isLeavingOut }, set: { model.isLeavingOut = $0 })) {
+                    VStack(alignment: .leading) {
+                        Text("Build without \(missing)")
+                        Text("It isn't in the project. The parts of the app that need it won't work.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .disabled(model.isBuilding)
             }
             Button {
                 Task { await model.build() }

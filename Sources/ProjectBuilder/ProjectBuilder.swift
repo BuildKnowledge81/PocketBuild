@@ -21,6 +21,8 @@ public struct ProjectBuilder {
     var memory: BuildMemory?
     /// What a new version of PocketBuild gets, if that's what is being built.
     public var ownCompiler: OwnCompiler?
+    /// Libraries that aren't in the project, which the person chose to do without. Their functions do nothing.
+    public var leftOutLibraries: Set<String> = []
     /// A folder with parts of Swift that apps need inside them on older versions of iOS.
     public var swiftLibraries: URL?
 
@@ -32,27 +34,30 @@ public struct ProjectBuilder {
     }
 
     /// Why this version can't build the project, or nil if it can try.
-    public static func obstacle(for plan: BuildPlan, sdk: URL) -> String? {
+    /// - Parameter leavingOut: missing libraries that the build does without.
+    public static func obstacle(for plan: BuildPlan, sdk: URL, leavingOut: Set<String> = []) -> String? {
         // Apple's SDK keeps modules in many places and code can check for them itself, so the compiler decides.
         let isApples = FileManager.default.fileExists(atPath: sdk.appendingPathComponent("usr/include").path)
         let own = Set(plan.packageModules.map(\.name) + plan.frameworks.map(\.moduleName))
         let missing = isApples ? [] : plan.imports.filter { !own.contains($0) && !hasModule($0, in: sdk) }
         if !missing.isEmpty { return "This project needs \(missing.joined(separator: ", ")), which comes with Apple's SDK. Import your copy of iPhoneOS.sdk as a zip." }
-        if isApples, let library = missingLibrary(for: plan, sdk: sdk) {
-            return "The library lib\(library).a isn't in the project. It may have to be made on a computer first and added to the zip."
+        if isApples, let library = missingLibraries(for: plan, sdk: sdk).first(where: { !leavingOut.contains($0) }) {
+            return "The library lib\(library).a isn't in the project, and it isn't a package that can be downloaded. A script on a computer probably makes it. Add the file to the project, or turn on Build without lib\(library)."
         }
         return plan.issues.first { $0.level == .blocked }.map { "\($0.title): \($0.detail)" }
     }
 
-    /// A library that the project links but that's neither in its own folders nor in Apple's SDK.
-    static func missingLibrary(for plan: BuildPlan, sdk: URL) -> String? {
+    /// Libraries that the project links but that are neither in its own folders nor in Apple's SDK.
+    public static func missingLibraries(for plan: BuildPlan, sdk: URL) -> [String] {
+        // Without Apple's SDK, there's no telling which ones are part of iOS.
+        guard FileManager.default.fileExists(atPath: sdk.appendingPathComponent("usr/include").path) else { return [] }
         let root = URL(fileURLWithPath: plan.settings["SRCROOT"] ?? "/")
         // Libraries in deeper folders would need a search, so leave those to the linker.
         let folders = words(plan.settings["LIBRARY_SEARCH_PATHS"] ?? "")
-        if folders.contains(where: { $0.hasSuffix("**") }) { return nil }
+        if folders.contains(where: { $0.hasSuffix("**") }) { return [] }
         let places = folders.map { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : root.appendingPathComponent($0) }
             + ["usr/lib", "usr/lib/swift"].map { sdk.appendingPathComponent($0) }
-        return linkerFlags(plan.settings["OTHER_LDFLAGS"] ?? "").filter { $0.hasPrefix("-l") }.map { String($0.dropFirst(2)) }.first { name in
+        return linkerFlags(plan.settings["OTHER_LDFLAGS"] ?? "").filter { $0.hasPrefix("-l") }.map { String($0.dropFirst(2)) }.filter { name in
             !places.contains { place in
                 ["a", "tbd", "dylib"].contains { FileManager.default.fileExists(atPath: place.appendingPathComponent("lib\(name).\($0)").path) }
             }
@@ -66,7 +71,7 @@ public struct ProjectBuilder {
 
     /// Builds in a scratch folder that is emptied first. Call from a thread with a large stack; see `runWithLargeStack`.
     public func build(_ plan: BuildPlan, importedFolder: URL, scratch: URL, output: URL, log: @escaping (String) -> Void) throws {
-        if let obstacle = Self.obstacle(for: plan, sdk: sdk) { throw ImportError(obstacle) }
+        if let obstacle = Self.obstacle(for: plan, sdk: sdk, leavingOut: leftOutLibraries) { throw ImportError(obstacle) }
         guard let memory else {
             var builder = self
             builder.memory = BuildMemory(cache: cache, project: importedFolder, downloads: importedFolder.appendingPathComponent(PackageDownloader.folderName), scratch: scratch,
@@ -144,14 +149,14 @@ public struct ProjectBuilder {
         try compile(plan, isFramework: false, intentCode: intentCode, minimumOS: minimumOS, importedFolder: importedFolder, scratch: scratch,
                     modules: modules, products: &own, log: log, tidy: tidy)
         let program = scratch.appendingPathComponent("program")
-        try link(plan, own, minimumOS: minimumOS, to: program, log: log, tidy: tidy)
+        try link(plan, own, minimumOS: minimumOS, importedFolder: importedFolder, to: program, log: log, tidy: tidy)
 
         var intents = [plan.target: try describeIntents(own, minimumOS: minimumOS)]
         var extensions: [String: URL] = [:], embedded = own.embedded, leftOut: [String] = []
         for (number, part) in plan.extensions.enumerated() {
             log("Extension \(part.target) (\(number + 1) of \(plan.extensions.count))\n")
             do {
-                if let obstacle = Self.obstacle(for: part, sdk: sdk) { throw ImportError(obstacle) }
+                if let obstacle = Self.obstacle(for: part, sdk: sdk, leavingOut: leftOutLibraries) { throw ImportError(obstacle) }
                 // It can't be for an older iOS than the app, whose compiled frameworks it uses.
                 let least = part.minimumOS.compare(minimumOS, options: .numeric) == .orderedDescending ? part.minimumOS : minimumOS
                 let folder = scratch.appendingPathComponent("Extension \(number)"), program = folder.appendingPathComponent("program")
@@ -160,7 +165,7 @@ public struct ProjectBuilder {
                 own.objects = objects(for: part)
                 try compile(part, isFramework: false, intentCode: intentCode, minimumOS: least, importedFolder: importedFolder, scratch: folder,
                             modules: modules, products: &own, log: log, tidy: tidy)
-                try link(part, own, minimumOS: least, to: program, log: log, tidy: tidy)
+                try link(part, own, minimumOS: least, importedFolder: importedFolder, to: program, log: log, tidy: tidy)
                 intents[part.target] = try describeIntents(own, minimumOS: least)
                 extensions[part.target] = program
                 embedded += own.embedded.filter { !embedded.contains($0) }
@@ -199,14 +204,20 @@ public struct ProjectBuilder {
     }
 
     /// Joins everything that was compiled for the app or an extension into a program.
-    private func link(_ plan: BuildPlan, _ products: Products, minimumOS: String, to program: URL, log: (String) -> Void, tidy: @escaping (String) -> Void) throws {
+    private func link(_ plan: BuildPlan, _ products: Products, minimumOS: String, importedFolder: URL, to program: URL, log: (String) -> Void,
+                      tidy: @escaping (String) -> Void) throws {
         log("Linking\n")
         var arguments = [
             "-arch", "arm64", "-platform_version", "ios", minimumOS, PhoneSDK.version(of: sdk) ?? "17.0", "-headerpad", "0x1000", "-dead_strip",
             "-syslibroot", sdk.path, "-o", program.path,
         ] + products.objects + ["-L" + sdk.appendingPathComponent("usr/lib/swift").path, "-lSystem", "-lobjc"]
         arguments += products.linkerArguments + plan.linkerArguments
-        for part in [plan] + plan.frameworks { arguments += Self.linkerFlags(part.settings["OTHER_LDFLAGS"] ?? "") }
+        var leftOut: [String] = []
+        for part in [plan] + plan.frameworks {
+            let missing = Set(Self.missingLibraries(for: part, sdk: sdk)).intersection(leftOutLibraries).map { "-l" + $0 }
+            leftOut += missing.filter { !leftOut.contains($0) }
+            arguments += Self.linkerFlags(part.settings["OTHER_LDFLAGS"] ?? "").filter { !missing.contains($0) }
+        }
         // Where to look for libraries, in the same order as Xcode: first in iOS and then in the app.
         for place in ["/usr/lib/swift", "@executable_path/Frameworks"] + (plan.isExtension ? ["@executable_path/../../Frameworks"] : []) { arguments += ["-rpath", place] }
         if plan.isExtension {
@@ -214,7 +225,41 @@ public struct ProjectBuilder {
             arguments += ["-e", "_NSExtensionMain", "-framework", "Foundation", "-dead_strip_dylibs"]
             if products.hasMain { arguments += ["-u", "_main"] }
         }
+        if !leftOut.isEmpty {
+            // Linking says which functions are missing. Only ones that the project's own headers mention can be from a missing library.
+            final class Text: @unchecked Sendable { var text = "" }
+            let messages = Text()
+            if engine.link(arguments + ["--error-limit=0"], log: { messages.text += $0 }) { return }
+            let declared = Self.declaredNames(in: importedFolder)
+            let names = Self.undefinedNames(in: messages.text).filter(declared.contains)
+            if !names.isEmpty {
+                let source = program.deletingLastPathComponent().appendingPathComponent("PocketBuildMissing.c"), object = source.deletingPathExtension().appendingPathExtension("o").path
+                try Data(names.map { "long \($0)(void) { return 0; }\n" }.joined().utf8).write(to: source)
+                guard engine.clang(clangArguments(source, minimumOS: minimumOS, object: object, arc: false, extra: ["-fno-builtin", "-w"]), log: tidy) else {
+                    throw ImportError("The stand-ins for the missing library didn't compile")
+                }
+                arguments.append(object)
+            }
+            log("  Built WITHOUT \(leftOut.map { "lib" + $0.dropFirst(2) }.joined(separator: ", ")). These functions do nothing, so what needs them won't work: \(names.joined(separator: ", "))\n")
+        }
         guard Self.timed(log, { engine.link(arguments, log: tidy) }) else { throw ImportError("The program couldn't be linked") }
+    }
+
+    /// C functions that a program uses but doesn't have.
+    static func undefinedNames(in messages: String) -> [String] {
+        Set(messages.matches(of: #/undefined symbol: _?([A-Za-z_][A-Za-z0-9_]*)/#).map { String($0.1) }).sorted()
+    }
+
+    /// Every word in the project's own headers.
+    static func declaredNames(in folder: URL) -> Set<String> {
+        var result: Set<String> = []
+        let found = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
+        while let file = found?.nextObject() as? URL {
+            if file.lastPathComponent == PackageDownloader.folderName { found?.skipDescendants(); continue }
+            guard file.pathExtension.lowercased() == "h", let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
+            result.formUnion(text.split { !($0.isLetter || $0.isNumber || $0 == "_") }.map(String.init))
+        }
+        return result
     }
 
     /// Compiles the app's own code, or one of the project's frameworks.

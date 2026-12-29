@@ -24,6 +24,8 @@ final class BuildModel: ObservableObject {
     /// Where the project came from, if that was GitHub.
     @Published private(set) var source: ProjectSource?
     @Published private(set) var update = Update.unknown
+    /// The newest version on GitHub, once it's known.
+    @Published private(set) var newest: String?
     @Published private(set) var updateProblem: String?
 
     let project: SavedProject
@@ -104,6 +106,25 @@ final class BuildModel: ObservableObject {
         if !plans.indices.contains(selected) { selected = 0 }
     }
 
+    /// Such as "1.2 (0e80163)", or only the code if the project doesn't say its version.
+    private static func describe(_ number: String?, commit: String) -> String { (number.map { $0 + " " } ?? "") + "(\(commit.prefix(7)))" }
+
+    var currentVersion: String? { source.map { Self.describe(plan?.settings["MARKETING_VERSION"], commit: $0.commit) } }
+
+    /// Libraries the project needs but doesn't have.
+    var missingLibraries: [String] { plan.map { ProjectBuilder.missingLibraries(for: $0, sdk: Self.sdk) } ?? [] }
+
+    private var leavingOutKey: String { "Left out of " + project.name }
+    /// Whether to build without those.
+    var isLeavingOut: Bool {
+        get { UserDefaults.standard.bool(forKey: leavingOutKey) }
+        set { objectWillChange.send(); UserDefaults.standard.set(newValue, forKey: leavingOutKey) }
+    }
+
+    var obstacle: String? {
+        plan.flatMap { ProjectBuilder.obstacle(for: $0, sdk: Self.sdk, leavingOut: isLeavingOut ? Set(missingLibraries) : []) }
+    }
+
     /// Builds another one of the projects in the folder.
     func choose(_ file: URL) async {
         guard !isBuilding, file != projectFiles.first else { return }
@@ -120,7 +141,14 @@ final class BuildModel: ObservableObject {
         do {
             let found = try await RepositoryImporter.branches(of: source.location, token: GitHubToken.saved)
             guard let branch = found.branches.first(where: { $0.name == source.branch }) else { throw ImportError("The branch \(source.branch) doesn't exist anymore. Import the project again to choose another one.") }
-            update = branch.commit == source.commit ? .current : .available(branch.commit)
+            var new = source
+            new.commit = branch.commit
+            var number: String?
+            if new.commit != source.commit, let plan, let file = projectFiles.first {
+                number = await RepositoryImporter.appVersion(of: new, project: ProjectImporter.relativePath(of: file, in: project.folder), target: plan.target, token: GitHubToken.saved)
+            }
+            newest = new.commit == source.commit ? currentVersion : Self.describe(number, commit: new.commit)
+            update = new.commit == source.commit ? .current : .available(new.commit)
         } catch {
             update = .unknown
             if !isQuiet { updateProblem = (error as? ImportError).map { "\($0)" } ?? error.localizedDescription }
@@ -219,6 +247,7 @@ final class BuildModel: ObservableObject {
                                          moduleCache: URL.cachesDirectory.appendingPathComponent("Modules"))
             builder.cache = Self.cache
             builder.progress = tracker
+            if isLeavingOut { builder.leftOutLibraries = Set(missingLibraries) }
             builder.ownCompiler = OwnCompiler(app: Bundle.main.bundleURL)
             builder.swiftLibraries = Bundle.main.bundleURL.appendingPathComponent("Frameworks")
             let folder = project.folder

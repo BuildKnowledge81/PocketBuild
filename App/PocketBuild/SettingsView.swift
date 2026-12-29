@@ -82,6 +82,7 @@ struct HelpView: View {
         ]),
         ("Building", [
             Answer(question: "The Build button is gray", text: "The reason is in small text under it, and in Things to know. Usually the SDK or some packages are missing. If there's a Download packages button, tap that first."),
+            Answer(question: "A library isn't in the project", text: "Some projects use a library that a script makes on a computer, so it's in neither the project nor its packages. If the app can do without it, turn on Build without it on the project page. The parts that need it won't work. Otherwise, add the finished .a file to the project where its settings expect it."),
             Answer(question: "The build stopped with an error", text: "Look for the first line with the word error. It has the file and the line number. Hold the log to select and copy it, for example to ask an AI about it. You can fix the file under Files, and then build again."),
             Answer(question: "PocketBuild closes during a build", text: "It probably ran out of memory. Close other apps and try again. For large projects, sign PocketBuild with Increased Memory Limit turned on, if your signing service offers it."),
             Answer(question: "How long does a build take?", text: "Small apps take seconds and large ones a few minutes. The next time, only the parts that changed are compiled again."),

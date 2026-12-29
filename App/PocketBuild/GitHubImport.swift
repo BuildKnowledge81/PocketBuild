@@ -104,7 +104,8 @@ struct SourceSection: View {
             Section("GitHub") {
                 LabeledContent("Project", value: source.name)
                 LabeledContent("Branch", value: source.branch)
-                LabeledContent("Version", value: String(source.commit.prefix(7)))
+                LabeledContent("Current version", value: model.currentVersion ?? "")
+                if let newest = model.newest { LabeledContent("GitHub version", value: newest) }
                 switch model.update {
                 case .unknown:
                     Button("Check for Update") { Task { await model.checkForUpdate() } }.disabled(model.isBuilding)
@@ -116,7 +117,7 @@ struct SourceSection: View {
                     Button {
                         edited = RepositoryImporter.editedFiles(in: model.project.folder)
                         if edited.isEmpty { Task { await model.install(commit) } } else { asksToReplace = true }
-                    } label: { Label("Update to \(String(commit.prefix(7)))", systemImage: "arrow.down.circle.fill").bold() }
+                    } label: { Label("Update", systemImage: "arrow.down.circle.fill").bold() }
                         .disabled(model.isBuilding)
                         .alert("Replace your changes?", isPresented: $asksToReplace) {
                             Button("Update", role: .destructive) {

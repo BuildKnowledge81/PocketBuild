@@ -161,6 +161,38 @@ public enum RepositoryImporter {
         return notes
     }
 
+    /// The version number that an app has on the site, without downloading everything. Not every project writes it in its project file.
+    /// - Parameter path: the .xcodeproj, inside the repository.
+    public static func appVersion(of source: ProjectSource, project path: String, target: String, token: String?) async -> String? {
+        guard let link = RepositoryLink(source.location), !path.split(separator: "/").contains("..") else { return nil }
+        let name = link.location.split(separator: "/").dropFirst(2).joined(separator: "/"), file = path + "/project.pbxproj"
+        func ask(_ address: URL?, _ token: String?) async -> Data? {
+            guard let address else { return nil }
+            var request = PackageDownloader.request(address, token: token)
+            request.timeoutInterval = 20
+            if token != nil { request.setValue("application/vnd.github.raw+json", forHTTPHeaderField: "Accept") }
+            guard let (data, response) = try? await URLSession.shared.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            return data
+        }
+        var data: Data?
+        if link.location.hasPrefix("https://github.com/") {
+            data = await ask(URL(string: "https://raw.githubusercontent.com")?.appendingPathComponent("\(name)/\(source.commit)/\(file)"), nil)
+            if data == nil, let token, !token.isEmpty { data = await ask(PackageDownloader.Repository(link.location)?.details(source.commit, file), token) }
+        } else {
+            data = await ask(URL(string: "\(link.location)/-/raw/\(source.commit)")?.appendingPathComponent(file), nil)
+        }
+        return data.flatMap { appVersion(in: $0, target: target) }
+    }
+
+    static func appVersion(in project: Data, target: String) -> String? {
+        let place = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), folder = place.appendingPathComponent("App.xcodeproj")
+        defer { try? FileManager.default.removeItem(at: place) }
+        guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil,
+              (try? project.write(to: folder.appendingPathComponent("project.pbxproj"))) != nil,
+              let file = try? XcodeProject(projectFile: folder), let found = file.targets.first(where: { $0.name == target }) else { return nil }
+        return file.settings(for: found)["MARKETING_VERSION"].flatMap { $0.isEmpty || $0.contains("$") ? nil : $0 }
+    }
+
     /// GitHub's zips have a short note in place of files that are kept in Git LFS.
     static func largeFile(in folder: URL) -> String? {
         let found = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey], options: .skipsHiddenFiles)

@@ -78,6 +78,14 @@ final class RepositoryTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: old.appendingPathComponent("A.xcodeproj").path))
     }
 
+    func testFindsTheVersion() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../App/PocketBuild.xcodeproj/project.pbxproj")
+        let data = try Data(contentsOf: file)
+        XCTAssertNotNil(RepositoryImporter.appVersion(in: data, target: "PocketBuild")?.wholeMatch(of: #/[0-9.]+/#))
+        XCTAssertNil(RepositoryImporter.appVersion(in: data, target: "Other"))
+        XCTAssertNil(RepositoryImporter.appVersion(in: Data("<html>".utf8), target: "PocketBuild"))
+    }
+
     func testMissingParts() throws {
         try write(".gitmodules", "[submodule \"a\"]\n\tpath = libs/a\n\turl = https://github.com/x/a.git\n[submodule \"b\"]\n\turl = ../b.git\n\tpath = b\n")
         XCTAssertEqual(PackageDownloader.parts(of: folder).map(\.path), ["libs/a", "b"])
@@ -93,6 +101,9 @@ final class RepositoryTests: XCTestCase {
         let name = try XCTUnwrap(link.branch(in: found.branches) ?? found.main), branch = try XCTUnwrap(found.branches.first { $0.name == name })
         let place = folder.appendingPathComponent("App")
         let notes = try await RepositoryImporter.download(ProjectSource(location: link.location, branch: name, commit: branch.commit, date: Date()), to: place, token: nil) { _ in }
+        if let file = ProjectImporter.findProjects(in: place).first, let plan = try ProjectImporter.plans(for: file, importedFolder: place).first {
+            print("DOWNLOADED", await RepositoryImporter.appVersion(of: ProjectSource(location: link.location, branch: name, commit: branch.commit), project: ProjectImporter.relativePath(of: file, in: place), target: plan.target, token: nil) ?? "no version")
+        }
         print("DOWNLOADED", found.branches.count, name, branch.commit, ProjectImporter.findProjects(in: place).map(\.lastPathComponent), notes, RepositoryImporter.editedFiles(in: place))
         XCTAssertEqual(RepositoryImporter.editedFiles(in: place), [])
 

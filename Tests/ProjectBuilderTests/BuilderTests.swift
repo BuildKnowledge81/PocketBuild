@@ -265,6 +265,53 @@ final class BuilderTests: XCTestCase {
         XCTAssertNotNil(program.range(of: Data("@executable_path/Frameworks\0".utf8)))
     }
 
+    /// Some projects need a library that a script makes on a computer.
+    func testBuildsWithoutAMissingLibrary() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let engine = environment["BUILD_ENGINE"], environment["SWIFT_FRONTEND"] != nil, let library = environment["SWIFT_LIBRARY"] else {
+            throw XCTSkip("The Swift compiler isn't set up")
+        }
+        let folder = self.folder!, files = FileManager.default, stdlib = URL(fileURLWithPath: library)
+        try files.removeItem(at: folder.appendingPathComponent("Hello"))
+        try files.copyItem(at: repo.appendingPathComponent("Examples/HelloSwift"), to: folder.appendingPathComponent("Hello"))
+        let sdk = folder.appendingPathComponent("SDK")
+        try files.copyItem(at: miniSDK, to: sdk)
+        try files.copyItem(at: stdlib.appendingPathComponent("lib"), to: sdk.appendingPathComponent("usr/lib/swift"))
+        try files.createDirectory(at: sdk.appendingPathComponent("usr/include"), withIntermediateDirectories: true)
+        try Data("char *GhostText(const char *text);\nvoid GhostStop(void);\n".utf8).write(to: folder.appendingPathComponent("Hello/Ghost.h"))
+        let project = folder.appendingPathComponent("Hello/HelloSwift.xcodeproj/project.pbxproj"), code = folder.appendingPathComponent("Hello/HelloSwift/Message.swift")
+        try Data(String(contentsOf: project, encoding: .utf8).replacingOccurrences(of: "SWIFT_VERSION = 5.0;",
+            with: #"SWIFT_VERSION = 5.0; SWIFT_OBJC_BRIDGING_HEADER = Ghost.h; LIBRARY_SEARCH_PATHS = "$(SRCROOT)/build";"#)
+            .replacingOccurrences(of: "-framework UIKit -framework", with: "-lghost -framework UIKit -framework").utf8).write(to: project)
+        let old = try String(contentsOf: code, encoding: .utf8)
+        try Data((old + "\npublic func usesGhost() -> Bool { GhostStop(); return GhostText(\"a\") == nil }\n").utf8).write(to: code)
+        var builder = ProjectBuilder(engine: try BuildEngine(library: URL(fileURLWithPath: engine)), sdk: sdk,
+                                     swiftResources: stdlib.appendingPathComponent("resources"), moduleCache: folder.appendingPathComponent("cache"))
+        final class Text: @unchecked Sendable { var value = "" }
+        func build() throws -> String {
+            let text = Text()
+            do {
+                try builder.build(try plan(), importedFolder: folder, scratch: folder.appendingPathComponent("scratch"), output: folder.appendingPathComponent("Hello.ipa")) { text.value += $0 }
+            } catch { return text.value + "FAILED: \(error)" }
+            return text.value
+        }
+        XCTAssertEqual(ProjectBuilder.missingLibraries(for: try plan(), sdk: sdk), ["ghost"])
+        XCTAssertTrue(ProjectBuilder.obstacle(for: try plan(), sdk: sdk)?.contains("libghost.a isn't in the project") == true)
+        XCTAssertNil(ProjectBuilder.obstacle(for: try plan(), sdk: sdk, leavingOut: ["ghost"]))
+        XCTAssertTrue(try build().contains("FAILED"))
+        builder.leftOutLibraries = ["ghost"]
+        var log = try build()
+        XCTAssertTrue(log.contains("Built WITHOUT libghost. These functions do nothing, so what needs them won't work: GhostStop, GhostText\n") && log.contains("Done in"), log)
+        // Something that's missing for another reason is still an error.
+        try Data((old + "\n@_silgen_name(\"typo\") func typo()\npublic func usesTypo() { typo(); GhostStop() }\n").utf8).write(to: code)
+        log = try build()
+        XCTAssertTrue(log.contains("FAILED") && log.contains("typo"), log)
+        // With the library there, nothing is left out.
+        try files.createDirectory(at: folder.appendingPathComponent("Hello/build"), withIntermediateDirectories: true)
+        try Data().write(to: folder.appendingPathComponent("Hello/build/libghost.a"))
+        XCTAssertEqual(ProjectBuilder.missingLibraries(for: try plan(), sdk: sdk), [])
+    }
+
     func testBuildsSwift() async throws {
         let environment = ProcessInfo.processInfo.environment
         guard let engine = environment["BUILD_ENGINE"], environment["SWIFT_FRONTEND"] != nil, let library = environment["SWIFT_LIBRARY"] else {
