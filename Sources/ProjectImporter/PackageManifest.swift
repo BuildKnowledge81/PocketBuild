@@ -137,6 +137,9 @@ public struct PackageManifest {
                     if case .call(let kind, let values) = setting { target.options.add(kind, values, from: key, traits: traits) }
                 }
             }
+            // The target's own options come last, so that they win.
+            if let standard = Self.standard(package["cLanguageStandard"]) { target.options.clangFlags = [standard] + (target.options.clangFlags ?? []) }
+            if let standard = Self.standard(package["cxxLanguageStandard"]) { target.options.cPlusPlusFlags = [standard] + (target.options.cPlusPlusFlags ?? []) }
             target.options.swiftDefines += traits.sorted()
             targets.append(target)
         }
@@ -223,6 +226,13 @@ public struct PackageManifest {
         return known
     }
 
+    /// Turns `.gnucxx20` into `-std=gnu++20`.
+    private static func standard(_ value: ManifestReader.Value?) -> String? {
+        guard case .member(let name)? = value else { return nil }
+        if name.hasPrefix("iso") { return "-std=" + name.replacingOccurrences(of: "_", with: ":") }
+        return "-std=" + name.replacingOccurrences(of: "cxx", with: "c++").replacingOccurrences(of: "gnuc++", with: "gnu++")
+    }
+
     private mutating func strings(_ value: ManifestReader.Value?, _ what: String) -> [String] {
         list(value, what).compactMap(\.string)
     }
@@ -236,6 +246,9 @@ public struct CompileOptions: Codable, Equatable {
     /// Overrides the package's own Swift version.
     public var language: String?
     public var clangDefines: [String] = []
+    /// Other options for C files, and for C++ files.
+    public var clangFlags: [String]?
+    public var cPlusPlusFlags: [String]?
     /// Folders relative to the target.
     public var headerFolders: [String] = []
     public var frameworks: [String] = []
@@ -268,6 +281,10 @@ public struct CompileOptions: Codable, Equatable {
         if kind == "swiftLanguageMode" || kind == "swiftLanguageVersion" { language = PackageManifest.languageMode(first) }
         if kind == "defaultIsolation" { isOnMainActor = first == .member("MainActor") }
         if kind == "unsafeFlags", list == "swiftSettings", case .list(let flags) = first { addSwiftFlags(flags.compactMap(\.string)) }
+        if kind == "unsafeFlags", case .list(let flags) = first {
+            if list == "cSettings" { clangFlags = (clangFlags ?? []) + flags.compactMap(\.string) }
+            if list == "cxxSettings" { cPlusPlusFlags = (cPlusPlusFlags ?? []) + flags.compactMap(\.string) }
+        }
         if kind == "interoperabilityMode" { usesCPlusPlus = first == .member("Cxx") }
         guard let value = first.string else { return }
         switch kind {

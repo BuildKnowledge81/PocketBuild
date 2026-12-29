@@ -138,9 +138,11 @@ extension ProjectBuilder {
         var extra = products.headerArguments + ["-I", url(module.folder).path, "-DSWIFT_PACKAGE=1", "-w"]
         for path in module.options.headerFolders { extra += ["-I", url(module.folder).appendingPathComponent(path).standardizedFileURL.path] }
         extra += module.options.clangDefines.map { "-D" + $0 }
+        let flags = Self.clangFlags(module.options.clangFlags ?? []), plusFlags = Self.clangFlags(module.options.cPlusPlusFlags ?? [])
         for (index, path) in module.clangFiles.enumerated() {
             let file = url(path), object = folder.appendingPathComponent("\(index).o").path
-            guard engine.clang(clangArguments(file, minimumOS: minimumOS, object: object, arc: true, extra: extra), log: log) else {
+            let own = Self.isCPlusPlus(file) ? plusFlags : flags
+            guard compile(file, minimumOS: minimumOS, object: object, arc: own.arc ?? true, extra: extra + own.arguments, log: log) else {
                 throw ImportError("\(file.lastPathComponent) in the package \(module.name) didn't compile")
             }
             products.objects.append(object)
@@ -175,6 +177,32 @@ extension ProjectBuilder {
 
     static func isCPlusPlus(_ file: URL) -> Bool { ["mm", "cc", "cpp", "cxx"].contains(file.pathExtension.lowercased()) }
 
+    /// Compiles a file in C, Objective-C, C++ or assembly.
+    func compile(_ file: URL, minimumOS: String, object: String, arc: Bool, extra: [String], log: @escaping (String) -> Void) -> Bool {
+        guard file.pathExtension.lowercased() == "s" else {
+            return engine.clang(clangArguments(file, minimumOS: minimumOS, object: object, arc: arc, extra: extra), log: log)
+        }
+        var search: [String] = [], folders: [String] = [], previous = ""
+        for argument in extra {
+            // Prefix files have code that isn't assembly.
+            if previous == "-include" || argument == "-include" { previous = previous == "-include" ? "" : argument; continue }
+            if ["-I", "-iquote"].contains(previous) { folders.append(argument) }
+            if !["-std=", "-fobjc", "-fmodule"].contains(where: argument.hasPrefix) { search.append(argument) }
+            previous = argument
+        }
+        let scratch = URL(fileURLWithPath: object + ".asm")
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        do {
+            var assembly = Assembly(search: folders, output: scratch)
+            let wrapped = try assembly.convert(file)
+            return engine.clang(clangArguments(wrapped, minimumOS: minimumOS, object: object, arc: false,
+                                               extra: ["-D__ASSEMBLER__=1", "-w"] + search), log: log)
+        } catch {
+            log("\(file.lastPathComponent) can't be read\n")
+            return false
+        }
+    }
+
     /// The same settings that Xcode's compiler works out for each kind of file.
     func clangArguments(_ file: URL, minimumOS: String, object: String, arc: Bool, extra: [String]) -> [String] {
         let type = file.pathExtension.lowercased(), isObjectiveC = type == "m" || type == "mm", isCPlusPlus = Self.isCPlusPlus(file)
@@ -184,7 +212,7 @@ extension ProjectBuilder {
             "-mframe-pointer=non-leaf", "-target-cpu", "apple-a12", "-target-abi", "darwinpcs", "-funwind-tables=1",
             "-Os", "-Werror=implicit-function-declaration", "-ferror-limit", "10", "-fblocks", "-fencode-extended-block-signature",
             "-stack-protector", "1", "-fmax-type-align=16", "-fgnuc-version=4.2.1", "-fdefine-target-os-macros",
-            "-fregister-global-dtors-with-atexit", "-vectorize-loops", "-vectorize-slp", "-isysroot", sdk.path,
+            "-fregister-global-dtors-with-atexit", "-D__GCC_HAVE_DWARF2_CFI_ASM=1", "-vectorize-loops", "-vectorize-slp", "-isysroot", sdk.path,
         ]
         if isObjectiveC {
             arguments += ["-fobjc-runtime=ios-\(minimumOS)", "-fobjc-exceptions", "-fexceptions"]

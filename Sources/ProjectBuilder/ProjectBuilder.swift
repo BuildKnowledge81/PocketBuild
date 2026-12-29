@@ -209,6 +209,8 @@ public struct ProjectBuilder {
         for folder in own + plan.headerFolders.map({ url($0).path }).filter({ !own.contains($0) }) { search += ["-iquote", folder, "-I", folder] }
         let flags = Self.clangFlags(Self.words(settings["OTHER_CFLAGS"] ?? ""))
         let defines = Self.words(settings["GCC_PREPROCESSOR_DEFINITIONS"] ?? "").map { "-D" + $0 } + flags.arguments
+        // Without these, C++ files get the ones for C.
+        let plusFlags = settings["OTHER_CPLUSPLUSFLAGS"].map { Self.clangFlags(Self.words($0).filter { $0 != "$(OTHER_CFLAGS)" }) }
         let moduleName = plan.moduleName
 
         // A framework's public headers are found as <Name/Header.h>, and describe its Objective-C code to Swift.
@@ -307,9 +309,14 @@ public struct ProjectBuilder {
             // Files in different folders can share a name.
             let object = scratch.appendingPathComponent("\(number).o").path
             let own = Self.clangFlags((plan.fileFlags[file] ?? []).flatMap(Self.words))
-            let arguments = clangArguments(url(file), minimumOS: minimumOS, object: object, arc: own.arc ?? flags.arc ?? (settings["CLANG_ENABLE_OBJC_ARC"] == "YES"),
-                                           extra: search + defines + own.arguments)
-            guard engine.clang(arguments, log: tidy) else { throw ImportError("\(url(file).lastPathComponent) didn't compile") }
+            let isCPlusPlus = Self.isCPlusPlus(url(file)), arc = own.arc ?? (isCPlusPlus ? plusFlags?.arc : nil) ?? flags.arc ?? (settings["CLANG_ENABLE_OBJC_ARC"] == "YES")
+            var language: [String] = []
+            if let standard = settings[isCPlusPlus ? "CLANG_CXX_LANGUAGE_STANDARD" : "GCC_C_LANGUAGE_STANDARD"],
+               !["", "compiler-default"].contains(standard) { language.append("-std=" + standard) }
+            // Lets code that counts references itself have weak ones. Automatic counting always has them.
+            if !arc, settings["CLANG_ENABLE_OBJC_WEAK"] == "YES" { language.append("-fobjc-weak") }
+            guard compile(url(file), minimumOS: minimumOS, object: object, arc: arc,
+                          extra: search + language + defines + (isCPlusPlus ? plusFlags?.arguments ?? [] : []) + own.arguments, log: tidy) else { throw ImportError("\(url(file).lastPathComponent) didn't compile") }
             products.objects.append(object)
             products.hasCPlusPlus = products.hasCPlusPlus || Self.isCPlusPlus(url(file))
         }

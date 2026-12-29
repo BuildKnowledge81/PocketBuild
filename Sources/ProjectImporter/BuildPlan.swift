@@ -484,8 +484,6 @@ public enum ProjectImporter {
         if !plan.clangFiles.isEmpty || bridge != nil {
             plan.headerFolders = headerFolders(in: project.root).map(relative)
         }
-        let assembly = plan.clangFiles.filter { $0.lowercased().hasSuffix(".s") }
-        if !assembly.isEmpty { add(.blocked, "Assembly code", "Can't be compiled yet: \(list(assembly)).") }
         let scripts = phases.filter { $0["isa"]?.string == "PBXShellScriptBuildPhase" }
             .map { $0["name"]?.string ?? "Run Script" }.filter { !$0.hasPrefix("[CP]") }
         if !scripts.isEmpty {

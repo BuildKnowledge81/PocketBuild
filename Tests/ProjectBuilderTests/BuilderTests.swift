@@ -492,6 +492,100 @@ final class BuilderTests: XCTestCase {
         XCTAssertNotNil(program.range(of: Data("_NSExtensionMain\0".utf8)))
     }
 
+    /// Compares the result with what Apple's kind of assembler makes of the same file.
+    func testAssembly() throws {
+        guard let engine = ProcessInfo.processInfo.environment["BUILD_ENGINE"] else { throw XCTSkip("The compiler isn't set up") }
+        let builder = ProjectBuilder(engine: try BuildEngine(library: URL(fileURLWithPath: engine)), sdk: miniSDK, swiftResources: folder, moduleCache: folder)
+        let place = folder.appendingPathComponent("Hello/HelloPhone")
+        try Data(#"""
+            /* A comment with ' and "
+               over lines */
+            #include "odd.h"
+            #if defined(__APPLE__) && \
+                defined(__aarch64__)
+            # not a directive, don't fail
+            .text ; don't ( stop
+            .p2align 2
+            .macro twice reg, by=#4 // it's
+                add \reg, \reg, \by
+            1:  cbz \reg, 1b
+                b.eq 1f
+            1:
+            .endm
+            .macro counter name
+            Lone\name\(): nop
+            .endm
+            ENTRY(odd_first)
+                .cfi_startproc
+                twice x0
+                twice reg=x1, by=#12
+                counter 1
+                counter 2
+                WIDE(x2,
+                     x3)
+                adrp x8, NAME(text)@PAGE
+                add  x8, x8, NAME(text)@PAGEOFF
+                mov  w9, #'a'
+                movz x10, #0xF1F2
+                ret
+                .cfi_endproc
+            #else
+            #error wrong
+            #endif
+            .cstring
+            NAME(text): .asciz "a \"quoted\" \\ back\tslash; 100% // not a comment \x41\101"
+            .data
+            .globl NAME(numbers)
+            NAME(numbers): .quad 1, 2, NAME(odd_first)
+            .byte ';', '(', 'x'
+            .subsections_via_symbols
+
+            """#.utf8).write(to: place.appendingPathComponent("odd.S"))
+        try Data(#"""
+            #ifndef ODD
+            #define ODD
+            #define CAT_(a, b) a##b
+            #define CAT(a, b) CAT_(a, b)
+            #define NAME(x) CAT(_, x)
+            #define ENTRY(x) .globl NAME(x) %% NAME(x):
+            #define WIDE(a, b) ldp a, b, [sp], #16
+            #ifndef __ASSEMBLER__
+            int odd_first(void); // isn't assembly
+            #endif
+            .macro from_header
+            nop
+            .endm
+            from_header
+            #endif
+
+            """#.utf8).write(to: place.appendingPathComponent("odd.h"))
+        let object = folder.appendingPathComponent("odd.o")
+        var log = ""
+        XCTAssertTrue(builder.compile(place.appendingPathComponent("odd.S"), minimumOS: "15.0", object: object.path, arc: true,
+                                      extra: ["-include", "missing.pch", "-std=gnu11", "-I", place.path]) { log += $0 }, log)
+        XCTAssertEqual(log, "")
+        let made = try Data(contentsOf: object)
+        let words: [UInt32] = [0xd503201f, 0x91001000, 0xb4000000, 0x54000020, 0x91003021, 0xb4000001, 0x54000020, 0xd503201f, 0xd503201f,
+                               0xa8c10fe2, 0x90000008, 0x91000108, 0x52800c29, 0xd29e3e4a, 0xd65f03c0]
+        XCTAssertNotNil(made.range(of: Data(words.flatMap { word in (0..<4).map { UInt8(truncatingIfNeeded: word >> ($0 * 8)) } })))
+        XCTAssertNotNil(made.range(of: Data("a \"quoted\" \\ back\tslash; 100% // not a comment AA\0".utf8)))
+        XCTAssertNotNil(made.range(of: Data(";(x".utf8)))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: object.path + ".asm"))
+
+        // A project's settings say which C and C++ it's written in.
+        try Data("_Static_assert(__STDC_VERSION__ == 201710L, \"C17\");\nvoid odd_first(void);\nvoid (*used)(void) = odd_first;\n".utf8).write(to: place.appendingPathComponent("old.c"))
+        var plan = try plan()
+        XCTAssertFalse(plan.issues.contains { $0.level == .blocked }, "\(plan.issues)")
+        for (standard, works) in [("gnu17", true), ("gnu99", false)] {
+            plan.settings["GCC_C_LANGUAGE_STANDARD"] = standard
+            let output = folder.appendingPathComponent("\(standard).ipa")
+            XCTAssertEqual((try? builder.build(plan, importedFolder: folder, scratch: folder.appendingPathComponent("scratch"), output: output) { log += $0 }) != nil, works, log)
+        }
+        let file = folder.appendingPathComponent("new.cpp")
+        try Data("static_assert(__cplusplus == 202002L);\n".utf8).write(to: file)
+        XCTAssertTrue(builder.compile(file, minimumOS: "15.0", object: object.path, arc: true, extra: ["-std=gnu++20"]) { log += $0 }, log)
+    }
+
     func testSharedFolders() throws {
         XCTAssertTrue(AppGroups.areUsed(in: "UserDefaults(suiteName: name)"))
         guard let engine = ProcessInfo.processInfo.environment["BUILD_ENGINE"] else { throw XCTSkip("The compiler isn't set up") }
