@@ -14,6 +14,17 @@ public struct PhoneSDK {
         self.version = version
     }
 
+    /// The version of Swift that this SDK was made with.
+    static func swift(in folder: URL) -> SwiftVersion? {
+        let module = folder.appendingPathComponent("usr/lib/swift/Swift.swiftmodule")
+        for name in ((try? FileManager.default.contentsOfDirectory(atPath: module.path)) ?? []).sorted() where name.hasPrefix("arm64") && name.hasSuffix(".swiftinterface") {
+            guard let file = try? FileHandle(forReadingFrom: module.appendingPathComponent(name)) else { continue }
+            defer { try? file.close() }
+            if let start = try? file.read(upToCount: 1000), let version = SwiftVersion(interface: String(decoding: start, as: UTF8.self)) { return version }
+        }
+        return nil
+    }
+
     static func version(of folder: URL) -> String? {
         guard let data = try? Data(contentsOf: folder.appendingPathComponent("SDKSettings.plist")),
               let settings = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],

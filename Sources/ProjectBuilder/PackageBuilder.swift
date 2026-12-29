@@ -72,12 +72,13 @@ extension ProjectBuilder {
         products.addSwift(folder: modules)
 
         guard module.swiftFiles.isEmpty else {
+            let sdkSwift = PhoneSDK.swift(in: sdk)
             var sources = module.swiftFiles.map { url($0).path }, hasIntents = false
             for (index, path) in module.swiftFiles.enumerated() {
                 guard let data = try? Data(contentsOf: url(path)) else { throw ImportError("Can't read \(path)") }
                 if data.range(of: Data("AppIntents".utf8)) != nil { hasIntents = true }
-                guard let text = BuildPlan.prepared(String(decoding: data, as: UTF8.self), hasShaders: !module.shaders.isEmpty) else { continue }
-                let copy = folder.appendingPathComponent("\(index)/\(url(path).lastPathComponent)")
+                guard let text = BuildPlan.prepared(String(decoding: data, as: UTF8.self), hasShaders: !module.shaders.isEmpty, sdkSwift: sdkSwift) else { continue }
+                let copy = scratch.appendingPathComponent("Prepared/\(path)") // Messages leave out the first part.
                 try files.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try Data(text.utf8).write(to: copy)
                 sources[index] = copy.path

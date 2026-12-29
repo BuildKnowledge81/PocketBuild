@@ -176,6 +176,20 @@ final class PackageCodeTests: XCTestCase {
         XCTAssertTrue(PackageMacros(version: "1", code: 0xcbf4_3926).match(files))
     }
 
+    /// The compiler can be newer than the SDK, and then code mustn't use what only a newer SDK has.
+    func testVersionChecksFollowTheSDK() throws {
+        let old = try XCTUnwrap(SwiftVersion(interface: "// swift-interface-format-version: 1.0\n// swift-compiler-version: Apple Swift version 6.3.1 (swiftlang-6.3.1.1.2 clang-1)\n"))
+        XCTAssertEqual(old, SwiftVersion(major: 6, minor: 3))
+        XCTAssertNil(SwiftVersion(interface: "nothing"))
+        for (source, expected) in [
+            ("#if compiler(>=6.4) && A\nlet a = 1\n#endif", "#if compiler(>=9.9) && A\nlet a = 1\n#endif"),
+            ("#if compiler(<6.4)", "#if compiler(<9.9)"), ("#elseif swift( >= 6.4.1 )", "#elseif swift( >= 9.9.9 )"), ("#if compiler(>=7)", "#if compiler(>=9)"),
+        ] { XCTAssertEqual(BuildPlan.prepared(source, sdkSwift: old), expected) }
+        for source in ["#if compiler(>=6.3)", "#if compiler(>=6)", "#if swift(<5.10)", "#if compiler(>=6.3.2)", "let a = mycompiler(>=6.4)"] { XCTAssertNil(BuildPlan.prepared(source, sdkSwift: old), source) }
+        XCTAssertNil(BuildPlan.prepared("#if compiler(>=6.4)", sdkSwift: SwiftVersion(major: 6, minor: 4)))
+        XCTAssertNil(BuildPlan.prepared("#if compiler(>=6.4)"))
+    }
+
     func testTokenOnlyGoesToGitHub() throws {
         func header(_ url: String, _ token: String? = "secret") -> String? { PackageDownloader.request(URL(string: url)!, token: token).value(forHTTPHeaderField: "Authorization") }
         let kit = try XCTUnwrap(PackageDownloader.Repository("git@github.com:me/Kit.git")), sha = String(repeating: "a", count: 40)

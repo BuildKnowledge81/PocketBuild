@@ -367,12 +367,13 @@ public struct ProjectBuilder {
             try Data(text.utf8).write(to: file)
             return file.path
         }
+        let sdkSwift = PhoneSDK.swift(in: sdk)
         var result: [String] = [], names: Set<String> = []
         for path in plan.swiftFiles {
             let file = path.hasPrefix("/") ? URL(fileURLWithPath: path) : importedFolder.appendingPathComponent(path)
             guard let data = try? Data(contentsOf: file) else { throw ImportError("Can't read \(path)") }
             for (_, name) in String(decoding: data, as: UTF8.self).matches(of: #/static\s+(?:let|var)\s+`?(\w+)/#).map(\.output) { names.insert(String(name)) }
-            if !path.hasPrefix("/"), let text = BuildPlan.prepared(String(decoding: data, as: UTF8.self), hasShaders: !plan.shaders.isEmpty) {
+            if !path.hasPrefix("/"), let text = BuildPlan.prepared(String(decoding: data, as: UTF8.self), hasShaders: !plan.shaders.isEmpty, sdkSwift: sdkSwift) {
                 result.append(try save(text, as: path))
             } else { result.append(file.path) }
         }

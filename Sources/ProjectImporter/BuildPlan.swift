@@ -162,10 +162,12 @@ public struct BuildPlan: Codable {
     }
 
     /// A Swift file as it should be compiled, or nil if it can be used as it is.
-    public static func prepared(_ source: String, hasShaders: Bool = false) -> String? {
+    /// - Parameter sdkSwift: the version of Swift that the SDK was made with.
+    public static func prepared(_ source: String, hasShaders: Bool = false, sdkSwift: SwiftVersion? = nil) -> String? {
         var result = source
         if hasShaders, let changed = Shaders.redirected(result) { result = changed }
         if result.contains("#Preview") { result = SourceScanner.removingPreviews(result) }
+        if let sdkSwift { result = sdkSwift.limiting(result) }
         return result == source ? nil : result
     }
 
