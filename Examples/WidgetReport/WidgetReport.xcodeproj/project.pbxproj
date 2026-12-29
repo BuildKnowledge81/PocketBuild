@@ -23,7 +23,7 @@
 		A00000000000000000000015 = { isa = PBXFileSystemSynchronizedRootGroup; path = Core; sourceTree = "<group>";  };
 		A00000000000000000000017 = { isa = PBXFileReference; explicitFileType = "wrapper.framework"; includeInIndex = 0; path = Core.framework; sourceTree = BUILT_PRODUCTS_DIR;  };
 		A00000000000000000000018 = { isa = XCConfigurationList; buildConfigurations = (A00000000000000000000019, ); defaultConfigurationName = Release;  };
-		A00000000000000000000019 = { isa = XCBuildConfiguration; buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = com.pocketbuild.widgetreport.core; }; name = Release;  };
+		A00000000000000000000019 = { isa = XCBuildConfiguration; buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = com.pocketbuild.widgetreport.core; MACH_O_TYPE = staticlib; }; name = Release;  };
 		A0000000000000000000001A = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;  };
 		A0000000000000000000001E = { isa = PBXNativeTarget; buildConfigurationList = A00000000000000000000022; buildPhases = (A00000000000000000000024, ); buildRules = (); dependencies = (A00000000000000000000084, ); fileSystemSynchronizedGroups = (A0000000000000000000001F, ); name = Kinds; productName = Kinds; productReference = A00000000000000000000021; productType = "com.apple.product-type.app-extension";  };
 		A0000000000000000000001F = { isa = PBXFileSystemSynchronizedRootGroup; exceptions = (A00000000000000000000020, ); path = Kinds; sourceTree = "<group>";  };
