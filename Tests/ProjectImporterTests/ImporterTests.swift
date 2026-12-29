@@ -108,10 +108,10 @@ final class ImporterTests: XCTestCase {
 
     func testXcconfig() throws {
         try write("Base.xcconfig", "A = 1 // note\n")
-        try write("App.xcconfig", "#include \"Base.xcconfig\"\nB[sdk=iphoneos*] = two words\nC = x=y\n")
+        try write("App.xcconfig", "#include \"Base.xcconfig\"\nB[sdk=iphoneos*] = two words\nC = x=y\nD = NO; // off\nE = \"a;b\" ;\n")
         let values = XcodeProject.xcconfig(folder.appendingPathComponent("App.xcconfig"))
-        XCTAssertEqual(values.map(\.0), ["A", "B[sdk=iphoneos*]", "C"])
-        XCTAssertEqual(values.map(\.1), ["1", "two words", "x=y"])
+        XCTAssertEqual(values.map(\.0), ["A", "B[sdk=iphoneos*]", "C", "D", "E"])
+        XCTAssertEqual(values.map(\.1), ["1", "two words", "x=y", "NO", "\"a;b\""])
     }
 
     // MARK: Whole projects

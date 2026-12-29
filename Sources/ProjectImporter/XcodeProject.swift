@@ -248,7 +248,7 @@ public struct XcodeProject {
     /// Release settings for a target when building for an iPhone, with `$(VARIABLES)` filled in.
     func settings(for target: Target) -> [String: String] {
         var result = [
-            "TARGET_NAME": target.name, "PROJECT_NAME": name, "PRODUCT_NAME": target.name,
+            "TARGET_NAME": target.name, "PROJECT_NAME": name, "PROJECT": name, "PRODUCT_NAME": target.name,
             "SRCROOT": root.path, "PROJECT_DIR": root.path, "CONFIGURATION": "Release",
             "SDKROOT": "iphoneos", "PLATFORM_NAME": "iphoneos",
             "EXECUTABLE_NAME": "$(PRODUCT_NAME)", "PRODUCT_MODULE_NAME": "$(PRODUCT_NAME:c99extidentifier)",
@@ -311,6 +311,8 @@ public struct XcodeProject {
             var line = String(raw)
             if let comment = line.range(of: "//") { line = String(line[..<comment.lowerBound]) }
             line = line.trimmingCharacters(in: .whitespaces)
+            // Xcode ignores semicolons at the end, which many people write.
+            while line.last == ";" || line.last == " " { line.removeLast() }
             if line.hasPrefix("#include") {
                 let parts = line.split(separator: "\"")
                 guard parts.count > 1 else { return [] }
