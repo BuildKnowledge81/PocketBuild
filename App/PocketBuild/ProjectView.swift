@@ -26,7 +26,13 @@ struct ProjectView: View {
             }
             if let plan = model.plan {
                 buildSection(plan)
+                BuildsSection(model: model)
                 SourceSection(model: model)
+                if model.source == nil, model.hasKey || !plan.downloads.isEmpty {
+                    Section {
+                        NavigationLink { ProjectKeyView(project: model.project.name) { model.refresh() } } label: { LabeledContent("Key", value: model.hasKey ? "Saved" : "None") }
+                    } footer: { Text("Only needed for private packages.") }
+                }
                 Section("App") {
                     LabeledContent("Bundle ID", value: plan.bundleID)
                     LabeledContent("Needs iOS", value: plan.minimumOS)
@@ -37,7 +43,10 @@ struct ProjectView: View {
                     Section("Things to know") { ForEach(Array(plan.issues.enumerated()), id: \.offset) { IssueRow(issue: $0.element) } }
                 }
             }
-            if model.plan == nil { SourceSection(model: model) }
+            if model.plan == nil {
+                BuildsSection(model: model)
+                SourceSection(model: model)
+            }
             Section {
                 NavigationLink { FolderView(folder: model.project.folder) } label: { Label("Files", systemImage: "folder") }
             }
@@ -53,6 +62,7 @@ struct ProjectView: View {
                 .disabled(model.isBuilding || model.plan == nil || model.obstacle != nil)
             } label: { Label("More", systemImage: "ellipsis.circle") }
         }
+        .onAppear { model.refresh() }
         .task {
             // Someone can come back to a build that's still running.
             guard !model.isBuilding else { return }
@@ -126,6 +136,26 @@ struct ProjectView: View {
             }
         } footer: {
             if let obstacle { Text("Can't build yet. \(obstacle)") }
+        }
+    }
+}
+
+/// The newest build, for when someone comes back later, and the way to the older ones.
+private struct BuildsSection: View {
+    @ObservedObject var model: BuildModel
+
+    var body: some View {
+        if let last = model.lastBuild, !model.isBuilding {
+            Section("Builds") {
+                // Right after a build, its IPA and log are above.
+                if model.log.isEmpty {
+                    NavigationLink { BuildDetailView(name: model.project.name, record: last) } label: { BuildRow(record: last) }
+                    if let ipa = BuildHistory(project: model.project.name).ipa(of: last) {
+                        ShareLink(item: ipa) { Label("Share IPA", systemImage: "square.and.arrow.up") }
+                    }
+                }
+                NavigationLink { BuildHistoryView(name: model.project.name) } label: { Label("Build History", systemImage: "clock") }
+            }
         }
     }
 }

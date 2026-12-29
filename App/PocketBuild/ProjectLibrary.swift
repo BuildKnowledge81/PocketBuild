@@ -48,9 +48,14 @@ final class ProjectLibrary: ObservableObject {
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
     }
 
-    func delete(_ projects: [SavedProject]) throws {
+    /// - Parameter keepingBuilds: leaves the saved builds, which are then only under Settings.
+    func delete(_ projects: [SavedProject], keepingBuilds: Bool) throws {
         defer { reload() }
-        for project in projects { try FileManager.default.removeItem(at: project.folder) }
+        for project in projects {
+            try FileManager.default.removeItem(at: project.folder)
+            ProjectKey.save("", for: project.name)
+            if !keepingBuilds { try? FileManager.default.removeItem(at: BuildHistory(project: project.name).folder) }
+        }
     }
 
     /// Imports zips or folders one after another, because each can need a lot of memory. One that fails doesn't stop the others.
@@ -96,16 +101,15 @@ final class ProjectLibrary: ObservableObject {
 
     /// Downloads a project from GitHub.
     /// - Returns: the project, and what may be missing from it.
-    func add(_ source: ProjectSource, progress: @escaping @Sendable (String) -> Void) async throws -> (project: SavedProject, notes: [String]) {
+    func add(_ source: ProjectSource, key: String?, progress: @escaping @Sendable (String) -> Void) async throws -> (project: SavedProject, notes: [String]) {
         guard !isImporting else { throw ImportError("Something else is being imported. Try again in a moment.") }
         isImporting = true
         defer { finishImport() }
-        let token = GitHubToken.saved
-        return try await Task.detached(priority: .userInitiated) {
+        let result = try await Task.detached(priority: .userInitiated) {
             let place = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             defer { try? FileManager.default.removeItem(at: place) }
             let folder = place.appendingPathComponent("Project")
-            let notes = try await RepositoryImporter.download(source, to: folder, token: token, progress: progress)
+            let notes = try await RepositoryImporter.download(source, to: folder, token: key, progress: progress)
             guard !ProjectImporter.findProjects(in: folder).isEmpty else {
                 throw ImportError("There's no Xcode project (.xcodeproj) in \(source.name), or on this branch. Some projects make theirs with a tool that only runs on a Mac.")
             }
@@ -113,6 +117,9 @@ final class ProjectLibrary: ObservableObject {
             try FileManager.default.moveItem(at: folder, to: target)
             return (SavedProject(folder: target.standardizedFileURL), notes)
         }.value
+        // An older project with this name may have had another one.
+        let problem = ProjectKey.save(key ?? "", for: result.0.name)
+        return (result.0, result.1 + (problem.map { [$0] } ?? []))
     }
 
     private nonisolated static func freePlace(for name: String) -> URL {

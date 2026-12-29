@@ -83,6 +83,8 @@ public struct RepositoryBranches: Equatable, Sendable {
     public var branches: [Branch] = []
     /// The one that the repository's page shows.
     public var main: String?
+    /// Whether it only opened with a key.
+    public var neededToken = false
 
     /// Reads the list that Git itself asks for. Unlike GitHub's other lists, this one isn't limited to a few an hour.
     init(refs data: Data) {
@@ -115,16 +117,18 @@ public enum RepositoryImporter {
         }
         // Without the token first, because an expired one would stop public projects from opening too.
         var (data, status) = try await ask(nil)
+        let isPrivate = status != 200
         if status != 200, repository.privateZip != nil, token?.isEmpty == false { (data, status) = try await ask(token) }
         let name = PackageDownload(location: location).identity
         switch status {
         case 200: break
         case 401, 403, 404:
-            throw ImportError(token?.isEmpty == false ? "\(name) couldn't be opened with your GitHub token. Check the link, and that the token hasn't expired and can read that repository"
-                : "\(name) couldn't be found. Check the link. If it's private, add a token under Settings → GitHub Account first")
+            throw ImportError(token?.isEmpty == false ? "\(name) couldn't be opened with this key. Check the link, and that the key hasn't expired and can read that project"
+                : "\(name) couldn't be found. If it's private, it needs a key", isHidden: true)
         case let code: throw ImportError("The site answered with error \(code.map(String.init) ?? "?"). Try again later")
         }
-        let found = RepositoryBranches(refs: data)
+        var found = RepositoryBranches(refs: data)
+        found.neededToken = isPrivate
         guard !found.branches.isEmpty else { throw ImportError("\(name) has no code in it yet") }
         return found
     }

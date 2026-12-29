@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Shown the first time PocketBuild opens: what it does, and what it needs.
 struct WelcomeView: View {
-    private enum Step: Int, CaseIterable { case hello, sdk, signing, github, example }
+    private enum Step: Int, CaseIterable { case hello, sdk, signing, example }
 
     @EnvironmentObject private var library: ProjectLibrary
     @State private var step = Step.hello
@@ -51,7 +51,6 @@ struct WelcomeView: View {
         case .hello: "hammer.fill"
         case .sdk: "shippingbox.fill"
         case .signing: "signature"
-        case .github: "arrow.down.circle.fill"
         case .example: "sparkles"
         }
     }
@@ -61,7 +60,6 @@ struct WelcomeView: View {
         case .hello: "Welcome to PocketBuild"
         case .sdk: "Add Apple's SDK"
         case .signing: "Installing your apps"
-        case .github: "Connect GitHub"
         case .example: "You're ready"
         }
     }
@@ -70,7 +68,7 @@ struct WelcomeView: View {
         switch step {
         case .hello:
             Text("PocketBuild turns Xcode projects into iPhone apps, right on your iPhone. You don't need a Mac to build.")
-            row("folder", "Import", "Add an Xcode project from a zip, a folder or a GitHub link.")
+            row("folder", "Import", "Add an Xcode project from a zip, a folder or a GitHub link. Private projects work too.")
             row("hammer", "Build", "The compiler runs on this iPhone. Your code isn't sent anywhere.")
             row("square.and.arrow.up", "Share", "You get an IPA file, ready to sign and install.")
         case .sdk:
@@ -91,11 +89,6 @@ struct WelcomeView: View {
             row("2.circle", "Share", "Tap Share IPA and send it to your signing app.")
             row("3.circle", "Install", "Sign it there and install it.")
             row("memorychip", "Building large projects", "PocketBuild can use \(memory) of memory now. If a large project makes it close, sign PocketBuild again with Increased Memory Limit turned on.")
-        case .github:
-            Text("You can import public projects without an account. For your own private ones, save a GitHub token here. It stays in this iPhone's Keychain and is only sent to GitHub.")
-            NavigationLink { GitHubAccountView() } label: { Label("Add a GitHub Token", systemImage: "key").frame(maxWidth: .infinity) }
-                .buttonStyle(.bordered).controlSize(.large)
-            Text("This is optional. You can do it later in Settings.").font(.callout).foregroundStyle(.secondary)
         case .example:
             Text("Try the small example first. It shows that everything works, and it builds in seconds.")
             if library.sdkVersion == nil {

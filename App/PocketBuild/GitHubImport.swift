@@ -9,6 +9,9 @@ struct GitHubImportView: View {
     @State private var found: RepositoryBranches?
     @State private var location = ""
     @State private var branch = ""
+    /// GitHub says the project isn't there, which is also what it says about private ones.
+    @State private var asksForKey = false
+    @State private var key = ""
     @State private var isWorking = false
     @State private var progress = ""
     @State private var problem: String?
@@ -23,12 +26,20 @@ struct GitHubImportView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .onSubmit { find() }
-                        .onChange(of: text) { found = nil }
-                    if found == nil {
+                        .onChange(of: text) { (found, asksForKey, key, problem) = (nil, false, "", nil) }
+                    if found == nil, !asksForKey {
                         Button("Find Project") { find() }.disabled(text.isEmpty || isWorking)
                     }
                 } footer: {
                     Text("Paste the link of a GitHub or GitLab project. It needs an Xcode project (.xcodeproj) in it.")
+                }
+                if asksForKey, found == nil {
+                    Section {
+                        KeyField(key: $key)
+                        Button("Open with Key") { find() }.disabled(key.isEmpty || isWorking)
+                    } header: { Text("Is it private?") } footer: {
+                        Text("GitHub can't find this project without a key. Check the link, or paste a key if the project is private. The key is saved with this project only.")
+                    }
                 }
                 if let found {
                     Section {
@@ -48,6 +59,7 @@ struct GitHubImportView: View {
                     }
                 }
                 if let problem { Text(problem).foregroundStyle(.red) }
+                if asksForKey, found == nil { KeyInstructions() }
             }
             .navigationTitle("Import from GitHub")
             .navigationBarTitleDisplayMode(.inline)
@@ -65,7 +77,12 @@ struct GitHubImportView: View {
             return
         }
         work {
-            let result = try await RepositoryImporter.branches(of: link.location, token: GitHubToken.saved)
+            let key = key.trimmingCharacters(in: .whitespacesAndNewlines), result: RepositoryBranches
+            do { result = try await RepositoryImporter.branches(of: link.location, token: key) } catch let error as ImportError where error.isHidden && link.location.hasPrefix("https://github.com/") {
+                asksForKey = true
+                if !key.isEmpty { problem = "\(error)" }
+                return
+            }
             location = link.location
             branch = link.branch(in: result.branches) ?? result.main ?? result.branches[0].name
             found = result
@@ -75,8 +92,9 @@ struct GitHubImportView: View {
     private func download() {
         guard !isWorking, let commit = found?.branches.first(where: { $0.name == branch })?.commit else { return }
         let source = ProjectSource(location: location, branch: branch, commit: commit)
+        let key = found?.neededToken == true ? key.trimmingCharacters(in: .whitespacesAndNewlines) : nil
         work {
-            let result = try await library.add(source) { text in Task { @MainActor in progress = text } }
+            let result = try await library.add(source, key: key) { text in Task { @MainActor in progress = text } }
             dismiss()
             onFinish(result.project, result.notes)
         }
@@ -130,6 +148,7 @@ struct SourceSection: View {
                 case .installing:
                     HStack { Text(model.progress.isEmpty ? "Updating…" : model.progress).foregroundStyle(.secondary); Spacer(); ProgressView() }
                 }
+                NavigationLink { ProjectKeyView(project: model.project.name) { model.refresh() } } label: { LabeledContent("Key", value: model.hasKey ? "Saved" : "None") }
                 if let problem = model.updateProblem { Text(problem).font(.callout).foregroundStyle(.red) }
             }
         }

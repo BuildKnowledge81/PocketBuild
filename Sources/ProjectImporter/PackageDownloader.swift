@@ -303,8 +303,8 @@ public struct PackageDownloader {
 
     /// GitHub doesn't say whether a package is private or doesn't exist.
     static func hidden(_ name: String, hasToken: Bool) -> ImportError {
-        ImportError(hasToken ? "\(name) couldn't be found with your GitHub token. Check that the token hasn't expired and can read that repository"
-            : "\(name) couldn't be found. If it's private, add a token under Settings → GitHub Account first")
+        ImportError(hasToken ? "\(name) couldn't be found with this project's key. Check that the key hasn't expired and can read that repository"
+            : "\(name) couldn't be found. If it's private, add a key on the project's page", isHidden: true)
     }
 
     /// The token only goes to GitHub itself, never to other sites that a project mentions.

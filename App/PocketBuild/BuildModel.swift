@@ -80,12 +80,26 @@ final class BuildModel: ObservableObject {
         return BuildModel(project: project)
     }
 
+    /// The newest saved build.
+    @Published private(set) var lastBuild: BuildRecord?
+    @Published private(set) var hasKey = false
+
+    /// Looks again at what other pages can change.
+    func refresh() {
+        lastBuild = BuildHistory(project: project.name).records.first
+        hasKey = ProjectKey.saved(for: project.name) != nil
+    }
+
     init(project: SavedProject) {
         self.project = project
         unfinishedLog = URL.cachesDirectory.appendingPathComponent("Unfinished \(project.name).txt")
         if let text = try? String(contentsOf: unfinishedLog, encoding: .utf8) {
             log = text + "\nPocketBuild closed before this build finished.\n"
             if let reason = try? String(contentsOf: ClosingReason.file, encoding: .utf8) { log += "The reason was: \(reason)\n" }
+            let date = (try? FileManager.default.attributesOfItem(atPath: unfinishedLog.path))?[.creationDate] as? Date
+            // How long it ran isn't known.
+            _ = try? BuildHistory(project: project.name).add(date: date ?? Date(), seconds: 0, version: "", log: log, ipa: nil)
+            try? FileManager.default.removeItem(at: unfinishedLog)
         }
     }
 
@@ -139,13 +153,13 @@ final class BuildModel: ObservableObject {
         guard let source, update != .checking, update != .installing else { return }
         (update, updateProblem) = (.checking, nil)
         do {
-            let found = try await RepositoryImporter.branches(of: source.location, token: GitHubToken.saved)
+            let found = try await RepositoryImporter.branches(of: source.location, token: ProjectKey.saved(for: project.name))
             guard let branch = found.branches.first(where: { $0.name == source.branch }) else { throw ImportError("The branch \(source.branch) doesn't exist anymore. Import the project again to choose another one.") }
             var new = source
             new.commit = branch.commit
             var number: String?
             if new.commit != source.commit, let plan, let file = projectFiles.first {
-                number = await RepositoryImporter.appVersion(of: new, project: ProjectImporter.relativePath(of: file, in: project.folder), target: plan.target, token: GitHubToken.saved)
+                number = await RepositoryImporter.appVersion(of: new, project: ProjectImporter.relativePath(of: file, in: project.folder), target: plan.target, token: ProjectKey.saved(for: project.name))
             }
             newest = new.commit == source.commit ? currentVersion : Self.describe(number, commit: new.commit)
             update = new.commit == source.commit ? .current : .available(new.commit)
@@ -160,7 +174,7 @@ final class BuildModel: ObservableObject {
         guard var new = source, !isBuilding else { return }
         new.commit = commit
         (isBuilding, update, updateProblem, progress) = (true, .installing, nil, "")
-        let folder = project.folder, token = GitHubToken.saved, source = new
+        let folder = project.folder, token = ProjectKey.saved(for: project.name), source = new
         do {
             let notes = try await Task.detached(priority: .userInitiated) { [weak self] in
                 let place = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -187,7 +201,7 @@ final class BuildModel: ObservableObject {
         isBuilding = true
         defer { isBuilding = false }
         (log, ipa, progress, fraction) = ("", nil, "", nil)
-        let folder = project.folder, number = selected, token = GitHubToken.saved
+        let folder = project.folder, number = selected, token = ProjectKey.saved(for: project.name)
         do {
             try await Task.detached(priority: .userInitiated) { [weak self] in
                 try await PackageDownloader.run(importedFolder: folder, token: token, log: { text in Task { @MainActor in self?.log += text } },
@@ -216,6 +230,7 @@ final class BuildModel: ObservableObject {
         Self.building = self
         BackgroundBuild.shared.start("Building \(project.name)")
         (fraction, step) = (0, "Starting")
+        let start = Date()
         let tracker = BuildProgress()
         let updates = Task { [weak self] in
             while !Task.isCancelled {
@@ -233,6 +248,10 @@ final class BuildModel: ObservableObject {
             isBuilding = false
             Self.building = nil
             BackgroundBuild.shared.finish(ipa != nil)
+            do {
+                try BuildHistory.save(project: project.name, date: start, version: currentVersion ?? plan?.settings["MARKETING_VERSION"] ?? "", log: log, ipa: ipa)
+            } catch { log += "This build couldn't be saved in Build History: \(error.localizedDescription)\n" }
+            refresh()
             try? FileManager.default.removeItem(at: unfinishedLog)
         }
         (log, ipa) = ("", nil)
@@ -270,6 +289,8 @@ final class BuildModel: ObservableObject {
                     }
                 }
             }
+            // Let the last messages arrive before the log is saved.
+            await Task.yield()
             ipa = output
         } catch {
             // Let any compiler messages arrive first.

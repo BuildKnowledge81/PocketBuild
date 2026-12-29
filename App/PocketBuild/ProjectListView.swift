@@ -1,3 +1,4 @@
+import ProjectBuilder
 import SwiftUI
 
 struct ProjectListView: View {
@@ -15,6 +16,7 @@ struct ProjectListView: View {
     @State private var isSelecting = false
     @State private var selected: Set<String> = []
     @State private var asksToDelete = false
+    @State private var deleting: [SavedProject] = []
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -30,10 +32,15 @@ struct ProjectListView: View {
                 }
                 .navigationDestination(for: SavedProject.self) { ProjectView(project: $0) }
                 .toolbar { tools }
-                .alert("Delete \(selection)?", isPresented: $asksToDelete) {
-                    Button("Delete", role: .destructive) { deleteSelected() }
+                .alert("Delete \(deleting.count == 1 ? deleting[0].name : "\(deleting.count) projects")?", isPresented: $asksToDelete) {
+                    if hasBuilds {
+                        Button("Delete Everything", role: .destructive) { deleteChosen(keepingBuilds: false) }
+                        Button("Keep Saved Builds") { deleteChosen(keepingBuilds: true) }
+                    } else {
+                        Button("Delete", role: .destructive) { deleteChosen(keepingBuilds: false) }
+                    }
                     Button("Cancel", role: .cancel) {}
-                } message: { Text("This removes them from PocketBuild, with the packages they downloaded. IPAs you've built stay.") }
+                } message: { Text("This removes the code, downloaded packages and key from PocketBuild." + (hasBuilds ? " The builds in its history can stay, under Settings → Saved Builds." : "")) }
                 .sheet(item: $picking) { kind in
                     DocumentPicker(kind: kind) { urls in add(urls) }.ignoresSafeArea()
                 }
@@ -55,6 +62,7 @@ struct ProjectListView: View {
                         if addsExample { addExample("HelloSwift", opens: true) }
                     }
                 }
+                .task { await ProjectKey.moveShared(to: library.projects) }
                 // A zip shared to PocketBuild from another app.
                 .onOpenURL { url in add([url]) }
                 .onChange(of: scenePhase) { _, phase in if phase == .active { library.reload() } }
@@ -70,7 +78,7 @@ struct ProjectListView: View {
                 NavigationLink(value: project) { Label(project.name, systemImage: "hammer") }
                     // With onDelete, selecting would show red delete buttons before the check marks.
                     .swipeActions {
-                        if !isSelecting { Button("Delete", role: .destructive) { attempt { try library.delete([project]) } } }
+                        if !isSelecting { Button("Delete") { ask(toDelete: [project]) }.tint(.red) }
                     }
             }
             if !library.waitingZips.isEmpty && !isSelecting {
@@ -121,7 +129,7 @@ struct ProjectListView: View {
                 }
             }
             ToolbarItem(placement: .bottomBar) {
-                Button(selected.isEmpty ? "Delete" : "Delete \(selection)", role: .destructive) { asksToDelete = true }
+                Button(selected.isEmpty ? "Delete" : "Delete \(selection)", role: .destructive) { ask(toDelete: library.projects.filter { selected.contains($0.id) }) }
                     .disabled(selected.isEmpty)
             }
         } else if !library.projects.isEmpty {
@@ -173,10 +181,16 @@ struct ProjectListView: View {
         }
     }
 
-    private func deleteSelected() {
-        let chosen = library.projects.filter { selected.contains($0.id) }
-        attempt { try library.delete(chosen) }
-        setSelecting(false)
+    private var hasBuilds: Bool { deleting.contains { !BuildHistory(project: $0.name).records.isEmpty } }
+
+    private func ask(toDelete projects: [SavedProject]) {
+        deleting = projects
+        asksToDelete = true
+    }
+
+    private func deleteChosen(keepingBuilds: Bool) {
+        attempt { try library.delete(deleting, keepingBuilds: keepingBuilds) }
+        if isSelecting { setSelecting(false) }
     }
 
     /// Such as "1 project" or "3 projects".

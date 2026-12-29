@@ -223,7 +223,7 @@ final class PackageCodeTests: XCTestCase {
         }
         XCTAssertNil(header("https://api.github.com/a", nil))
         XCTAssertNil(PackageDownloader.Repository("https://gitlab.com/x/kit")?.privateZip)
-        XCTAssertTrue("\(PackageDownloader.hidden("kit", hasToken: false))".contains("GitHub Account"))
+        XCTAssertTrue("\(PackageDownloader.hidden("kit", hasToken: false))".contains("add a key"))
     }
 
     /// Some packages look for a copy of another package next to them, before they ask for a download.

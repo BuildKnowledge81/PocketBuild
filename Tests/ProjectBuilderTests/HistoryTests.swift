@@ -1,0 +1,40 @@
+import XCTest
+@testable import ProjectBuilder
+
+final class HistoryTests: XCTestCase {
+    func testKeepsTheNewest() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("pbh-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let ipa = folder.appendingPathComponent("My App.ipa"), history = BuildHistory(folder: folder.appendingPathComponent("Builds/App"))
+        try Data("app".utf8).write(to: ipa)
+        XCTAssertEqual(history.records, [])
+        func add(_ day: Int, works: Bool = true) throws -> BuildRecord {
+            try history.add(date: Date(timeIntervalSince1970: Double(day) * 86_400), seconds: 2, version: "1.\(day) (0e80163)", log: "log \(day)", ipa: works ? ipa : nil)
+        }
+        let first = try add(1)
+        XCTAssertEqual(history.ipa(of: first)?.lastPathComponent, "My App 1.1.ipa")
+        try history.pin(first, true)
+        for day in 2...5 { _ = try add(day) }
+        _ = try add(6, works: false)
+        var records = history.records
+        XCTAssertEqual(records.map(\.version), (1...6).reversed().map { "1.\($0) (0e80163)" })
+        // Failed builds don't count, and pinned ones are extra.
+        XCTAssertEqual(records.map { history.ipa(of: $0) != nil }, [false, true, true, true, false, true])
+        XCTAssertEqual(records.map(\.worked), [false, true, true, true, true, true])
+        XCTAssertEqual(history.size, 12)
+        XCTAssertEqual(history.log(of: records[4]), "log 2")
+        // The IPA is a copy.
+        try FileManager.default.removeItem(at: ipa)
+        XCTAssertEqual(try history.ipa(of: records[1]).map { try Data(contentsOf: $0) }, Data("app".utf8))
+        // One that can't be saved leaves nothing behind.
+        XCTAssertThrowsError(try add(7))
+        XCTAssertEqual(history.records.count, 6)
+        for day in 8...40 { _ = try add(day, works: false) }
+        records = history.records
+        XCTAssertEqual(records.count, BuildHistory.logLimit + 1)
+        XCTAssertEqual(records.last?.version, "1.1 (0e80163)")
+        try history.delete(records[30])
+        XCTAssertEqual(history.records.count, BuildHistory.logLimit)
+    }
+}

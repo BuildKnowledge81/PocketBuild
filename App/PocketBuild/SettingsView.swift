@@ -23,16 +23,14 @@ struct SettingsView: View {
                         ScrollView { SDKInstructions().padding() }.navigationTitle("Apple's SDK").navigationBarTitleDisplayMode(.inline)
                     }
                 } header: { Text("Apple's SDK") }
-                Section("GitHub") {
-                    NavigationLink { GitHubAccountView() } label: { Label("GitHub Account", systemImage: "key") }
-                }
                 Section {
-                    LabeledContent("Saved build results", value: savedSize.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? "…")
+                    LabeledContent("Compiled parts", value: savedSize.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? "…")
                     Button("Clear") {
                         BuildModel.forgetEarlierBuilds()
                         savedSize = 0
                     }
                     .disabled(savedSize == nil || savedSize == 0)
+                    NavigationLink { SavedBuildsView() } label: { Label("Saved Builds", systemImage: "clock") }
                 } header: { Text("Storage") } footer: {
                     Text("These make the next builds faster. After clearing them, each project takes longer once.")
                 }
@@ -92,13 +90,15 @@ struct HelpView: View {
         ]),
         ("GitHub", [
             Answer(question: "How do I update a project?", text: "Open a project that you imported from GitHub. If there's a newer version, tap Update and build again. Projects from a zip can't be updated this way."),
-            Answer(question: "My project can't be found", text: "Check the link. If the project is private, add a token under Settings → GitHub Account. Tokens expire, so an old one may have to be replaced."),
+            Answer(question: "How do I import a private project?", text: "Paste its link. When GitHub can't find it, PocketBuild asks for a key and shows how to make one. Each project keeps its own key, which you can change on the project page under GitHub → Key."),
+            Answer(question: "How do I import someone else's private project?", text: "Ask them for a key that can only read that project. They can cancel it at any time. Or ask for a zip of the project, which needs no key."),
+            Answer(question: "My project can't be found", text: "Check the link. If the project is private, its key may have expired. Replace it on the project page under GitHub → Key."),
             Answer(question: "There's no Xcode project in it", text: "Some projects make their .xcodeproj with a tool such as XcodeGen or Tuist. PocketBuild can't run those. Ask the author for a copy with the .xcodeproj file, or make one on a Mac."),
             Answer(question: "What happens to files I edited?", text: "Updating replaces them with the version from GitHub. PocketBuild asks you first."),
         ]),
         ("Installing", [
             Answer(question: "Why can't I just install the IPA?", text: "iOS only installs signed apps. Send the IPA to a signing app or service first."),
-            Answer(question: "Where are my IPAs?", text: "In the Files app, under On My iPhone → PocketBuild. Building an app again replaces its IPA. Deleting PocketBuild deletes them too, so copy the ones you want to keep."),
+            Answer(question: "Where are my IPAs?", text: "Each project page has the last build and a Build History, with the last 3 IPAs and 30 logs. Pin a build to keep it. The newest IPA is also in the Files app, under On My iPhone → PocketBuild. Deleting PocketBuild deletes them all, so copy the ones you want to keep."),
             Answer(question: "The app closes when I open it", text: "Sign it again and check that the signing service supports what it uses. If that doesn't help, use Build Everything Again."),
             Answer(question: "Notifications, iCloud or sharing between apps don't work", text: "Those depend on the certificate the app is signed with. Many signing services don't include them."),
             Answer(question: "Can I put an app in the App Store?", text: "Not with an IPA from PocketBuild. Apple only accepts apps built with Xcode."),
