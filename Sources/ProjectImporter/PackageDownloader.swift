@@ -157,6 +157,48 @@ public struct PackageDownloader {
         log("Downloading \(id) (\(version))\n")
         let target = package.folder.map { folder.deletingLastPathComponent().appendingPathComponent($0) } ?? folder.appendingPathComponent(id)
         try await fetch(repository.zip(commit), to: target, name: id)
+        for part in Self.missingParts(of: target) {
+            // The list of files says which version of the other repository belongs here.
+            guard let address = repository.details(commit, part.path), let other = Repository(part.location) else {
+                throw ImportError("\(id) needs \(part.location), which can only be downloaded from GitHub")
+            }
+            let (data, _) = try await URLSession.shared.data(from: address)
+            guard let version = Self.partVersion(in: data) else { throw ImportError("\(id) needs \(part.location), but GitHub didn't say which version") }
+            let name = PackageDownload(location: part.location).identity
+            log("Downloading \(name) (\(version.prefix(7))), a part of \(id)\n")
+            try await fetch(other.zip(version), to: target.appendingPathComponent(part.path), name: name)
+        }
+    }
+
+    /// Other repositories inside a package, which its zip doesn't have, that its code needs.
+    static func missingParts(of folder: URL) -> [(path: String, location: String)] {
+        guard let list = try? String(contentsOf: folder.appendingPathComponent(".gitmodules"), encoding: .utf8),
+              let source = try? String(contentsOf: folder.appendingPathComponent("Package.swift"), encoding: .utf8),
+              let manifest = try? PackageManifest(source: source, folder: folder) else { return [] }
+        var parts: [(path: String, location: String)] = [], path = ""
+        for line in list.split(whereSeparator: \.isNewline) {
+            let words = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            guard words.count == 2 else { continue }
+            if words[0] == "path" { path = words[1] }
+            if words[0] == "url", !path.isEmpty { parts.append((path, words[1])); path = "" }
+        }
+        func standard(_ path: String) -> String { URL(fileURLWithPath: "/" + path).standardizedFileURL.path }
+        let used = manifest.targets.filter { ![.testTarget, .plugin].contains($0.kind) }.flatMap { target -> [String] in
+            let folder = target.path ?? "Sources/\(target.name)"
+            return (target.sources.isEmpty ? [folder] : target.sources.map { folder + "/" + $0 }) + (target.headers.map { [folder + "/" + $0] } ?? [])
+        }.map(standard)
+        let excluded = manifest.targets.flatMap { target in target.exclude.map { standard((target.path ?? "Sources/\(target.name)") + "/" + $0) } }
+        return parts.filter { part in
+            let place = standard(part.path)
+            guard !part.path.split(separator: "/").contains(".."), !excluded.contains(where: { place == $0 || place.hasPrefix($0 + "/") }) else { return false }
+            return used.contains { place == $0 || place.hasPrefix($0 + "/") || $0.hasPrefix(place + "/") }
+        }
+    }
+
+    static func partVersion(in data: Data) -> String? {
+        struct Details: Decodable { let type: String, sha: String }
+        guard let found = try? JSONDecoder().decode(Details.self, from: data), found.type == "submodule", found.sha.count <= 64, found.sha.allSatisfy(\.isHexDigit) else { return nil }
+        return found.sha
     }
 
     /// Finds the newest version that fits, by asking for the list that git itself uses.
@@ -315,6 +357,8 @@ public struct PackageDownloader {
     struct Repository {
         let versions: URL
         let zip: (String) -> URL
+        /// Where to ask about one file or folder.
+        private(set) var details: (_ commit: String, _ path: String) -> URL? = { _, _ in nil }
 
         init?(_ location: String) {
             var text = location
@@ -332,6 +376,12 @@ public struct PackageDownloader {
             case "github.com", "www.github.com":
                 guard path.count == 2 else { return nil }
                 zip = { URL(string: "https://codeload.github.com")!.appendingPathComponent("\(path[0])/\(path[1])/zip/\($0)") }
+                details = { commit, file in
+                    var address = URLComponents(string: "https://api.github.com")
+                    address?.path = "/repos/\(path[0])/\(path[1])/contents/\(file)"
+                    address?.queryItems = [URLQueryItem(name: "ref", value: commit)]
+                    return address?.url
+                }
             case "gitlab.com":
                 zip = { url.appendingPathComponent("-/archive/\($0)/\(path[path.count - 1])-\($0).zip") }
             default: return nil

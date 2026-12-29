@@ -1,0 +1,145 @@
+import XCTest
+@testable import ProjectImporter
+
+final class PackageCodeTests: XCTestCase {
+    var folder: URL!
+
+    override func setUpWithError() throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("code-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+    override func tearDown() { try? FileManager.default.removeItem(at: folder) }
+
+    func write(_ path: String, _ text: String = "x") throws {
+        let file = folder.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: file)
+    }
+
+    /// Package.swift files that work out their contents with code, in the ways that well-known packages do.
+    func testRunsPackageCode() throws {
+        try write("Pkg/here.txt", "yes")
+        try write("secret.txt", "no")
+        let m = try PackageManifest(source: #"""
+        // swift-tools-version: 6.0
+        import Foundation
+        import PackageDescription
+        #if canImport(Darwin) && !os(Linux)
+        let extra = true
+        #elseif swift(>=5)
+        let extra = false
+        #endif
+        let isLocal = ProcessInfo.processInfo.environment["LOCAL"] != nil, prefix = "K"
+        func flag(_ name: String) -> Bool { getenv(name).map { String(cString: $0) == "1" } ?? false }
+        let kinds: KeyValuePairs<String, String> = ["Swift 5": "iOS 12", "Swift 6": "iOS 18"]
+        let shared: [SwiftSetting] = kinds.map { name, value in .enableExperimentalFeature("Macro=\(name): \(value)") }
+        struct Part {
+            enum Kind { case shown, hidden, test }
+            var kind: Kind
+            var name: String
+            var needs: [Target.Dependency] = []
+            var folder: String?
+            static func part(kind: Kind, name: String, needs: [Target.Dependency] = [], folder: String? = nil) -> Part {
+                Part(kind: kind, name: name, needs: needs, folder: folder ?? name)
+            }
+            func target() -> Target {
+                switch kind {
+                case .shown, .hidden: return .target(name: name, dependencies: needs, path: kind.path(for: folder!), swiftSettings: shared)
+                case .test: return .testTarget(name: name, dependencies: needs)
+                }
+            }
+        }
+        extension Part.Kind { func path(for name: String) -> String { self == .hidden ? "Hidden/\(name)" : "Sources/\(name)" } }
+        extension String { static let core = "Core"; enum Prefixed { static let core = "KCore" } }
+        extension Target.Dependency { static let core = byName(name: .core) }
+        extension Target {
+            static let core = target(name: .core, dependencies: [.byName(name: .Prefixed.core)])
+            static func target(name: String, dependencies: [Target.Dependency]) -> Target {
+                .target(name: name, dependencies: dependencies, resources: [.copy("P.xcprivacy")])
+            }
+            static func more() -> [Target] { if extra { [.target(name: "More")] } else { [] } }
+        }
+        extension Array where Element == Target.Dependency { func adding(_ other: Element, if test: Bool) -> [Element] { test ? self + [other] : self } }
+        let parts: [Part] = [
+            .part(kind: .hidden, name: "Util", folder: "U"),
+            .part(kind: .shown, name: "Kit", needs: ["Util", .core].adding(.product(name: "Log", package: "log"), if: !isLocal)),
+            .part(kind: .test, name: "KitTests", needs: ["Kit"]),
+        ]
+        var products: [Product] = parts.compactMap { p in
+            guard p.kind == .shown else { return nil }
+            return .library(name: p.name, targets: [p.name])
+        }
+        products.append(.library(name: "All", targets: parts.filter { $0.kind != .test }.map(\.name)))
+        let package = Package(name: prefix + "it", products: products,
+                              traits: ["Web", .trait(name: "Extra", enabledTraits: ["Web"]), .default(enabledTraits: ["Extra"])],
+                              targets: ([parts.map { $0.target() }, [.core], Target.more()] as [[Target]]).flatMap { $0 })
+        package.dependencies += [.package(url: "https://example.com/log", from: "1.0.0")]
+        if FileManager.default.fileExists(atPath: Context.packageDirectory + "/here.txt") { package.targets.append(.binaryTarget(name: "Bin", url: "https://x.com/\(prefix).zip", checksum: "00")) }
+        if FileManager.default.fileExists(atPath: "../secret.txt") || flag("X") { fatalError() }
+        for target in package.targets where target.type != .binary {
+            var settings = target.swiftSettings ?? []
+            settings.append(.enableUpcomingFeature("ExistentialAny"))
+            target.swiftSettings = settings
+        }
+        package.targets.first { $0.name == "More" }?.dependencies.append(.target(name: "Kit", condition: .when(traits: ["Web"])))
+        package.targets.first { $0.name == "More" }?.dependencies.append(.target(name: "Util", condition: .when(traits: ["Off"])))
+        """#, folder: folder.appendingPathComponent("Pkg"))
+        XCTAssertEqual(m.problems, [])
+        XCTAssertEqual(m.notUnderstood, [])
+        XCTAssertEqual(m.name, "Kit")
+        XCTAssertEqual(m.products, ["Kit": ["Kit"], "All": ["Util", "Kit"]])
+        XCTAssertEqual(m.packages.map(\.location), ["https://example.com/log"])
+        XCTAssertEqual(m.targets.map(\.name), ["Util", "Kit", "KitTests", "Core", "More", "Bin"])
+        XCTAssertEqual(m.targets.map(\.path), ["Hidden/U", "Sources/Kit", nil, nil, nil, nil])
+        XCTAssertEqual(m.targets.map { $0.dependencies.map(\.name) }, [[], ["Util", "Core", "Log"], ["Kit"], ["KCore"], ["Kit"], []])
+        guard m.targets.count == 6 else { return }
+        XCTAssertEqual(m.targets[0].options.experimentalFeatures, ["Macro=Swift 5: iOS 12", "Macro=Swift 6: iOS 18"])
+        XCTAssertEqual(m.targets.map(\.options.upcomingFeatures.count), [1, 1, 1, 1, 1, 0])
+        XCTAssertEqual(m.targets[1].options.swiftDefines, ["Extra", "Web"])
+        XCTAssertEqual(m.targets[3].copies, ["P.xcprivacy"])
+        XCTAssertEqual(m.targets[5].url, "https://x.com/K.zip")
+    }
+
+    /// Code from the internet mustn't crash or freeze PocketBuild.
+    func testSurvivesBadPackageCode() {
+        for code in ["func f() -> Int { f() }\nlet package = Package(name: \"\\(f())\")", "while true {}", "var a = [1]\nwhile true { a = [a] }", "func f(_ x: Int) -> Int { [1].map { f($0) }.count }\nlet a = f(1)", "let a: " + String(repeating: "[", count: 9000), "let a = " + String(repeating: "[", count: 9000), "var a = [1]\nwhile true { a += a }", "var a = \"x\"\nwhile true { a += a }",
+                     "let a = 1 / 0", "let a = [1][5]", "let a = [1][(-1)...0]", "}}}", "#if", "#else", "#if os(", "let a = \"\\(", "\"\"\"", "#/", "case x",
+                     "struct A { var a: A = A() }\nlet b = A()", "let a: [[[", "{ $0 }", "let x = 0x", "a.b.c = 1", "switch 1 {", "let a: A<B<C>> = 1", "typealias A = B\ntypealias B = A\nlet a: A = .x",
+                     "let a = 9223372036854775807 + 1", "let a = (0..<99999999999).map { $0 }", "let a = [1].reduce(0)", "extension X { static let a = b; static let b = a }\nlet c = X.a",
+                     "let a = \"abc\".prefix(-1)", "let a = [1, 2].sorted { $0 }", "let a = " + String(repeating: "!", count: 5000), String(repeating: "{", count: 5000)] {
+            _ = try? PackageManifest(source: code)
+            _ = try? PackageManifest(source: code + "\nlet package = Package(name: \"A\")")
+        }
+    }
+
+    func testPackagesOfSystemLibrariesAndLinks() throws {
+        try write("App/DB/Package.swift", #"""
+        let package = Package(name: "DB", products: [.library(name: "DB", targets: ["DB"])], targets: [.target(name: "DB", dependencies: ["CSQL"]), .systemLibrary(name: "CSQL")])
+        """#)
+        try write("App/DB/Sources/CSQL/module.modulemap", "module CSQL [system] {\n  header \"shim.h\"\n  link \"sqlite3\"\n  link framework \"Security\"\n}")
+        try write("App/DB/Other/Real.swift")
+        try write("App/DB/Sources/DB/.keep")
+        let links = folder.appendingPathComponent("App/DB/Sources/DB")
+        try FileManager.default.createSymbolicLink(atPath: links.appendingPathComponent("A.swift").path, withDestinationPath: "../../Other/Real.swift")
+        try FileManager.default.createSymbolicLink(atPath: links.appendingPathComponent("Loop").path, withDestinationPath: "../..")
+        try FileManager.default.createSymbolicLink(atPath: links.appendingPathComponent("Out.swift").path, withDestinationPath: "/etc/hostname")
+        let r = PackageResolver(products: ["DB"], importedFolder: folder)
+        XCTAssertEqual(r.problems, [])
+        XCTAssertEqual(r.modules.map(\.name), ["CSQL", "DB"])
+        guard r.modules.count == 2 else { return }
+        XCTAssertEqual(r.modules[0].headers, "App/DB/Sources/CSQL")
+        XCTAssertEqual(r.modules[0].options.libraries, ["sqlite3"])
+        XCTAssertEqual(r.modules[0].options.frameworks, ["Security"])
+        XCTAssertEqual(r.modules[1].swiftFiles, ["App/DB/Sources/DB/A.swift"])
+    }
+
+    func testFindsRepositoriesInsidePackages() throws {
+        try write("P/Package.swift", #"let package = Package(name: "P", targets: [.target(name: "web", path: ".", sources: ["web/src"], publicHeadersPath: "inc"), .testTarget(name: "T", path: "Tests")])"#)
+        try write("P/.gitmodules", "[submodule \"web\"]\n\tpath = web\n\turl = https://github.com/a/web\n[submodule \"t\"]\n\tpath = Tests/data\n\turl = https://github.com/a/data\n[submodule \"x\"]\n\tpath = ../x\n\turl = https://github.com/a/x\n")
+        XCTAssertEqual(PackageDownloader.missingParts(of: folder.appendingPathComponent("P")).map(\.path), ["web"])
+        let sha = String(repeating: "a1", count: 20)
+        XCTAssertEqual(PackageDownloader.partVersion(in: Data(#"{"type":"submodule","sha":"\#(sha)","name":"web"}"#.utf8)), sha)
+        XCTAssertNil(PackageDownloader.partVersion(in: Data(#"[{"type":"file","sha":"\#(sha)"}]"#.utf8)))
+        XCTAssertEqual(PackageDownloader.Repository("https://github.com/a/b.git")?.details(sha, "web")?.absoluteString, "https://api.github.com/repos/a/b/contents/web?ref=\(sha)")
+    }
+}

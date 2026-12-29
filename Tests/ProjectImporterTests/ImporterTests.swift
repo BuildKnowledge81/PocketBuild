@@ -834,10 +834,10 @@ final class ImporterTests: XCTestCase {
         XCTAssertEqual(m.notUnderstood, ["targets", "dependencies of A"])
         let changed = try PackageManifest(source: """
         let package = Package(name: "K", targets: [])
-        if local { package.dependencies += [.package(path: "x")] } else { package.targets.append(.target(name: "B")) }
+        if unknown { package.dependencies += [.package(path: "x")] } else { package.targets.append(.target(name: "B")) }
         for target in package.targets { target.swiftSettings = [] }
         """)
-        XCTAssertEqual(changed.notUnderstood, ["changes to dependencies", "changes to targets"])
+        XCTAssertEqual(changed.notUnderstood, ["changes to targets"])
         XCTAssertThrowsError(try PackageManifest(source: "let x = 1"))
         for broken in ["let package = Package(", "let package = Package(name: [", "let a = \"", "let a = " + String(repeating: "(", count: 5000)] {
             _ = try? PackageManifest(source: broken) // Must not crash or hang.
@@ -895,6 +895,7 @@ final class ImporterTests: XCTestCase {
         let manifest = try PackageManifest(source: """
         var package = Package(name: "A", dependencies: [.package(url: "https://x.com/a", from: "1.0.0"), .package(url: "https://x.com/b", "1.0.0"..."2.0.0"),
             .package(url: "https://x.com/c", .upToNextMinor(from: "1.1.0")), .package(url: "https://x.com/d", branch: "main")])
+        let local = Context.environment["LOCAL"] != nil
         if local { package.dependencies += [.package(path: "../e")] } else { package.dependencies += [.package(url: "https://x.com/e.git", exact: "3.0.0")] }
         """)
         XCTAssertEqual(manifest.packages.map(\.requirement), [.range(from: "1.0.0", to: "2.0.0"), .range(from: "1.0.0", to: "2.0.1"),

@@ -50,7 +50,7 @@ struct PackageResolver {
         for folder in Self.findPackages(in: URL(fileURLWithPath: base)) {
             guard let data = try? Data(contentsOf: folder.appendingPathComponent("Package.swift")) else { continue }
             do {
-                let manifest = try PackageManifest(source: String(decoding: data, as: UTF8.self))
+                let manifest = try PackageManifest(source: String(decoding: data, as: UTF8.self), folder: folder)
                 packages.append(Package(name: manifest.name, folder: folder, manifest: manifest))
             } catch {
                 unreadable.append(folder.lastPathComponent)
@@ -98,7 +98,8 @@ struct PackageResolver {
         case .macro: report("\(name) is a macro, which has to run while compiling"); return
         case .plugin: report("\(name) is a build plugin, which has to run while compiling"); return
         case .binaryTarget: addLibrary(target, in: package); return
-        case .systemLibrary, .testTarget: report("\(name) is a kind of package that isn't supported yet"); return
+        case .systemLibrary: addSystemLibrary(target, in: package); return
+        case .testTarget: report("\(name) is a kind of package that isn't supported yet"); return
         }
         for part in package.manifest.notUnderstood where part.hasSuffix(" of \(name)") && !part.contains("Settings of ") || part == "changes to targets" {
             report("\(package.name): can't fully read the \(part)")
@@ -131,6 +132,21 @@ struct PackageResolver {
         }
         if !module.swiftFiles.isEmpty && !module.clangFiles.isEmpty { report("\(package.name): \(name) mixes Swift with other languages") }
         if module.swiftFiles.isEmpty && module.clangFiles.isEmpty && module.headers == nil { report("\(package.name): \(name) has no code in it") }
+        modules.append(module)
+    }
+
+    /// A description of a library that comes with iOS, such as SQLite.
+    private mutating func addSystemLibrary(_ target: PackageManifest.Target, in package: Package) {
+        guard let folder = sourceFolder(of: target, in: package),
+              let map = try? String(contentsOf: folder.appendingPathComponent("module.modulemap"), encoding: .utf8) else {
+            report("\(package.name): the description of \(target.name) is missing")
+            return
+        }
+        var module = PackageModule(name: Self.moduleName(target.name), package: package.name)
+        (module.folder, module.headers) = (relative(folder), relative(folder))
+        for match in map.matches(of: #/(?m)^\s*link\s+(framework\s+)?"([^"]+)"/#) {
+            if match.1 == nil { module.options.libraries.append(String(match.2)) } else { module.options.frameworks.append(String(match.2)) }
+        }
         modules.append(module)
     }
 
@@ -203,7 +219,13 @@ struct PackageResolver {
             for name in names where !name.hasPrefix(".") {
                 let url = current.appendingPathComponent(name)
                 guard !matches(url, excluded) else { continue }
-                let type = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType
+                var type = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType
+                if type == .typeSymbolicLink {
+                    // Some packages collect files from elsewhere in the package this way. A folder mustn't contain itself.
+                    let target = url.resolvingSymlinksInPath()
+                    guard isInside(target, base), !isInside(url, target.path) else { continue }
+                    type = (try? FileManager.default.attributesOfItem(atPath: target.path))?[.type] as? FileAttributeType
+                }
                 let path = relative(url), ext = url.pathExtension.lowercased()
                 if ext == "metal", type == .typeRegular { module.shaders.append(path); continue }
                 let isCopy = copies.contains(url.path)
