@@ -410,6 +410,7 @@ final class BuilderTests: XCTestCase {
         let ping = try XCTUnwrap((actions?["actions"] as? [String: [String: Any]])?["Ping"], log)
         let choice = try XCTUnwrap((actions?["actions"] as? [String: [String: Any]])?["Choice"], log)
         XCTAssertEqual(choice["systemProtocols"] as? [String], ["com.apple.link.systemProtocol.WidgetConfiguration"])
+        XCTAssertEqual(choice["isDiscoverable"] as? Bool, false)
         XCTAssertEqual(ping["mangledTypeName"] as? String, "4Good4PingV")
         XCTAssertEqual((ping["title"] as? [String: Any])?["key"] as? String, "Ping it")
         XCTAssertFalse(files.fileExists(atPath: place.appendingPathComponent("Metadata.appintents").path))

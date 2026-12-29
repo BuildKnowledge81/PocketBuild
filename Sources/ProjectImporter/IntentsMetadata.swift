@@ -559,7 +559,8 @@ extension CodeType {
     fileprivate func describeIntent(_ known: KnownTypes) throws -> Object {
         try check(Self.plain.union(Self.special.map(\.0)))
         func flag(_ name: String) throws -> Bool? { try property(name)?.boolean() }
-        let isDiscoverable = try flag("isDiscoverable") ?? true
+        // Shortcuts doesn't list the settings of a widget.
+        let given = try flag("isDiscoverable"), isDiscoverable = given ?? !has("WidgetConfigurationIntent")
         var modes = Self.background
         if let given = property("supportedModes") {
             modes = try Self.modes(given)
@@ -594,7 +595,7 @@ extension CodeType {
             "mangledTypeNameByBundleIdentifier": Object(), "mangledTypeNameByBundleIdentifierV2": Object(),
             "openAppWhenRun": modes & (Self.foreground | Self.later) != 0, "outputFlags": 0, "parameters": parameters, "presentationStyle": 0,
             "requiredCapabilities": nothing, "supportedModes": modes, "systemProtocolMetadata": details, "systemProtocolMetadataV2": details, "systemProtocols": names,
-            "title": try title.localized(), "typeSpecificMetadata": nothing, "visibilityMetadata": ["assistantOnly": false, "isDiscoverable": isDiscoverable],
+            "title": try title.localized(), "typeSpecificMetadata": nothing, "visibilityMetadata": ["assistantOnly": false, "isDiscoverable": given ?? true],
         ]
         try addText("description", to: &out)
         // The choices of a widget have nothing to run.
