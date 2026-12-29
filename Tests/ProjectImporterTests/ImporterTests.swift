@@ -475,7 +475,7 @@ final class ImporterTests: XCTestCase {
         let star = try XCTUnwrap(files["Star@2x.png"])
         XCTAssertTrue(star.contains(#"viewBox="1388.0 976.0 124.0 200.0""#) && star.contains(#"d="M1&amp;""#) && star.contains(".a{fill:#000}"), star)
         XCTAssertFalse(star.contains("M9") || star.contains("Wireframe") || star.contains("<line"), star)
-        let swift = assets.swiftSource(), c = assets.colorLookupSource
+        let swift = assets.swiftSource(), c = assets.colorLookupSource()
         XCTAssertEqual(swift.components(separatedBy: "extension Image {").count, 2, swift)
         XCTAssertTrue(swift.contains(#"[String](["Bad", "Doc", "Star"])"#), swift)
         XCTAssertTrue(c.contains(#"{ "Doc", 1, 1 },"#) && c.contains(#"{ "Star", 1, 0 },"#), c)
@@ -857,8 +857,8 @@ final class ImporterTests: XCTestCase {
         try FileManager.default.createDirectory(at: color, withIntermediateDirectories: true)
         try Data(#"{"colors":[{"idiom":"universal","color":{"components":{"red":"0","green":"0.5","blue":"1.0","alpha":"1"}}}]}"#.utf8).write(to: color.appendingPathComponent("Contents.json"))
         let assets = try AssetCatalog(catalogs: [color.deletingLastPathComponent()], icon: nil)
-        XCTAssertTrue(assets.colorLookupSource.contains(#"{ "Brand\040Blue", { 0.0, 0.5, 1.0, 1.0 }, { 0.0, 0.5, 1.0, 1.0 }, 0 },"#), assets.colorLookupSource)
-        XCTAssertTrue(assets.uiKitSource(extending: true).contains("static var brandBlue: UIColor { UIColor(named: \"Brand Blue\")! }"))
+        XCTAssertTrue(assets.colorLookupSource().contains(#"{ "Brand\040Blue", { 0.0, 0.5, 1.0, 1.0 }, { 0.0, 0.5, 1.0, 1.0 }, 0 },"#), assets.colorLookupSource())
+        XCTAssertTrue(assets.uiKitSource(extending: true).contains("static var brandBlue: UIColor { UIColor(named: \"Brand Blue\", in: .main, compatibleWith: nil)! }"))
         XCTAssertFalse(assets.uiKitSource(extending: true, skipping: ["brandBlue"]).contains("UIColor(named"))
         XCTAssertFalse(assets.uiKitSource(extending: false).contains("UIColor(named"))
     }

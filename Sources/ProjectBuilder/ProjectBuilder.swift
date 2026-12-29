@@ -364,7 +364,7 @@ public struct ProjectBuilder {
             let assets = try plan.assets(importedFolder: importedFolder, includingIcon: false)
             if assets.needsLookup || plan.usesUIKit && !assets.colorValues.isEmpty {
                 let source = scratch.appendingPathComponent("PocketBuildColors.c"), object = scratch.appendingPathComponent("colors.o").path
-                try Data(assets.colorLookupSource.utf8).write(to: source)
+                try Data(assets.colorLookupSource().utf8).write(to: source)
                 guard engine.clang(clangArguments(source, minimumOS: minimumOS, object: object, arc: false, extra: []), log: tidy) else {
                     throw ImportError("The asset catalog didn't compile")
                 }
@@ -458,6 +458,9 @@ public struct ProjectBuilder {
         return expression.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "")
     }
 
+    /// Names that generated code shouldn't declare again.
+    static func staticNames(in code: String) -> [String] { code.matches(of: #/static\s+(?:let|var)\s+`?(\w+)/#).map { String($0.output.1) } }
+
     /// The files to compile. Ones that need changes are copied, so the project itself stays as it was.
     func swiftSources(_ plan: BuildPlan, importedFolder: URL, scratch: URL, code: [String] = []) throws -> [String] {
         let prepared = scratch.appendingPathComponent("Prepared")
@@ -472,7 +475,7 @@ public struct ProjectBuilder {
         for path in plan.swiftFiles {
             let file = path.hasPrefix("/") ? URL(fileURLWithPath: path) : importedFolder.appendingPathComponent(path)
             guard let data = try? Data(contentsOf: file) else { throw ImportError("Can't read \(path)") }
-            for (_, name) in String(decoding: data, as: UTF8.self).matches(of: #/static\s+(?:let|var)\s+`?(\w+)/#).map(\.output) { names.insert(String(name)) }
+            names.formUnion(Self.staticNames(in: String(decoding: data, as: UTF8.self)))
             if !path.hasPrefix("/"), let text = BuildPlan.prepared(String(decoding: data, as: UTF8.self), hasShaders: !plan.shaders.isEmpty, sdkSwift: sdkSwift) {
                 result.append(try save(text, as: path))
             } else { result.append(file.path) }

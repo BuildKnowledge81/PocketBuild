@@ -215,7 +215,8 @@ public struct AssetCatalog {
     /// C code that teaches UIKit the app's colors, for `UIColor(named:)`, Objective-C and storyboards, and its images
     /// that are tinted or different in dark mode.
     /// It declares what it needs itself, so that it compiles with any SDK.
-    public var colorLookupSource: String {
+    /// - Parameter bundle: the file name of the bundle that the catalog is for, if it isn't the app's own.
+    public func colorLookupSource(bundle: String? = nil) -> String {
         func quoted(_ text: String) -> String {
             "\"" + text.utf8.map { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) ? String(UnicodeScalar($0)) : "\\" + String($0, radix: 8).leftPadded(to: 3) }.joined() + "\""
         }
@@ -256,9 +257,24 @@ public struct AssetCatalog {
             return 0;
         }
 
+        static int same(const char *a, const char *b) {
+            while (*a && *a == *b) a++, b++;
+            return *a == *b;
+        }
+        /// Whether something that's looked up in a bundle can be in this asset catalog.
+        static int isOurs(id bundle) {
+            const char *own = \(bundle.map(quoted) ?? "0");
+            if (!bundle || bundle == SEND(id)(objc_getClass("NSBundle"), NAME("mainBundle"))) return !own;
+            id path = SEND(id)(bundle, NAME("bundlePath"));
+            if (!path) return 0;
+            if (own) return same(SEND(const char *)(SEND(id)(path, NAME("lastPathComponent")), NAME("UTF8String")), own);
+            // The code of frameworks is part of the app, but packages have their own catalogs.
+            return !same(SEND(const char *)(SEND(id)(path, NAME("pathExtension")), NAME("UTF8String")), "bundle");
+        }
+
         static Function named, decoded;
         static id colorNamed(id self, SEL command, id name, id bundle, id traits) {
-            id color = find(name);
+            id color = isOurs(bundle) ? find(name) : 0;
             if (color && traits) color = SEND(id, id)(color, NAME("resolvedColorWithTraitCollection:"), traits);
             return color ? color : ((id (*)(id, SEL, id, id, id))named)(self, command, name, bundle, traits);
         }
@@ -287,7 +303,7 @@ public struct AssetCatalog {
         }
         static id finish(id image, id name, id bundle) {
             if (!image || !name || depth) return image;
-            if (bundle && bundle != SEND(id)(objc_getClass("NSBundle"), NAME("mainBundle"))) return image;
+            if (!isOurs(bundle)) return image;
             const char *text = SEND(const char *)(name, NAME("UTF8String"));
             for (unsigned i = 0; text && i < imageCount; i++) {
                 const char *a = text, *b = images[i].name;
@@ -297,7 +313,8 @@ public struct AssetCatalog {
                 if (images[i].hasDark && !pairs[i]) {
                     id suffix = SEND(id, const char *)(objc_getClass("NSString"), NAME("stringWithUTF8String:"), "\(Self.darkSuffix)");
                     depth++;
-                    id dark = SEND(id, id)(objc_getClass("UIImage"), NAME("imageNamed:"), SEND(id, id)(name, NAME("stringByAppendingString:"), suffix));
+                    id dark = SEND(id, id, id, id)(objc_getClass("UIImage"), NAME("imageNamed:inBundle:compatibleWithTraitCollection:"),
+                                                         SEND(id, id)(name, NAME("stringByAppendingString:"), suffix), bundle, (id)0);
                     depth--;
                     if (dark) {
                         id pair = SEND(id)(objc_getClass("UIImageAsset"), NAME("new"));
@@ -354,15 +371,16 @@ public struct AssetCatalog {
 
     /// Swift names for the colors and images of an app that doesn't use SwiftUI.
     /// - Parameter extending: also adds the names to UIColor and UIImage themselves.
-    public func uiKitSource(extending: Bool, skipping used: Set<String> = []) -> String {
+    /// - Parameter bundle: Swift code for the bundle that the catalog is in.
+    public func uiKitSource(extending: Bool, skipping used: Set<String> = [], bundle: String = ".main") -> String {
         var lines = ["// Made by PocketBuild from the asset catalog.", "import UIKit"]
         for (names, suffix, resource, type) in [(colors.map(\.name), "Color", "ColorResource", "UIColor"), (images, "Image", "ImageResource", "UIImage")] where !names.isEmpty {
             let symbols = Self.symbols(names, dropping: suffix)
             lines += ["", "@available(iOS 17.0, *)", "extension \(resource) {"]
-            lines += symbols.map { "    static var \($0.symbol): \(resource) { \(resource)(name: \(Self.literal($0.name)), bundle: .main) }" } + ["}"]
+            lines += symbols.map { "    static var \($0.symbol): \(resource) { \(resource)(name: \(Self.literal($0.name)), bundle: \(bundle)) }" } + ["}"]
             guard extending else { continue }
             lines += ["", "extension \(type) {"]
-            lines += symbols.filter { !used.contains($0.symbol) }.map { "    static var \($0.symbol): \(type) { \(type)(named: \(Self.literal($0.name)))! }" } + ["}"]
+            lines += symbols.filter { !used.contains($0.symbol) }.map { "    static var \($0.symbol): \(type) { \(type)(named: \(Self.literal($0.name)), in: \(bundle), compatibleWith: nil)! }" } + ["}"]
         }
         return lines.joined(separator: "\n") + "\n"
     }
@@ -372,7 +390,8 @@ public struct AssetCatalog {
     }
 
     /// - Parameter used: names that the app already gives to colors of its own.
-    public func swiftSource(skipping used: Set<String> = []) -> String {
+    /// - Parameter bundle: Swift code for the bundle that the catalog is in.
+    public func swiftSource(skipping used: Set<String> = [], bundle: String = ".main") -> String {
         let literal = Self.literal
         func color(_ v: [Double]) -> String { "UIColor(red: \(v[0]), green: \(v[1]), blue: \(v[2]), alpha: \(v[3]))" }
         var lines = ["// Made by PocketBuild from the asset catalog.", "import SwiftUI", "import UIKit"]
@@ -383,7 +402,7 @@ public struct AssetCatalog {
                 lines.append("    \(literal(c.name)): \(value),")
             }
             lines += ["]", "", "extension Color {",
-                      "    init(_ name: String, bundle: Bundle? = nil) {",
+                      "    @usableFromInline init(_ name: String, bundle: Bundle? = nil) {",
                       "        self.init(uiColor: pocketBuildColors[name] ?? UIColor(named: name, in: bundle, compatibleWith: nil) ?? .clear)",
                       "    }", "}"]
             let named = Self.symbols(colors.map(\.name), dropping: "Color").filter { !used.contains($0.symbol) }
@@ -399,7 +418,7 @@ public struct AssetCatalog {
         if !images.isEmpty {
             lines += ["", "@available(iOS 17.0, *)", "extension ImageResource {"]
             for (symbol, name) in Self.symbols(images, dropping: "Image") {
-                lines.append("    static var \(symbol): ImageResource { ImageResource(name: \(literal(name)), bundle: .main) }")
+                lines.append("    static var \(symbol): ImageResource { ImageResource(name: \(literal(name)), bundle: \(bundle)) }")
             }
             lines.append("}")
         }
@@ -408,14 +427,17 @@ public struct AssetCatalog {
         lines += ["", """
             private func pocketBuildImage(_ name: String, _ bundle: Bundle?) -> UIImage {
                 if let image = UIImage(named: name, in: bundle, compatibleWith: nil) { return image }
+                for size in ["@3x", "@2x", ""] {
+                    if let path = (bundle ?? .main).path(forResource: name + size, ofType: "png"), let image = UIImage(contentsOfFile: path) { return image }
+                }
                 print("PocketBuild: there's no image named \\(name)")
                 return UIImage()
             }
             extension Image {
-                init(_ name: String, bundle: Bundle? = nil) { self.init(uiImage: pocketBuildImage(name, bundle)) }
-                init(decorative name: String, bundle: Bundle? = nil) { self.init(uiImage: pocketBuildImage(name, bundle)) }
+                @usableFromInline init(_ name: String, bundle: Bundle? = nil) { self.init(uiImage: pocketBuildImage(name, bundle)) }
+                @usableFromInline init(decorative name: String, bundle: Bundle? = nil) { self.init(uiImage: pocketBuildImage(name, bundle)) }
                 @available(iOS 17.0, *)
-                init(_ resource: ImageResource) { self.init(uiImage: pocketBuildImage(pocketBuildNames[resource] ?? "", nil)) }
+                init(_ resource: ImageResource) { self.init(uiImage: pocketBuildImage(pocketBuildNames[resource] ?? "", \(bundle))) }
             }
             extension Label where Title == Text, Icon == Image {
                 init(_ title: LocalizedStringKey, image name: String) { self.init { Text(title) } icon: { Image(name) } }
@@ -423,7 +445,7 @@ public struct AssetCatalog {
             }
             // A resource keeps its name to itself.
             @available(iOS 17.0, *)
-            private let pocketBuildNames: [ImageResource: String] = Dictionary([String]([\(images.map(literal).joined(separator: ", "))]).map { (ImageResource(name: $0, bundle: .main), $0) }) { a, _ in a }
+            private let pocketBuildNames: [ImageResource: String] = Dictionary([String]([\(images.map(literal).joined(separator: ", "))]).map { (ImageResource(name: $0, bundle: \(bundle)), $0) }) { a, _ in a }
             """]
         return lines.joined(separator: "\n") + "\n"
     }

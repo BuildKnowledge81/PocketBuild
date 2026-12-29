@@ -77,10 +77,16 @@ extension ProjectBuilder {
 
         guard module.swiftFiles.isEmpty else {
             let sdkSwift = PhoneSDK.swift(in: sdk)
-            var sources = module.swiftFiles.map { url($0).path }, hasIntents = false
+            var sources = module.swiftFiles.map { url($0).path }, hasIntents = false, names: Set<String> = [], frameworks: Set<String> = []
+            let catalogs = module.resources.filter { $0.hasSuffix(".xcassets") }.map(url)
             for (index, path) in module.swiftFiles.enumerated() {
                 guard let data = try? Data(contentsOf: url(path)) else { throw ImportError("Can't read \(path)") }
                 if data.range(of: Data("AppIntents".utf8)) != nil { hasIntents = true }
+                if !catalogs.isEmpty {
+                    let code = String(decoding: data, as: UTF8.self)
+                    names.formUnion(Self.staticNames(in: code))
+                    frameworks.formUnion(code.matches(of: #/import\s+(SwiftUI|UIKit)\b/#).map { String($0.output.1) })
+                }
                 guard let text = BuildPlan.prepared(String(decoding: data, as: UTF8.self), hasShaders: !module.shaders.isEmpty, sdkSwift: sdkSwift) else { continue }
                 let copy = scratch.appendingPathComponent("Prepared/\(path)") // Messages leave out the first part.
                 try files.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -96,6 +102,25 @@ extension ProjectBuilder {
                 let file = folder.appendingPathComponent("PocketBuildBundle.swift")
                 try Data(Self.bundleSource(module.bundle).utf8).write(to: file)
                 sources.append(file.path)
+            }
+            if !frameworks.isEmpty {
+                // iOS can't find the catalog's pictures and colors by itself, just like an app's.
+                let assets = try AssetCatalog(catalogs: catalogs, icon: nil)
+                if assets.needsSwiftSource {
+                    let file = folder.appendingPathComponent("PocketBuildAssetNames.swift")
+                    let code = frameworks.contains("SwiftUI") ? assets.swiftSource(skipping: names, bundle: "Bundle.module")
+                        : assets.uiKitSource(extending: true, skipping: names, bundle: "Bundle.module")
+                    try Data(code.utf8).write(to: file)
+                    sources.append(file.path)
+                }
+                if assets.needsLookup || !assets.colorValues.isEmpty {
+                    let file = folder.appendingPathComponent("PocketBuildColors.c"), object = folder.appendingPathComponent("colors.o").path
+                    try Data(assets.colorLookupSource(bundle: module.bundle).utf8).write(to: file)
+                    guard engine.clang(clangArguments(file, minimumOS: minimumOS, object: object, arc: false, extra: []), log: log) else {
+                        throw ImportError("The asset catalog of \(module.name) didn't compile")
+                    }
+                    products.objects.append(object)
+                }
             }
             for source in try BuildPlan.dataModelSources(module.resources.map { url($0).path }, importedFolder: folder) {
                 let file = folder.appendingPathComponent(source.name)

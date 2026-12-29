@@ -265,6 +265,105 @@ final class BuilderTests: XCTestCase {
         XCTAssertNotNil(program.range(of: Data("@executable_path/Frameworks\0".utf8)))
     }
 
+    /// The pictures and colors of a package are in its own bundle, where iOS can't find them by name without help.
+    func testPackageAssets() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let engine = environment["BUILD_ENGINE"], environment["SWIFT_FRONTEND"] != nil, let library = environment["SWIFT_LIBRARY"] else {
+            throw XCTSkip("The Swift compiler isn't set up")
+        }
+        let folder = self.folder!, files = FileManager.default, stdlib = URL(fileURLWithPath: library), sdk = folder.appendingPathComponent("SDK")
+        try files.copyItem(at: miniSDK, to: sdk)
+        try files.copyItem(at: stdlib.appendingPathComponent("lib"), to: sdk.appendingPathComponent("usr/lib/swift"))
+        func write(_ path: String, _ text: String) throws {
+            let file = folder.appendingPathComponent(path)
+            try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: file)
+        }
+        // These stand in for the ones in Apple's SDK.
+        try write("Foundation/a.swift", """
+        public struct URL { public func appendingPathComponent(_ name: String) -> URL { self } }
+        public class Bundle {
+            nonisolated(unsafe) public static let main = Bundle()
+            public init() {}
+            public init?(url: URL) {}
+            public var resourceURL: URL? { nil }
+            public func path(forResource: String, ofType: String) -> String? { nil }
+        }
+        """)
+        try write("UIKit/a.swift", """
+        @_exported import Foundation
+        public enum UIUserInterfaceStyle { case light, dark }
+        public struct ColorResource: Hashable { public init(name: String, bundle: Bundle) {} }
+        public struct ImageResource: Hashable { public init(name: String, bundle: Bundle) {} }
+        public class UITraitCollection { public var userInterfaceStyle = UIUserInterfaceStyle.dark }
+        public class UIColor {
+            public init(red: Double, green: Double, blue: Double, alpha: Double) {}
+            public init(dynamicProvider: @escaping (UITraitCollection) -> UIColor) {}
+            public init?(named: String, in: Bundle?, compatibleWith: UITraitCollection?) { return nil }
+            public static var clear: UIColor { UIColor(red: 0, green: 0, blue: 0, alpha: 0) }
+        }
+        public class UIImage {
+            public init() {}
+            public init?(named: String, in: Bundle?, compatibleWith: UITraitCollection?) { return nil }
+            public init?(contentsOfFile: String) { return nil }
+        }
+        """)
+        try write("SwiftUI/a.swift", """
+        @_exported import UIKit
+        public protocol ShapeStyle {}
+        public struct Color: ShapeStyle {
+            @available(*, unavailable, message: "This doesn't find anything") public init(_ name: String, bundle: Bundle? = nil) {}
+            public init(uiColor: UIColor) {}
+        }
+        public struct Image {
+            @available(*, unavailable, message: "This doesn't find anything") public init(_ name: String, bundle: Bundle? = nil) {}
+            public init(uiImage: UIImage) {}
+            @available(iOS 17.0, *) @available(*, unavailable, message: "This doesn't find anything") public init(_ resource: ImageResource) {}
+        }
+        public struct LocalizedStringKey {}
+        public struct Text { public init(_ key: LocalizedStringKey) {}; public init<S: StringProtocol>(_ text: S) {} }
+        public struct Label<Title, Icon> { public init(title: () -> Title, icon: () -> Icon) {} }
+        """)
+        try write("Kit/Assets.xcassets/box/Contents.json", #"{"properties":{"provides-namespace":true}}"#)
+        try write("Kit/Assets.xcassets/box/Lid.imageset/Contents.json", #"{"images":[{"filename":"a.png","idiom":"universal"}],"properties":{"template-rendering-intent":"template"}}"#)
+        try write("Kit/Assets.xcassets/box/Lid.imageset/a.png", "x")
+        try write("Kit/Assets.xcassets/box/Sky.colorset/Contents.json", #"{"colors":[{"idiom":"universal","color":{"components":{"red":"1.0","green":"0.0","blue":"0.0"}}}]}"#)
+        try write("Kit/Kit.swift", """
+        import SwiftUI
+        public struct Box {
+            public static let boxSky = Color("box/Sky", bundle: .module)
+            public init(lid: Image = Image("box/Lid")) { _ = Image("box/Lid", bundle: .module) }
+            @inlinable public static func plain() -> Image { Image("box/Lid", bundle: nil) }
+        }
+        @available(iOS 17.0, *) func resource() -> Image { Image(.boxLid) }
+        """)
+        try write("UIKitKit/Kit.swift", "import UIKit\npublic func lid() -> UIImage { .boxLid }\n")
+        try write("User/User.swift", "import Kit\nimport SwiftUI\npublic func use() -> (Box, Image) { (Box(), Box.plain()) }\n")
+
+        let builder = ProjectBuilder(engine: try BuildEngine(library: URL(fileURLWithPath: engine)), sdk: sdk,
+                                     swiftResources: stdlib.appendingPathComponent("resources"), moduleCache: folder.appendingPathComponent("cache"))
+        var modules: [PackageModule] = []
+        for name in ["Foundation", "UIKit", "SwiftUI", "Kit", "UIKitKit", "User"] {
+            var module = PackageModule(name: name, package: "Kit", folder: name)
+            module.swiftFiles = [try XCTUnwrap(files.contentsOfDirectory(atPath: folder.appendingPathComponent(name).path).filter { $0.hasSuffix(".swift") }.map { "\(name)/\($0)" }.first)]
+            if name.hasSuffix("Kit"), name != "UIKit" { (module.resources, module.bundle) = (["Kit/Assets.xcassets"], "Kit_\(name).bundle") }
+            modules.append(module)
+        }
+        let all = modules
+        var log = "", failed = ""
+        try await ProjectBuilder.runWithLargeStack {
+            var products = Products()
+            for module in all {
+                do { try builder.build(module, minimumOS: "15.0", url: { folder.appendingPathComponent($0) }, scratch: folder.appendingPathComponent("scratch"), products: &products) { log += $0 } }
+                catch { failed += "\(error) "; break }
+            }
+            XCTAssertEqual(products.objects.filter { $0.hasSuffix("colors.o") }.count, 2)
+        }
+        XCTAssertEqual(failed, "", log)
+        let code = try String(contentsOf: folder.appendingPathComponent("scratch/Packages/Kit/PocketBuildColors.c"), encoding: .utf8)
+        XCTAssertTrue(code.contains("const char *own = \"Kit\\137Kit\\056bundle\";") && code.contains("{ \"box\\057Lid\", 1, 0 },"), code)
+    }
+
     /// Some projects need a library that a script makes on a computer.
     func testBuildsWithoutAMissingLibrary() async throws {
         let environment = ProcessInfo.processInfo.environment
