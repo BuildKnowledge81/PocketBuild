@@ -88,7 +88,7 @@ static int lowercase_names(const char *const *arguments, int count, const char *
 
 EXPORT int pb_clang(const char *const *arguments, int count, pb_log log, void *context) {
     char frameworks[1100], more[1100], names[1100];
-    const char **all = malloc((count + 8) * sizeof *all);
+    const char **all = malloc((count + 48) * sizeof *all);
     if (!all) return 0;
     int total = 0;
     for (; total < count; total++) all[total] = arguments[total];
@@ -103,6 +103,14 @@ EXPORT int pb_clang(const char *const *arguments, int count, pb_log log, void *c
         all[total++] = more;
         // Xcode's compiler accepts a bit more Objective-C this way.
         all[total++] = "-fcompatibility-qualified-id-block-type-checking";
+        break;
+    }
+    // What the chip can do has to be listed too, or the fast maths in Apple's Accelerate headers doesn't exist.
+    static const char *const features[] = {"+v8.3a", "+aes", "+complxnum", "+crc", "+fp-armv8", "+fullfp16", "+jsconv", "+lse",
+                                           "+neon", "+pauth", "+perfmon", "+ras", "+rcpc", "+rdm", "+sha2"};
+    for (int i = 0; i + 1 < count; i++) {
+        if (strcmp(arguments[i], "-target-cpu") != 0 || strcmp(arguments[i + 1], "apple-a12") != 0) continue;
+        for (size_t j = 0; j < sizeof features / sizeof *features; j++) { all[total++] = "-target-feature"; all[total++] = features[j]; }
         break;
     }
     for (int i = 0; i < count; i++) {
