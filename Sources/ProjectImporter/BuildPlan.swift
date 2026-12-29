@@ -351,9 +351,9 @@ public enum ProjectImporter {
         if macros.contains("#Preview") {
             add(.note, "Previews left out", "#Preview is only used inside Xcode.")
         }
-        let needed = plan.macros.filter { !["#Preview", "@Observable", "@Entry"].contains($0) }
+        let needed = plan.macros.filter(SourceScanner.missingMacros.contains)
         if !needed.isEmpty {
-            add(.risky, "Swift macros", "Uses \(list(needed)). PocketBuild may not have these macros yet.")
+            add(.risky, "Swift macros", "Uses \(list(needed)). PocketBuild doesn't have these macros yet.")
         }
         if let problems = try? plan.assets(importedFolder: importedFolder, includingIcon: false).problems, !problems.isEmpty {
             add(.note, "Images and colors", "Some will look different: \(list(problems)).")

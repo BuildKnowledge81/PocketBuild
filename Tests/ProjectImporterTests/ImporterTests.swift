@@ -216,7 +216,7 @@ final class ImporterTests: XCTestCase {
         try write("Demo/Demo/Main.storyboard")
         try write("Demo/Demo/LaunchScreen.storyboard")
         try write("Demo/Demo/Assets.xcassets/Contents.json")
-        try write("Demo/Demo/Store.swift", "@Model class A {}")
+        try write("Demo/Demo/Store.swift", "let a = #Rule(b)")
         try FileManager.default.removeItem(at: folder.appendingPathComponent("Demo/Old/Classic.swift"))
         let p = try plan()
         XCTAssertEqual(p.worst, .blocked)
@@ -225,7 +225,7 @@ final class ImporterTests: XCTestCase {
         XCTAssertEqual(p.packageProducts, ["LocalKit"])
         XCTAssertFalse(p.resources.contains("Demo/Demo/LaunchScreen.storyboard"))
         XCTAssertTrue(p.resources.contains("Demo/Demo/Assets.xcassets"))
-        XCTAssertEqual(p.macros, ["@Model"])
+        XCTAssertEqual(p.macros, ["#Rule"])
     }
 
     // MARK: Packaging
@@ -420,6 +420,14 @@ final class ImporterTests: XCTestCase {
             XCTAssertTrue(made["Note+CoreDataProperties.swift"]!.contains("@NSManaged public \(line)\n"), line)
         }
         XCTAssertTrue(made["Folder+CoreDataProperties.swift"]!.contains("@objc(addNotesObject:)"))
+    }
+
+    func testSwiftDataExample() throws {
+        let example = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Examples/SwiftDataApp").standardizedFileURL
+        let plan = try XCTUnwrap(ProjectImporter.plans(for: example.appendingPathComponent("SwiftDataApp.xcodeproj"), importedFolder: example).first)
+        XCTAssertEqual(plan.swiftFiles.count, 4)
+        XCTAssertTrue(Set(["#Predicate", "#Expression", "@Model", "@ModelActor", "@Query", "@Animatable"]).isSubset(of: plan.macros))
+        XCTAssertEqual(plan.issues.map(\.title), ["Previews left out"])
     }
 
     func testIntents() throws {
