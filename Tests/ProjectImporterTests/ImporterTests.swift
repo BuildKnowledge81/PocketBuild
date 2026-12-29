@@ -423,8 +423,8 @@ final class ImporterTests: XCTestCase {
         XCTAssertTrue(star.contains(#"viewBox="1388.0 976.0 124.0 200.0""#) && star.contains(#"d="M1&amp;""#) && star.contains(".a{fill:#000}"), star)
         XCTAssertFalse(star.contains("M9") || star.contains("Wireframe") || star.contains("<line"), star)
         let swift = assets.swiftSource(), c = assets.colorLookupSource
-        // The compiler adds these itself, and they can't be there twice.
-        XCTAssertFalse(swift.contains("extension Image {") || swift.contains("pocketBuildImage"), swift)
+        XCTAssertEqual(swift.components(separatedBy: "extension Image {").count, 2, swift)
+        XCTAssertTrue(swift.contains(#"[String](["Bad", "Doc", "Star"])"#), swift)
         XCTAssertTrue(c.contains(#"{ "Doc", 1, 1 },"#) && c.contains(#"{ "Star", 1, 0 },"#), c)
         XCTAssertTrue(assets.needsLookup)
         if let path = ProcessInfo.processInfo.environment["DRAWING_SOURCE"] {

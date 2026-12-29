@@ -278,6 +278,13 @@ public struct AssetCatalog {
         static Function image1, image2, image3;
         static _Thread_local int depth;
 
+        /// Traits with the scale of an image. Without that, iOS shows an image from a pair as if it were made for an old screen: much too large.
+        static id scaled(id traits, id image) {
+            id class = objc_getClass("UITraitCollection");
+            id parts[] = { traits, SEND(id, double)(class, NAME("traitCollectionWithDisplayScale:"), SEND(double)(image, NAME("scale"))) };
+            id list = SEND(id, const id *, unsigned long)(objc_getClass("NSArray"), NAME("arrayWithObjects:count:"), parts, 2);
+            return SEND(id, id)(class, NAME("traitCollectionWithTraitsFromCollections:"), list);
+        }
         static id finish(id image, id name, id bundle) {
             if (!image || !name || depth) return image;
             if (bundle && bundle != SEND(id)(objc_getClass("NSBundle"), NAME("mainBundle"))) return image;
@@ -294,13 +301,13 @@ public struct AssetCatalog {
                     depth--;
                     if (dark) {
                         id pair = SEND(id)(objc_getClass("UIImageAsset"), NAME("new"));
-                        SEND(void, id, id)(pair, NAME("registerImage:withTraitCollection:"), image, SEND(id, long)(traits, NAME("traitCollectionWithUserInterfaceStyle:"), 1));
-                        SEND(void, id, id)(pair, NAME("registerImage:withTraitCollection:"), dark, SEND(id, long)(traits, NAME("traitCollectionWithUserInterfaceStyle:"), 2));
+                        SEND(void, id, id)(pair, NAME("registerImage:withTraitCollection:"), image, scaled(SEND(id, long)(traits, NAME("traitCollectionWithUserInterfaceStyle:"), 1), image));
+                        SEND(void, id, id)(pair, NAME("registerImage:withTraitCollection:"), dark, scaled(SEND(id, long)(traits, NAME("traitCollectionWithUserInterfaceStyle:"), 2), dark));
                         pairs[i] = pair;
                     }
                 }
                 if (pairs[i]) {
-                    id right = SEND(id, id)(pairs[i], NAME("imageWithTraitCollection:"), SEND(id)(traits, NAME("currentTraitCollection")));
+                    id right = SEND(id, id)(pairs[i], NAME("imageWithTraitCollection:"), scaled(SEND(id)(traits, NAME("currentTraitCollection")), image));
                     if (right) image = right;
                 }
                 return images[i].isTemplate ? SEND(id, long)(image, NAME("imageWithRenderingMode:"), 2) : image;
@@ -394,13 +401,30 @@ public struct AssetCatalog {
             for (symbol, name) in Self.symbols(images, dropping: "Image") {
                 lines.append("    static var \(symbol): ImageResource { ImageResource(name: \(literal(name)), bundle: .main) }")
             }
-            // The compiler adds a file of its own with the same for Image, called PocketBuildImages.swift. That has the names that
-            // SwiftUI itself can't find, and `colorLookupSource` takes care of tinting and dark mode.
-            lines += ["}", "", "extension Label where Title == Text, Icon == Image {",
-                      "    init(_ title: LocalizedStringKey, image name: String) { self.init { Text(title) } icon: { Image(name) } }",
-                      "    @_disfavoredOverload init<S: StringProtocol>(_ title: S, image name: String) { self.init { Text(title) } icon: { Image(name) } }",
-                      "}"]
+            lines.append("}")
         }
+        // SwiftUI only looks for named images in Apple's compiled catalogs, but UIKit also finds ordinary files.
+        // `colorLookupSource` takes care of tinting and dark mode.
+        lines += ["", """
+            private func pocketBuildImage(_ name: String, _ bundle: Bundle?) -> UIImage {
+                if let image = UIImage(named: name, in: bundle, compatibleWith: nil) { return image }
+                print("PocketBuild: there's no image named \\(name)")
+                return UIImage()
+            }
+            extension Image {
+                init(_ name: String, bundle: Bundle? = nil) { self.init(uiImage: pocketBuildImage(name, bundle)) }
+                init(decorative name: String, bundle: Bundle? = nil) { self.init(uiImage: pocketBuildImage(name, bundle)) }
+                @available(iOS 17.0, *)
+                init(_ resource: ImageResource) { self.init(uiImage: pocketBuildImage(pocketBuildNames[resource] ?? "", nil)) }
+            }
+            extension Label where Title == Text, Icon == Image {
+                init(_ title: LocalizedStringKey, image name: String) { self.init { Text(title) } icon: { Image(name) } }
+                @_disfavoredOverload init<S: StringProtocol>(_ title: S, image name: String) { self.init { Text(title) } icon: { Image(name) } }
+            }
+            // A resource keeps its name to itself.
+            @available(iOS 17.0, *)
+            private let pocketBuildNames: [ImageResource: String] = Dictionary([String]([\(images.map(literal).joined(separator: ", "))]).map { (ImageResource(name: $0, bundle: .main), $0) }) { a, _ in a }
+            """]
         return lines.joined(separator: "\n") + "\n"
     }
 

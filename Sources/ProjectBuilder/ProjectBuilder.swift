@@ -395,11 +395,12 @@ public struct ProjectBuilder {
         }
         let assets = try plan.assets(importedFolder: importedFolder, includingIcon: false)
         if assets.needsSwiftSource {
+            // The engine adds an older version of the code for images if there's a file named PocketBuildAssets.swift.
             // Xcode adds these names to new projects only, so older ones may have their own.
             let isOn = plan.settings["ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS"]
             let used = isOn == "YES" ? [] : names
-            if plan.imports.contains("SwiftUI") { result.append(try save(assets.swiftSource(skipping: used), as: "PocketBuildAssets.swift")) }
-            else if plan.imports.contains("UIKit") { result.append(try save(assets.uiKitSource(extending: isOn != "NO", skipping: used), as: "PocketBuildAssets.swift")) }
+            if plan.imports.contains("SwiftUI") { result.append(try save(assets.swiftSource(skipping: used), as: "PocketBuildAssetNames.swift")) }
+            else if plan.imports.contains("UIKit") { result.append(try save(assets.uiKitSource(extending: isOn != "NO", skipping: used), as: "PocketBuildAssetNames.swift")) }
         }
         return result
     }
