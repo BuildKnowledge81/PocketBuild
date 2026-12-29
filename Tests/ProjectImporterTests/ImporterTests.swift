@@ -858,7 +858,7 @@ final class ImporterTests: XCTestCase {
         try Data(#"{"colors":[{"idiom":"universal","color":{"components":{"red":"0","green":"0.5","blue":"1.0","alpha":"1"}}}]}"#.utf8).write(to: color.appendingPathComponent("Contents.json"))
         let assets = try AssetCatalog(catalogs: [color.deletingLastPathComponent()], icon: nil)
         XCTAssertTrue(assets.colorLookupSource().contains(#"{ "Brand\040Blue", { 0.0, 0.5, 1.0, 1.0 }, { 0.0, 0.5, 1.0, 1.0 }, 0 },"#), assets.colorLookupSource())
-        XCTAssertTrue(assets.uiKitSource(extending: true).contains("static var brandBlue: UIColor { UIColor(named: \"Brand Blue\", in: .main, compatibleWith: nil)! }"))
+        XCTAssertTrue(assets.uiKitSource(extending: true).contains("nonisolated static var brandBlue: UIColor { UIColor(named: \"Brand Blue\", in: .main, compatibleWith: nil)! }"))
         XCTAssertFalse(assets.uiKitSource(extending: true, skipping: ["brandBlue"]).contains("UIColor(named"))
         XCTAssertFalse(assets.uiKitSource(extending: false).contains("UIColor(named"))
     }
@@ -1071,7 +1071,7 @@ final class ImporterTests: XCTestCase {
         XCTAssertNil(BuildPlan.prepared("// device.makeDefaultLibrary()", hasShaders: true))
     }
 
-    func testPreviewsAreLeftOut() {
+    func testPreviewsAreLeftOut() throws {
         let source = """
         // #Preview { in a comment }
         struct A { let text = "#Preview { }" }
@@ -1090,6 +1090,25 @@ final class ImporterTests: XCTestCase {
         XCTAssertEqual(lines[2...6].map { $0.trimmingCharacters(in: .whitespaces) }, ["", "", "", "", ""])
         XCTAssertEqual(lines[7...8], before[7...8])
         XCTAssertNil(BuildPlan.prepared("struct A {}"))
+
+        // The older kind of previews.
+        let old = """
+        struct A: View {}
+        @available(iOS 15, *)
+        @MainActor
+        private struct A_Previews: PreviewProvider {
+            static var previews: some View { A(text: "}").environment(sampleStore) }
+        }
+        struct B { }
+        struct C_Previews : PreviewProvider { static let c = 1; static var previews: some View { B() } }
+        struct D_Previews: PreviewProvider { static var previews: some View { B() } }
+        let d = D_Previews.previews
+        // struct E: PreviewProvider {
+        """
+        let left = try XCTUnwrap(BuildPlan.prepared(old)).components(separatedBy: "\n"), all = old.components(separatedBy: "\n")
+        XCTAssertEqual(left.count, all.count)
+        XCTAssertEqual(left[1...5].map { $0.trimmingCharacters(in: .whitespaces) }, ["", "", "", "", ""])
+        XCTAssertEqual([left[0]] + left[6...], [all[0]] + all[6...])
         for broken in ["#Preview", "#Preview {", "#Preview(", "#Preview \"\"\"", "/* #Preview {}"] { _ = SourceScanner.removingPreviews(broken) }
     }
 

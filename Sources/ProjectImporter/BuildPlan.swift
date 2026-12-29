@@ -203,6 +203,7 @@ public struct BuildPlan: Codable {
         var result = source
         if hasShaders, let changed = Shaders.redirected(result) { result = changed }
         if result.contains("#Preview") { result = SourceScanner.removingPreviews(result) }
+        if result.contains("PreviewProvider") { result = SourceScanner.removingPreviewProviders(result) }
         if let sdkSwift { result = sdkSwift.limiting(result) }
         return result == source ? nil : result
     }

@@ -166,8 +166,9 @@ extension ProjectBuilder {
             }
             products.addHeaders(headers, moduleMap: map)
         }
-        // Everything in a package may include files from its own folder.
-        var extra = products.headerArguments + ["-I", url(module.folder).path, "-DSWIFT_PACKAGE=1", "-w"]
+        // Everything in a package may include files from its own folder. It reads its own headers directly, because the ones that
+        // the main header leaves out would seem empty otherwise.
+        var extra = products.headerArguments + ["-I", url(module.folder).path, "-DSWIFT_PACKAGE=1", "-w", "-fmodule-name=" + module.name]
         for path in module.options.headerFolders { extra += ["-I", url(module.folder).appendingPathComponent(path).standardizedFileURL.path] }
         extra += module.options.clangDefines.map { "-D" + $0 }
         let flags = Self.clangFlags(module.options.clangFlags ?? []), plusFlags = Self.clangFlags(module.options.cPlusPlusFlags ?? [])
@@ -189,7 +190,7 @@ extension ProjectBuilder {
         import class Foundation.Bundle
 
         extension Foundation.Bundle {
-            static let module: Bundle = {
+            nonisolated static let module: Bundle = {
                 guard let url = Bundle.main.resourceURL?.appendingPathComponent(\(String(reflecting: bundle))), let bundle = Bundle(url: url) else {
                     fatalError("The app is missing " + \(String(reflecting: bundle)))
                 }

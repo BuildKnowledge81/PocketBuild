@@ -89,7 +89,30 @@ enum SourceScanner {
         return String(decoding: bytes, as: UTF8.self)
     }
 
-    /// Where the line before `position` starts, if there's nothing on it but an `@available`.
+    /// Blanks out the older kind of previews. Apps are built for release, where the examples that these show often don't exist.
+    /// Ones that other code may use stay.
+    static func removingPreviewProviders(_ source: String) -> String {
+        var bytes = Array(source.utf8)
+        let code = Array(strip(source).utf8), text = String(decoding: code, as: UTF8.self)
+        guard text.utf8.count == bytes.count else { return source }
+        let newline = UInt8(ascii: "\n"), space = UInt8(ascii: " ")
+        for match in text.matches(of: #/(?m)^[ \t]*(?:(?:public|internal|private|fileprivate)[ \t]+)?struct\s+(\w+)\s*:\s*(?:SwiftUI\.)?PreviewProvider\s*\{/#) {
+            var start = text.utf8.distance(from: text.startIndex, to: match.range.lowerBound)
+            var end = text.utf8.distance(from: text.startIndex, to: match.range.upperBound), level = 1
+            while end < code.count, level > 0 {
+                if code[end] == UInt8(ascii: "{") { level += 1 } else if code[end] == UInt8(ascii: "}") { level -= 1 }
+                end += 1
+            }
+            let body = String(decoding: code[start..<end], as: UTF8.self)
+            guard level == 0, body.matches(of: #/\bstatic\b/#).count == 1,
+                  text.matches(of: #/\w+/#).filter({ $0.output == match.output.1 }).count == 1 else { continue }
+            while let line = attributeLine(before: start, in: code) { start = line }
+            for i in start..<end where bytes[i] != newline { bytes[i] = space }
+        }
+        return String(decoding: bytes, as: UTF8.self)
+    }
+
+    /// Where the line before `position` starts, if there's nothing on it but an attribute such as `@available`.
     private static func attributeLine(before position: Int, in code: [UInt8]) -> Int? {
         let blanks: Set<UInt8> = [32, 9, 13, 10]
         var end = position
@@ -97,7 +120,7 @@ enum SourceScanner {
         var start = end
         while start > 0, code[start - 1] != UInt8(ascii: "\n") { start -= 1 }
         let line = String(decoding: code[start..<end], as: UTF8.self).trimmingCharacters(in: .whitespaces)
-        return line.hasPrefix("@available(") && line.hasSuffix(")") ? start : nil
+        return line.hasPrefix("@available(") && line.hasSuffix(")") || line.wholeMatch(of: #/@\w+/#) != nil ? start : nil
     }
 
     /// Blanks out comments and string literals, keeping everything else at the same position.

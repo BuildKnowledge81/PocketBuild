@@ -265,6 +265,35 @@ final class BuilderTests: XCTestCase {
         XCTAssertNotNil(program.range(of: Data("@executable_path/Frameworks\0".utf8)))
     }
 
+    /// Some packages keep private headers next to the public ones, and the main header leaves them out.
+    func testPrivateHeadersOfPackages() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let engine = environment["BUILD_ENGINE"], environment["SWIFT_FRONTEND"] != nil, let library = environment["SWIFT_LIBRARY"] else {
+            throw XCTSkip("The Swift compiler isn't set up")
+        }
+        let folder = self.folder!, files = FileManager.default, sdk = folder.appendingPathComponent("SDK")
+        try files.copyItem(at: miniSDK, to: sdk)
+        for path in ["SDK/usr/include", "Kit/include"] { try files.createDirectory(at: folder.appendingPathComponent(path), withIntermediateDirectories: true) }
+        for (path, text) in [
+            ("Kit/include/Kit.h", "#import \"Counter.h\"\n"),
+            ("Kit/include/Counter.h", "#pragma once\n__attribute__((objc_root_class)) @interface Counter\n+ (int)count;\n@end\n"),
+            ("Kit/include/Inner.h", "#import \"Counter.h\"\n@interface Counter (Inner)\n+ (int)inner;\n@end\n"),
+            ("Kit/Counter.m", "#import \"Counter.h\"\n#import \"Inner.h\"\n@implementation Counter\n+ (int)count { return [self inner]; }\n@end\n"),
+        ] { try Data(text.utf8).write(to: folder.appendingPathComponent(path)) }
+        let builder = ProjectBuilder(engine: try BuildEngine(library: URL(fileURLWithPath: engine)), sdk: sdk,
+                                     swiftResources: URL(fileURLWithPath: library).appendingPathComponent("resources"), moduleCache: folder.appendingPathComponent("cache"))
+        var module = PackageModule(name: "Kit", package: "Kit", folder: "Kit")
+        (module.clangFiles, module.headers) = (["Kit/Counter.m"], "Kit/include")
+        let kit = module
+        var log = "", failed = ""
+        try await ProjectBuilder.runWithLargeStack {
+            var products = Products()
+            do { try builder.build(kit, minimumOS: "15.0", url: { folder.appendingPathComponent($0) }, scratch: folder.appendingPathComponent("scratch"), products: &products) { log += $0 } }
+            catch { failed = "\(error)" }
+        }
+        XCTAssertEqual(failed, "", log)
+    }
+
     /// The pictures and colors of a package are in its own bundle, where iOS can't find them by name without help.
     func testPackageAssets() async throws {
         let environment = ProcessInfo.processInfo.environment
@@ -282,8 +311,8 @@ final class BuilderTests: XCTestCase {
         // These stand in for the ones in Apple's SDK.
         try write("Foundation/a.swift", """
         public struct URL { public func appendingPathComponent(_ name: String) -> URL { self } }
-        public class Bundle {
-            nonisolated(unsafe) public static let main = Bundle()
+        public final class Bundle: Sendable {
+            public static let main = Bundle()
             public init() {}
             public init?(url: URL) {}
             public var resourceURL: URL? { nil }
@@ -294,11 +323,11 @@ final class BuilderTests: XCTestCase {
         @_exported import Foundation
         public enum UIUserInterfaceStyle { case light, dark }
         public struct ColorResource: Hashable { public init(name: String, bundle: Bundle) {} }
-        public struct ImageResource: Hashable { public init(name: String, bundle: Bundle) {} }
+        public struct ImageResource: Hashable, Sendable { public init(name: String, bundle: Bundle) {} }
         public class UITraitCollection { public var userInterfaceStyle = UIUserInterfaceStyle.dark }
-        public class UIColor {
+        public final class UIColor: Sendable {
             public init(red: Double, green: Double, blue: Double, alpha: Double) {}
-            public init(dynamicProvider: @escaping (UITraitCollection) -> UIColor) {}
+            public init(dynamicProvider: @escaping @Sendable (UITraitCollection) -> UIColor) {}
             public init?(named: String, in: Bundle?, compatibleWith: UITraitCollection?) { return nil }
             public static var clear: UIColor { UIColor(red: 0, green: 0, blue: 0, alpha: 0) }
         }
@@ -313,7 +342,7 @@ final class BuilderTests: XCTestCase {
         public protocol ShapeStyle {}
         public struct Color: ShapeStyle {
             @available(*, unavailable, message: "This doesn't find anything") public init(_ name: String, bundle: Bundle? = nil) {}
-            public init(uiColor: UIColor) {}
+            public init(_ color: UIColor) {}
         }
         public struct Image {
             @available(*, unavailable, message: "This doesn't find anything") public init(_ name: String, bundle: Bundle? = nil) {}
@@ -343,10 +372,13 @@ final class BuilderTests: XCTestCase {
         let builder = ProjectBuilder(engine: try BuildEngine(library: URL(fileURLWithPath: engine)), sdk: sdk,
                                      swiftResources: stdlib.appendingPathComponent("resources"), moduleCache: folder.appendingPathComponent("cache"))
         var modules: [PackageModule] = []
-        for name in ["Foundation", "UIKit", "SwiftUI", "Kit", "UIKitKit", "User"] {
+        try write("MainKit/Kit.swift", "import SwiftUI\nnonisolated enum Theme { static var sky: Color { Color(\"box/Sky\") }\n static var lid: Image { Image(\"box/Lid\", bundle: .module) } }\n")
+        for name in ["Foundation", "UIKit", "SwiftUI", "Kit", "UIKitKit", "MainKit", "User"] {
             var module = PackageModule(name: name, package: "Kit", folder: name)
             module.swiftFiles = [try XCTUnwrap(files.contentsOfDirectory(atPath: folder.appendingPathComponent(name).path).filter { $0.hasSuffix(".swift") }.map { "\(name)/\($0)" }.first)]
             if name.hasSuffix("Kit"), name != "UIKit" { (module.resources, module.bundle) = (["Kit/Assets.xcassets"], "Kit_\(name).bundle") }
+            // Newer projects run everything on the main thread unless it says otherwise.
+            if name == "MainKit" { (module.options.isOnMainActor, module.language) = (true, "6") }
             modules.append(module)
         }
         let all = modules
@@ -357,7 +389,7 @@ final class BuilderTests: XCTestCase {
                 do { try builder.build(module, minimumOS: "15.0", url: { folder.appendingPathComponent($0) }, scratch: folder.appendingPathComponent("scratch"), products: &products) { log += $0 } }
                 catch { failed += "\(error) "; break }
             }
-            XCTAssertEqual(products.objects.filter { $0.hasSuffix("colors.o") }.count, 2)
+            XCTAssertEqual(products.objects.filter { $0.hasSuffix("colors.o") }.count, 3)
         }
         XCTAssertEqual(failed, "", log)
         let code = try String(contentsOf: folder.appendingPathComponent("scratch/Packages/Kit/PocketBuildColors.c"), encoding: .utf8)

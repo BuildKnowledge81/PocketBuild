@@ -99,7 +99,11 @@ public struct PackageDownloader {
     public init(importedFolder: URL, token: String? = nil, log: @escaping (String) -> Void, progress: @escaping (String) -> Void = { _ in }) {
         self.token = token.flatMap { $0.isEmpty ? nil : $0 }
         folder = importedFolder.appendingPathComponent(Self.folderName)
-        pins = Self.pins(in: importedFolder)
+        let all = Self.allPins(in: importedFolder), old = all.filter { PackageMacros.isTooOld($0.id, $0.version ?? "") }
+        // Packages by the same people are made to go together, so those get new versions too.
+        let owners = Set(old.map { Self.owner($0.location) })
+        pins = Dictionary(all.filter { !owners.contains(Self.owner($0.location)) }.map { ($0.id, $0.commit) }) { $1 }
+        if !old.isEmpty { log("PocketBuild's macros need newer versions than the project's list has: \(old.map(\.id).joined(separator: ", ")), and what goes with it\n") }
         self.log = log
         self.progress = progress
     }
@@ -121,22 +125,29 @@ public struct PackageDownloader {
         throw ImportError("The packages need too many other packages")
     }
 
-    static func pins(in folder: URL) -> [String: String] {
+    static func pins(in folder: URL) -> [String: String] { Dictionary(allPins(in: folder).map { ($0.id, $0.commit) }) { $1 } }
+
+    /// Such as "github.com/apple".
+    private static func owner(_ location: String) -> String {
+        location.lowercased().split(separator: "/").dropFirst(location.contains("://") ? 1 : 0).dropLast().joined(separator: "/")
+    }
+
+    static func allPins(in folder: URL) -> [(id: String, location: String, commit: String, version: String?)] {
         struct File: Decodable {
-            struct State: Decodable { let revision: String? }
+            struct State: Decodable { let revision: String?, version: String? }
             struct Pin: Decodable { let location: String?, repositoryURL: String?, state: State }
             struct Old: Decodable { let pins: [Pin] }
             let pins: [Pin]?, object: Old?
         }
-        guard let project = ProjectImporter.findProjects(in: folder).first else { return [:] }
+        guard let project = ProjectImporter.findProjects(in: folder).first else { return [] }
         let workspaces = [project.appendingPathComponent("project.xcworkspace"), project.deletingPathExtension().appendingPathExtension("xcworkspace")]
-        var result: [String: String] = [:]
+        var result: [(id: String, location: String, commit: String, version: String?)] = []
         for workspace in workspaces {
             guard let data = try? Data(contentsOf: workspace.appendingPathComponent("xcshareddata/swiftpm/Package.resolved")),
                   let file = try? JSONDecoder().decode(File.self, from: data) else { continue }
             for pin in file.pins ?? file.object?.pins ?? [] {
                 guard let location = pin.location ?? pin.repositoryURL, let revision = pin.state.revision else { continue }
-                result[PackageDownload(location: location).identity] = revision
+                result.append((PackageDownload(location: location).identity, location, revision, pin.state.version))
             }
         }
         return result
@@ -222,7 +233,10 @@ public struct PackageDownloader {
             let tag = String(name.dropFirst(10))
             return PackageVersion(tag).map { ($0, tag, commit) }
         }
-        guard let best = versions.filter({ package.requirement.allows($0.0) }).max(by: { $0.0 < $1.0 }) else {
+        let fitting = versions.filter { package.requirement.allows($0.0) }
+        // The version that PocketBuild's macros are for is the safest choice.
+        if let own = PackageMacros.version(for: package.identity), let match = fitting.first(where: { $0.0 == own }) { return (match.2, match.1) }
+        guard let best = fitting.max(by: { $0.0 < $1.0 }) else {
             throw ImportError("\(package.identity) has no version that fits this project")
         }
         return (best.2, best.1)

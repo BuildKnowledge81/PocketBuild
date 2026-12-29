@@ -104,9 +104,19 @@ struct PackageResolver {
         if !downloads.contains(download), download.libraryFolder != nil || !FileManager.default.fileExists(atPath: folder.path) { downloads.append(download) }
     }
 
+    /// The package that a product comes from. Two can have the same product when one of them only passes on the other's.
+    /// - Parameters:
+    ///   - owner: the package that it should come from, if that's known.
+    ///   - user: the package that uses it, which can't be the one that has it.
+    private func package(with product: String, from owner: String?, usedBy user: Package?) -> Package? {
+        let all = packages.filter { $0.manifest.products[product] != nil && $0.folder != user?.folder }
+        let owner = owner?.lowercased()
+        return all.first { [$0.folder.lastPathComponent.lowercased(), $0.name.lowercased()].contains(owner) } ?? all.first
+    }
+
     /// Returns false if no package here has this product.
-    @discardableResult private mutating func addProduct(_ name: String) -> Bool {
-        guard let package = packages.first(where: { $0.manifest.products[name] != nil }) else {
+    @discardableResult private mutating func addProduct(_ name: String, from owner: String? = nil, usedBy user: Package? = nil) -> Bool {
+        guard let package = package(with: name, from: owner, usedBy: user) else {
             if !missing.contains(name) { missing.append(name) }
             return false
         }
@@ -137,7 +147,7 @@ struct PackageResolver {
             if dependency.package == nil, package.manifest.targets.contains(where: { $0.name == dependency.name }) {
                 addTarget(dependency.name, in: package)
             } else {
-                if !addProduct(dependency.name) {
+                if !addProduct(dependency.name, from: dependency.package, usedBy: package) {
                     let all = package.manifest.packages.filter { !$0.isLocal }.map { PackageDownload(location: $0.location, requirement: $0.requirement) }
                     let named = all.filter { [dependency.package?.lowercased(), dependency.name.lowercased()].contains($0.identity) }
                     for source in named.isEmpty ? all : named { want(source) }
@@ -231,7 +241,7 @@ struct PackageResolver {
         if dependency.package == nil, package.manifest.targets.contains(where: { $0.name == dependency.name }) {
             return Self.modules([dependency.name], in: package)
         }
-        guard let owner = packages.first(where: { $0.manifest.products[dependency.name] != nil }) else { return [] }
+        guard let owner = self.package(with: dependency.name, from: dependency.package, usedBy: package) else { return [] }
         return Self.modules(owner.manifest.products[dependency.name] ?? [], in: owner)
     }
 

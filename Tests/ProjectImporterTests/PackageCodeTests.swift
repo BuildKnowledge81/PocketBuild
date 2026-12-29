@@ -10,6 +10,55 @@ final class PackageCodeTests: XCTestCase {
     }
     override func tearDown() { try? FileManager.default.removeItem(at: folder) }
 
+    /// A package can move to a new name, and the old one then only passes on what's in the new one.
+    func testRenamedPackage() throws {
+        let folder = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func write(_ path: String, _ text: String) throws {
+            let file = folder.appendingPathComponent("\(PackageDownloader.folderName)/\(path)")
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: file)
+        }
+        try write("a-old/Package.swift", """
+        // swift-tools-version: 6.0
+        import PackageDescription
+        let package = Package(name: "a-old", products: [.library(name: "Report", targets: ["_Report"])], dependencies: [.package(url: "https://github.com/x/b-new", from: "2.1.0")],
+            targets: [.target(name: "_Report", dependencies: [.product(name: "Report", package: "b-new")])])
+        """)
+        try write("a-old/Sources/_Report/a.swift", "@_exported import Report")
+        let before = PackageResolver(products: ["Report"], importedFolder: folder)
+        XCTAssertEqual(before.missing, ["Report"])
+        XCTAssertEqual(before.downloads.map(\.identity), ["b-new"])
+        try write("b-new/Package.swift", """
+        // swift-tools-version: 6.0
+        import PackageDescription
+        let package = Package(name: "b-new", products: [.library(name: "Report", targets: ["Report"])], targets: [.target(name: "Report")])
+        """)
+        try write("b-new/Sources/Report/a.swift", "public let a = 1")
+        let after = PackageResolver(products: ["Report"], importedFolder: folder)
+        XCTAssertEqual(after.missing + after.problems, [])
+        XCTAssertEqual(after.modules.map(\.name), ["Report", "_Report"])
+        XCTAssertEqual(after.modules.last?.dependencies, ["Report"])
+    }
+
+    func testMacrosChooseVersions() throws {
+        XCTAssertTrue(PackageMacros.isTooOld("swift-debug-snapshots", "0.1.1"))
+        for (name, version) in [("swift-debug-snapshots", "0.5.1"), ("swift-debug-snapshots", "0.6.0"), ("swift-debug-snapshots", ""), ("swift-case-paths", "1.7.3"), ("other", "0.1.0")] {
+            XCTAssertFalse(PackageMacros.isTooOld(name, version), name)
+        }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), lists = folder.appendingPathComponent("A.xcodeproj/project.xcworkspace/xcshareddata/swiftpm")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: lists, withIntermediateDirectories: true)
+        func pins(_ version: String) throws -> Set<String> {
+            let list = [("PointFreeCo/swift-debug-snapshots.git", version), ("pointfreeco/swift-navigation", "2.8.0"), ("apple/swift-collections", "1.5.1")]
+                .map { "{\"location\":\"https://github.com/\($0)\",\"state\":{\"revision\":\"ab\",\"version\":\"\($1)\"}}" }.joined(separator: ",")
+            try Data("{\"pins\":[\(list)]}".utf8).write(to: lists.appendingPathComponent("Package.resolved"))
+            return Set(PackageDownloader(importedFolder: folder, log: { _ in }).pins.keys)
+        }
+        XCTAssertEqual(try pins("0.1.1"), ["swift-collections"])
+        XCTAssertEqual(try pins("0.5.4").count, 3)
+    }
+
     func write(_ path: String, _ text: String = "x") throws {
         let file = folder.appendingPathComponent(path)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -173,7 +222,7 @@ final class PackageCodeTests: XCTestCase {
         let files = ["b", "a"].map { folder.appendingPathComponent($0) }
         try write("a", "1234")
         try write("b", "56789")
-        XCTAssertTrue(PackageMacros(version: "1", code: 0xcbf4_3926).match(files))
+        XCTAssertTrue(PackageMacros(package: "a", version: "1", code: 0xcbf4_3926).match(files))
     }
 
     /// The compiler can be newer than the SDK, and then code mustn't use what only a newer SDK has.
