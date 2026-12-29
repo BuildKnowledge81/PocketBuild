@@ -15,6 +15,23 @@ public struct AssetCatalog {
     }
     private(set) var colors: [NamedColor] = []
     private(set) var images: [String] = []
+    /// An image that iOS has to treat in a special way when it's looked up by name.
+    struct SpecialImage: Equatable {
+        let name: String
+        /// Whether it takes on the color of its surroundings.
+        let isTemplate: Bool
+        /// Whether there's another version for dark mode, in a file that ends in `darkSuffix`.
+        let hasDark: Bool
+    }
+    private(set) var special: [SpecialImage] = []
+    static let darkSuffix = "-PocketBuildDark"
+
+    /// A drawing that has to become an ordinary picture first.
+    struct Drawing: Equatable {
+        enum Kind: String { case pdf = "PDF", svg = "SVG", symbol = "symbol" }
+        let name: String, file: URL, kind: Kind
+    }
+    private(set) var drawings: [Drawing] = []
 
     private struct Contents: Decodable {
         struct Appearance: Decodable { let appearance: String?; let value: String? }
@@ -31,18 +48,37 @@ public struct AssetCatalog {
             let namespace: Bool?, intent: String?
             enum CodingKeys: String, CodingKey { case namespace = "provides-namespace", intent = "template-rendering-intent" }
         }
-        let images: [Image]?, colors: [Color]?
+        struct Symbol: Decodable { let filename: String? }
+        let images: [Image]?, colors: [Color]?, symbols: [Symbol]?
         let properties: Properties?
     }
 
-    /// - Parameter icon: the app icon's name, or nil to skip making icon files.
-    public init(catalogs: [URL], icon: String?) throws {
-        for catalog in catalogs { try walk(catalog, prefix: "", icon: icon) }
+    /// - Parameters:
+    ///   - icon: the app icon's name, or nil to skip making icon files.
+    ///   - otherIcons: whether an icon is one that the app can switch to.
+    public init(catalogs: [URL], icon: String?, otherIcons: (String) -> Bool = { _ in false }) throws {
+        for catalog in catalogs { try walk(catalog, prefix: "", icon: icon, otherIcons: otherIcons) }
         colors.sort { $0.name < $1.name }
         images.sort()
+        special.sort { $0.name < $1.name }
     }
 
-    private mutating func walk(_ folder: URL, prefix: String, icon: String?) throws {
+    /// Turns the drawings into pictures for each kind of screen. This takes a while, so it's only done for the finished app.
+    /// - Returns: what couldn't be drawn.
+    mutating func draw(with pictures: Pictures) -> [String] {
+        var failed: [String] = []
+        for drawing in drawings {
+            guard var data = try? Data(contentsOf: drawing.file) else { failed.append(drawing.name); continue }
+            if drawing.kind == .symbol { data = (try? SymbolImage.svg(data)) ?? Data() }
+            let picture = pictures.open(data, drawing.kind == .pdf ? "pdf" : "svg")
+            let made = [2, 3].compactMap { scale in picture?.png(scale: Double(scale)).map { (path: "\(drawing.name)@\(scale)x.png", data: $0) } }
+            if made.count == 2 { files += made } else { failed.append("\(drawing.name) (\(drawing.kind.rawValue))") }
+        }
+        drawings = []
+        return failed
+    }
+
+    private mutating func walk(_ folder: URL, prefix: String, icon: String?, otherIcons: (String) -> Bool) throws {
         for child in ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted() where !child.hasPrefix(".") {
             let url = folder.appendingPathComponent(child)
             var isDirectory: ObjCBool = false
@@ -52,10 +88,15 @@ public struct AssetCatalog {
             let base = url.deletingPathExtension().lastPathComponent, name = prefix + base
             switch url.pathExtension {
             case "":
-                try walk(url, prefix: contents?.properties?.namespace == true ? name + "/" : prefix, icon: icon)
+                try walk(url, prefix: contents?.properties?.namespace == true ? name + "/" : prefix, icon: icon, otherIcons: otherIcons)
             case "imageset": addImage(name, url, contents)
             case "colorset": addColor(name, contents)
-            case "appiconset": if base == icon { try addIcon(url, contents) }
+            case "symbolset":
+                guard let file = contents?.symbols?.compactMap(\.filename).first else { break }
+                drawings.append(Drawing(name: name, file: url.appendingPathComponent(file), kind: .symbol))
+                images.append(name)
+                special.append(SpecialImage(name: name, isTemplate: true, hasDark: false))
+            case "appiconset": if base == icon { try addIcon(url, contents) } else if icon != nil, otherIcons(base) { try addIcon(url, contents, name: base) }
             case "launchimage", "brandassets", "complicationset": break
             default: problems.append("\(name) (\(url.pathExtension)) is left out")
             }
@@ -71,11 +112,26 @@ public struct AssetCatalog {
         guard !all.isEmpty else { return } // An empty slot, which Xcode ignores too.
         let normal = all.filter { $0.appearances?.isEmpty ?? true }
         let usable = normal.filter { ["universal", "iphone", nil].contains($0.idiom) }
+        guard addFiles(name, folder, usable.isEmpty ? normal : usable) else { return }
+        images.append(name)
+        let dark = all.filter { Self.isDark($0.appearances) && ["universal", "iphone", nil].contains($0.idiom) }
+        let hasDark = !dark.isEmpty && addFiles(name + Self.darkSuffix, folder, dark), isTemplate = contents?.properties?.intent == "template"
+        if hasDark || isTemplate { special.append(SpecialImage(name: name, isTemplate: isTemplate, hasDark: hasDark)) }
+    }
+
+    /// - Returns: whether there was anything usable.
+    private mutating func addFiles(_ name: String, _ folder: URL, _ images: [Contents.Image]) -> Bool {
         var scales: Set<String> = []
-        for image in usable.isEmpty ? normal : usable {
+        for image in images {
             guard let filename = image.filename,
                   let data = try? Data(contentsOf: folder.appendingPathComponent(filename)) else { continue }
             let type = URL(fileURLWithPath: filename).pathExtension.lowercased()
+            if let kind = ["pdf": Drawing.Kind.pdf, "svg": .svg][type] {
+                // One drawing is enough for every size.
+                if scales.isEmpty { drawings.append(Drawing(name: name, file: folder.appendingPathComponent(filename), kind: kind)) }
+                scales.insert("drawing")
+                break
+            }
             guard ["png", "jpg", "jpeg", "heic"].contains(type) else {
                 problems.append("\(name) is a \(type.uppercased()), so it's left out")
                 continue
@@ -85,9 +141,7 @@ public struct AssetCatalog {
             // Lookup by name only tries .png. iOS checks the contents, so a JPEG inside still opens.
             files.append(("\(name)\(scale).png", data))
         }
-        if !scales.isEmpty { images.append(name) }
-        if normal.count < all.count { problems.append("\(name) always uses its light version") }
-        if contents?.properties?.intent == "template" { problems.append("\(name) won't be tinted automatically") }
+        return !scales.isEmpty
     }
 
     private mutating func addColor(_ name: String, _ contents: Contents?) {
@@ -112,7 +166,8 @@ public struct AssetCatalog {
         colors.append(NamedColor(name: name, light: light, dark: value(all.first { Self.isDark($0.appearances) })))
     }
 
-    private mutating func addIcon(_ folder: URL, _ contents: Contents?) throws {
+    /// - Parameter name: the name of an icon that the app can switch to, or nil for its normal one.
+    private mutating func addIcon(_ folder: URL, _ contents: Contents?, name: String? = nil) throws {
         let candidates = (contents?.images ?? [])
             .filter { ($0.appearances?.isEmpty ?? true) && $0.idiom != "mac" && $0.idiom != "watch" }
             .compactMap { image -> (Double, String)? in
@@ -121,17 +176,28 @@ public struct AssetCatalog {
             }
         guard let largest = candidates.max(by: { $0.0 < $1.0 })?.1,
               let data = try? Data(contentsOf: folder.appendingPathComponent(largest)) else {
-            problems.append("The app icon is empty")
+            problems.append(name.map { "The icon \($0) is empty" } ?? "The app icon is empty")
             return
         }
-        let icon = try PNGImage(data)
-        for (path, size) in [("AppIcon60x60@2x", 120), ("AppIcon60x60@3x", 180),
-                             ("AppIcon76x76@2x~ipad", 152), ("AppIcon83.5x83.5@2x~ipad", 167)] {
-            files.append((path + ".png", icon.resized(to: size, size).data))
+        try addIcon(PNGImage(data), name: name)
+    }
+
+    /// Adds a large picture as the app's icon, or as one with a name that the app can switch to.
+    mutating func addIcon(_ icon: PNGImage, name: String?) {
+        let base = name ?? "AppIcon"
+        let sizes = [("60x60@2x", 120), ("60x60@3x", 180), ("76x76@2x~ipad", 152), ("83.5x83.5@2x~ipad", 167)]
+        files.removeAll { file in sizes.contains { file.path == base + $0.0 + ".png" } }
+        for (size, pixels) in sizes { files.append((base + size + ".png", icon.resized(to: pixels, pixels).data)) }
+        for (key, names) in [("CFBundleIcons", ["60x60"]), ("CFBundleIcons~ipad", ["60x60", "76x76", "83.5x83.5"])] {
+            var icons = infoPlist[key] as? [String: Any] ?? [:]
+            let entry = ["CFBundleIconFiles": names.map { base + $0 }]
+            if let name {
+                var others = icons["CFBundleAlternateIcons"] as? [String: Any] ?? [:]
+                others[name] = entry
+                icons["CFBundleAlternateIcons"] = others
+            } else { icons["CFBundlePrimaryIcon"] = entry }
+            infoPlist[key] = icons
         }
-        func entry(_ names: [String]) -> [String: Any] { ["CFBundlePrimaryIcon": ["CFBundleIconFiles": names]] }
-        infoPlist = ["CFBundleIcons": entry(["AppIcon60x60"]),
-                     "CFBundleIcons~ipad": entry(["AppIcon60x60", "AppIcon76x76", "AppIcon83.5x83.5"])]
     }
 
     // MARK: Generated code
@@ -140,16 +206,21 @@ public struct AssetCatalog {
     /// Its `Color("Name")` is chosen over SwiftUI's own because it's declared inside the app.
     public var needsSwiftSource: Bool { !colors.isEmpty || !images.isEmpty }
 
+    /// Whether any app needs `colorLookupSource`, and not just one with colors for UIKit.
+    public var needsLookup: Bool { !special.isEmpty }
+
     /// The red, green, blue and alpha of each color, by name.
     public var colorValues: [String: [Double]] { Dictionary(colors.map { ($0.name, $0.light) }, uniquingKeysWith: { a, _ in a }) }
 
-    /// C code that teaches UIKit the app's colors, for `UIColor(named:)`, Objective-C and storyboards.
+    /// C code that teaches UIKit the app's colors, for `UIColor(named:)`, Objective-C and storyboards, and its images
+    /// that are tinted or different in dark mode.
     /// It declares what it needs itself, so that it compiles with any SDK.
     public var colorLookupSource: String {
         func quoted(_ text: String) -> String {
             "\"" + text.utf8.map { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) ? String(UnicodeScalar($0)) : "\\" + String($0, radix: 8).leftPadded(to: 3) }.joined() + "\""
         }
         let rows = colors.map { c in "    { \(quoted(c.name)), { \(c.light.map { "\($0)" }.joined(separator: ", ")) }, { \((c.dark ?? c.light).map { "\($0)" }.joined(separator: ", ")) }, \(c.dark == nil ? 0 : 1) }," }
+        let pictures = special.map { "    { \(quoted($0.name)), \($0.isTemplate ? 1 : 0), \($0.hasDark ? 1 : 0) }," }
         return """
         // Made by PocketBuild from the asset catalog.
         typedef struct object *id;
@@ -198,7 +269,72 @@ public struct AssetCatalog {
             SEND(void)(self, NAME("release"));
             return SEND(id)(color, NAME("retain"));
         }
+
+        static const struct { const char *name; int isTemplate, hasDark; } images[] = {
+        \(pictures.joined(separator: "\n"))
+        };
+        enum { imageCount = sizeof images / sizeof *images };
+        static id pairs[imageCount + 1]; // Kept, because an image doesn't keep its other version by itself.
+        static Function image1, image2, image3;
+        static _Thread_local int depth;
+
+        static id finish(id image, id name, id bundle) {
+            if (!image || !name || depth) return image;
+            if (bundle && bundle != SEND(id)(objc_getClass("NSBundle"), NAME("mainBundle"))) return image;
+            const char *text = SEND(const char *)(name, NAME("UTF8String"));
+            for (unsigned i = 0; text && i < imageCount; i++) {
+                const char *a = text, *b = images[i].name;
+                while (*a && *a == *b) a++, b++;
+                if (*a != *b) continue;
+                id traits = objc_getClass("UITraitCollection");
+                if (images[i].hasDark && !pairs[i]) {
+                    id suffix = SEND(id, const char *)(objc_getClass("NSString"), NAME("stringWithUTF8String:"), "\(Self.darkSuffix)");
+                    depth++;
+                    id dark = SEND(id, id)(objc_getClass("UIImage"), NAME("imageNamed:"), SEND(id, id)(name, NAME("stringByAppendingString:"), suffix));
+                    depth--;
+                    if (dark) {
+                        id pair = SEND(id)(objc_getClass("UIImageAsset"), NAME("new"));
+                        SEND(void, id, id)(pair, NAME("registerImage:withTraitCollection:"), image, SEND(id, long)(traits, NAME("traitCollectionWithUserInterfaceStyle:"), 1));
+                        SEND(void, id, id)(pair, NAME("registerImage:withTraitCollection:"), dark, SEND(id, long)(traits, NAME("traitCollectionWithUserInterfaceStyle:"), 2));
+                        pairs[i] = pair;
+                    }
+                }
+                if (pairs[i]) {
+                    id right = SEND(id, id)(pairs[i], NAME("imageWithTraitCollection:"), SEND(id)(traits, NAME("currentTraitCollection")));
+                    if (right) image = right;
+                }
+                return images[i].isTemplate ? SEND(id, long)(image, NAME("imageWithRenderingMode:"), 2) : image;
+            }
+            return image;
+        }
+        static id imageNamed(id self, SEL command, id name) {
+            depth++;
+            id image = ((id (*)(id, SEL, id))image1)(self, command, name);
+            depth--;
+            return finish(image, name, 0);
+        }
+        static id imageWithTraits(id self, SEL command, id name, id bundle, id traits) {
+            depth++;
+            id image = ((id (*)(id, SEL, id, id, id))image2)(self, command, name, bundle, traits);
+            depth--;
+            return finish(image, name, bundle);
+        }
+        static id imageWithSettings(id self, SEL command, id name, id bundle, id settings) {
+            depth++;
+            id image = ((id (*)(id, SEL, id, id, id))image3)(self, command, name, bundle, settings);
+            depth--;
+            return finish(image, name, bundle);
+        }
         __attribute__((constructor)) static void start(void) {
+            if (imageCount) {
+                id class = objc_getClass("UIImage");
+                void *method = class_getClassMethod(class, NAME("imageNamed:"));
+                if (method) image1 = method_setImplementation(method, (Function)imageNamed);
+                method = class_getClassMethod(class, NAME("imageNamed:inBundle:compatibleWithTraitCollection:"));
+                if (method) image2 = method_setImplementation(method, (Function)imageWithTraits);
+                method = class_getClassMethod(class, NAME("imageNamed:inBundle:withConfiguration:"));
+                if (method) image3 = method_setImplementation(method, (Function)imageWithSettings);
+            }
             id class = objc_getClass("UIColor");
             void *method = class_getClassMethod(class, NAME("colorNamed:inBundle:compatibleWithTraitCollection:"));
             if (method) named = method_setImplementation(method, (Function)colorNamed);
@@ -259,6 +395,28 @@ public struct AssetCatalog {
                 lines.append("    static var \(symbol): ImageResource { ImageResource(name: \(literal(name)), bundle: .main) }")
             }
             lines.append("}")
+        }
+        if !special.isEmpty {
+            // SwiftUI finds the files by itself, but not that they should be tinted or change in dark mode.
+            func list(_ names: [String]) -> String { "[" + names.map(literal).joined(separator: ", ") + "]" }
+            lines += ["", "private let pocketBuildImages: Set<String> = \(list(special.map(\.name)))",
+                      "private let pocketBuildTemplates: Set<String> = \(list(special.filter(\.isTemplate).map(\.name)))",
+                      "private func pocketBuildImage(_ name: String, _ bundle: Bundle?) -> Image? {",
+                      "    guard bundle == nil || bundle == .main, pocketBuildImages.contains(name), let image = UIImage(named: name) else { return nil }",
+                      "    return pocketBuildTemplates.contains(name) ? Image(uiImage: image).renderingMode(.template) : Image(uiImage: image)",
+                      "}", "extension Image {",
+                      "    init(_ name: String, bundle: Bundle? = nil) {",
+                      "        self = pocketBuildImage(name, bundle) ?? Image(name, bundle: bundle, label: Text(name))",
+                      "    }",
+                      "    @available(iOS 17.0, *) init(_ resource: ImageResource) {",
+                      "        self = pocketBuildResources[resource].flatMap { pocketBuildImage($0, nil) } ?? Image(uiImage: UIImage(resource: resource))",
+                      "    }", "}",
+                      "@available(iOS 17.0, *) private let pocketBuildResources: [ImageResource: String] = [",
+                      "    " + special.map { "ImageResource(name: \(literal($0.name)), bundle: .main): \(literal($0.name))" }.joined(separator: ", "), "]",
+                      "extension Label where Title == Text, Icon == Image {",
+                      "    init(_ title: LocalizedStringKey, image name: String) { self.init { Text(title) } icon: { Image(name) } }",
+                      "    init<S: StringProtocol>(_ title: S, image name: String) { self.init { Text(title) } icon: { Image(name) } }",
+                      "}"]
         }
         return lines.joined(separator: "\n") + "\n"
     }

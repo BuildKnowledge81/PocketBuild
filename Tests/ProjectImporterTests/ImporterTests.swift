@@ -379,14 +379,87 @@ final class ImporterTests: XCTestCase {
 
         let c = try AssetCatalog(catalogs: [folder.appendingPathComponent("A.xcassets")], icon: "AppIcon")
         XCTAssertEqual(c.files.filter { $0.path.hasPrefix("NS/") }.map { "\($0.path)=\(String(decoding: $0.data, as: UTF8.self))" },
-                       ["NS/Logo.png=a", "NS/Logo@3x.png=b"])
+                       ["NS/Logo.png=a", "NS/Logo@3x.png=b", "NS/Logo-PocketBuildDark@3x.png=d"])
+        XCTAssertEqual(c.special, [.init(name: "NS/Logo", isTemplate: false, hasDark: true)])
+        XCTAssertEqual(c.drawings.map(\.name), ["Vec"])
         XCTAssertEqual(c.colors.map(\.name), ["Brand Color"])
         XCTAssertEqual(c.colors[0].light, [1, 0.5, 0.2, 1])
         XCTAssertEqual(c.colors[0].dark, [0.25, 0.25, 0.25, 0.5])
-        XCTAssertEqual(c.problems, ["NS/Logo always uses its light version", "Vec is a SVG, so it's left out"])
+        XCTAssertEqual(c.problems, [])
         let big = try XCTUnwrap(c.files.first { $0.path == "AppIcon60x60@3x.png" })
         XCTAssertEqual(try PNGImage(big.data).width, 180)
         XCTAssertNotNil(c.infoPlist["CFBundleIcons"])
+    }
+
+    private struct TestPicture: Picture {
+        let width = 10.0, height = 20.0, text: String
+        func png(scale: Double) -> Data? { Data("\(text) \(scale)".utf8) }
+    }
+
+    func testDrawings() throws {
+        try write("A.xcassets/Doc.imageset/Contents.json", """
+        {"images":[{"filename":"a.pdf","idiom":"universal"},{"filename":"b.pdf","idiom":"universal","appearances":[{"appearance":"luminosity","value":"dark"}]}],
+        "properties":{"template-rendering-intent":"template"}}
+        """)
+        for name in ["a", "b"] { try write("A.xcassets/Doc.imageset/\(name).pdf", name) }
+        try write("A.xcassets/Bad.imageset/Contents.json", #"{"images":[{"filename":"bad.svg","idiom":"universal"}]}"#)
+        try write("A.xcassets/Bad.imageset/bad.svg", "bad")
+        try write("A.xcassets/Star.symbolset/Contents.json", #"{"symbols":[{"filename":"s.svg","idiom":"universal"}]}"#)
+        try write("A.xcassets/Star.symbolset/s.svg", """
+        <svg viewBox="0 0 3300 2200"><style>.a{fill:#000}</style><g id="Guides"><line id="Baseline-M" x1="263" y1="1126"/><line id="Capline-M" y1="1026"/>
+        <line id="left-margin-Regular-M" x1="1400"/><path id="right-margin-Regular-M" d="M1500,56 l0,110"/></g>
+        <g id="Symbols"><g id="Bold-M"><path d="M9"/></g><g id="Regular-M" transform="matrix(1 0 0 1 1400 1126)"><path class="a SFSymbolsPreviewWireframe" d="M1&amp;"/></g></g></svg>
+        """)
+        var assets = try AssetCatalog(catalogs: [folder.appendingPathComponent("A.xcassets")], icon: nil)
+        XCTAssertEqual(assets.problems, [])
+        XCTAssertEqual(assets.files.count, 0)
+        let failed = assets.draw(with: Pictures(open: { data, type in data == Data("bad".utf8) ? nil : TestPicture(text: type + ":" + String(decoding: data, as: UTF8.self)) }, icon: { _, _ in nil }))
+        XCTAssertEqual(failed, ["Bad (SVG)"])
+        let files = Dictionary(uniqueKeysWithValues: assets.files.map { ($0.path, String(decoding: $0.data, as: UTF8.self)) })
+        XCTAssertEqual(files.keys.sorted(), ["Doc-PocketBuildDark@2x.png", "Doc-PocketBuildDark@3x.png", "Doc@2x.png", "Doc@3x.png", "Star@2x.png", "Star@3x.png"])
+        XCTAssertEqual(files["Doc@3x.png"], "pdf:a 3.0")
+        XCTAssertEqual(files["Doc-PocketBuildDark@2x.png"], "pdf:b 2.0")
+        let star = try XCTUnwrap(files["Star@2x.png"])
+        XCTAssertTrue(star.contains(#"viewBox="1388.0 976.0 124.0 200.0""#) && star.contains(#"d="M1&amp;""#) && star.contains(".a{fill:#000}"), star)
+        XCTAssertFalse(star.contains("M9") || star.contains("Wireframe") || star.contains("<line"), star)
+        let swift = assets.swiftSource(), c = assets.colorLookupSource
+        XCTAssertTrue(swift.contains(#"pocketBuildTemplates: Set<String> = ["Doc", "Star"]"#), swift)
+        XCTAssertTrue(c.contains(#"{ "Doc", 1, 1 },"#) && c.contains(#"{ "Star", 1, 0 },"#), c)
+        XCTAssertTrue(assets.needsLookup)
+        if let path = ProcessInfo.processInfo.environment["DRAWING_SOURCE"] {
+            try Data(swift.utf8).write(to: URL(fileURLWithPath: path + ".swift"))
+            try Data(c.utf8).write(to: URL(fileURLWithPath: path + ".c"))
+        }
+    }
+
+    func testIconComposer() throws {
+        try write("Icon.icon/icon.json", """
+        {"fill-specializations":[{"value":{"linear-gradient":["gray:1.0,1.0","srgb:0,0,1,1"],"orientation":{"start":{"x":0,"y":0},"stop":{"x":1,"y":1}}}},{"appearance":"dark","value":"system-dark"}],
+        "groups":[{"layers":[{"image-name":"top.svg","fill":{"solid":"display-p3:0.1,0.2,0.3,1"},"position":{"scale":0.5,"translation-in-points":[10,20]}},{"image-name":"gone.svg","hidden":true}],
+        "position":{"scale":2,"translation-in-points":[1,2]},"opacity":0.5},
+        {"layers":[{"image-name-specializations":[{"value":"round.png"},{"idiom":"square","value":"back.png"}],"blend-mode":"screen","fill":"automatic"}]}]}
+        """)
+        for name in ["top.svg", "back.png"] { try write("Icon.icon/Assets/" + name, name) }
+        let icon = try IconDrawing(folder.appendingPathComponent("Icon.icon"))
+        XCTAssertEqual(icon.background.colors, [.init(values: [1, 1, 1, 1]), .init(values: [0, 0, 1, 1])])
+        XCTAssertEqual(icon.background.stop.x, 1)
+        XCTAssertEqual(icon.layers.map(\.name), ["back.png", "top.svg"])
+        XCTAssertEqual(icon.layers.map(\.blend), ["screen", "normal"])
+        XCTAssertNil(icon.layers[0].fill)
+        XCTAssertEqual([icon.layers[1].x, icon.layers[1].y, icon.layers[1].scale, icon.layers[1].opacity], [21, 42, 1, 0.5])
+        XCTAssertEqual(icon.layers[1].fill?.colors, [.init(values: [0.1, 0.2, 0.3, 1], isWide: true)])
+        try write("Icon.icon/icon.json", #"{"groups":[{"layers":[{"image-name":"missing.svg"}]}]}"#)
+        XCTAssertThrowsError(try IconDrawing(folder.appendingPathComponent("Icon.icon")))
+        // The app's own icon, and one that it can switch to.
+        var assets = try AssetCatalog(catalogs: [], icon: nil)
+        let square = PNGImage(width: 8, height: 8, pixels: [UInt8](repeating: 255, count: 256))
+        assets.addIcon(square, name: nil)
+        assets.addIcon(square, name: "Night")
+        assets.addIcon(square, name: nil)
+        XCTAssertEqual(assets.files.count, 8)
+        let icons = try XCTUnwrap(assets.infoPlist["CFBundleIcons"] as? [String: Any])
+        XCTAssertEqual((icons["CFBundlePrimaryIcon"] as? [String: [String]])?["CFBundleIconFiles"], ["AppIcon60x60"])
+        XCTAssertEqual((icons["CFBundleAlternateIcons"] as? [String: [String: [String]]])?["Night"]?["CFBundleIconFiles"], ["Night60x60"])
     }
 
     func testStoryboardsAreConverted() throws {

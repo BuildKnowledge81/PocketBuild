@@ -273,14 +273,14 @@ public struct ProjectBuilder {
             if let peak = Self.peakMemory() { log("  Most memory used so far: \(peak >> 20) MB\n") }
         }
 
-        // UIKit can't find the asset catalog's colors by itself.
-        if !isFramework, plan.usesUIKit {
+        // UIKit can't find the asset catalog's colors by itself, or images that are more than a picture.
+        if !isFramework {
             let assets = try plan.assets(importedFolder: importedFolder, includingIcon: false)
-            if !assets.colorValues.isEmpty {
+            if assets.needsLookup || plan.usesUIKit && !assets.colorValues.isEmpty {
                 let source = scratch.appendingPathComponent("PocketBuildColors.c"), object = scratch.appendingPathComponent("colors.o").path
                 try Data(assets.colorLookupSource.utf8).write(to: source)
                 guard engine.clang(clangArguments(source, minimumOS: minimumOS, object: object, arc: false, extra: []), log: tidy) else {
-                    throw ImportError("The asset catalog's colors didn't compile")
+                    throw ImportError("The asset catalog didn't compile")
                 }
                 products.objects.append(object)
             }

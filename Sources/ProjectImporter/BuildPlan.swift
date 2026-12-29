@@ -121,7 +121,29 @@ public struct BuildPlan: Codable {
     public func assets(importedFolder: URL, includingIcon: Bool = true) throws -> AssetCatalog {
         let catalogs = resources.filter { $0.hasSuffix(".xcassets") }
             .map { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : importedFolder.appendingPathComponent($0) }
-        return try AssetCatalog(catalogs: catalogs, icon: includingIcon && !isExtension ? settings["ASSETCATALOG_COMPILER_APPICON_NAME"] : nil)
+        let icon = includingIcon && !isExtension ? settings["ASSETCATALOG_COMPILER_APPICON_NAME"] : nil
+        return try AssetCatalog(catalogs: catalogs, icon: icon, otherIcons: hasIcon)
+    }
+
+    /// Whether the app can switch to an icon with this name.
+    private func hasIcon(_ name: String) -> Bool {
+        settings["ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS"] == "YES"
+            || (settings["ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES"] ?? "").split(separator: " ").contains { $0 == name }
+    }
+
+    /// Draws the asset catalogs' drawings and the icons made with Icon Composer.
+    /// - Returns: what couldn't be drawn.
+    func draw(_ assets: inout AssetCatalog, importedFolder: URL, with pictures: Pictures) -> [String] {
+        var failed = assets.draw(with: pictures)
+        guard !isExtension, let main = settings["ASSETCATALOG_COMPILER_APPICON_NAME"] else { return failed }
+        for path in resources where path.hasSuffix(".icon") {
+            let file = importedFolder.file(path), name = file.deletingPathExtension().lastPathComponent
+            guard name == main || hasIcon(name) else { continue }
+            if let drawing = try? IconDrawing(file), let data = pictures.icon(drawing, 1024), let icon = try? PNGImage(data) {
+                assets.addIcon(icon, name: name == main ? nil : name)
+            } else { failed.append(file.lastPathComponent) }
+        }
+        return failed
     }
 
     /// Whether anything in the app may look up a color by name through UIKit.
@@ -410,7 +432,7 @@ public enum ProjectImporter {
             add(.note, "Images and colors", "Some will look different: \(list(problems)).")
         }
         if byType["icon"] != nil {
-            add(.note, "App icon", "Icon Composer icons can't be converted, so the app would have a blank icon.")
+            add(.note, "App icon", "It was made with Icon Composer. PocketBuild draws it flat, without the look of glass.")
         }
         if byType["atlas"] != nil {
             add(.risky, "Sprite atlas", "Game sprites need packing without Apple's TextureAtlas tool.")

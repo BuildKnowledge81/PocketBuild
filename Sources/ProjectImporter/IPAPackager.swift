@@ -2,9 +2,11 @@ import Foundation
 
 /// Puts a compiled program and its resources into an unsigned `.ipa`.
 public enum IPAPackager {
+    /// How drawings become pictures.
+    nonisolated(unsafe) static var pictures = Pictures.system
+
     /// Files that must be converted before an iPhone can read them.
     private static let needsConversion: Set<String> = [
-        "icon",
         "metal", "mlmodel", "mlpackage", "atlas",
     ]
 
@@ -50,7 +52,7 @@ public enum IPAPackager {
                             importedFolder: URL, zip: inout ZipWriter, appID: inout String) throws -> [String] {
         guard let program = try? Data(contentsOf: executable) else { throw ImportError("Can't read the compiled program") }
         try checkProgram(program)
-        let assets = try plan.assets(importedFolder: importedFolder)
+        var assets = try plan.assets(importedFolder: importedFolder), skipped = plan.draw(&assets, importedFolder: importedFolder, with: pictures)
         var info = try infoPlist(for: plan, importedFolder: importedFolder).merging(assets.infoPlist) { mine, _ in mine }
         guard let name = info["CFBundleExecutable"] as? String, isSafeName(name) else {
             throw ImportError("The app's program name isn't usable")
@@ -76,7 +78,6 @@ public enum IPAPackager {
         for file in assets.files { try add(file.path, file.data) }
         for (path, data) in (intents ?? [:]).sorted(by: { $0.key < $1.key }) { try add("Metadata.appintents/" + path, data) }
 
-        var skipped: [String] = []
         func add(resource: String, in folder: String = "", module: String? = nil) throws {
             let file = resource.hasPrefix("/") ? URL(fileURLWithPath: resource) : importedFolder.appendingPathComponent(resource)
             if needsConversion.contains(file.pathExtension.lowercased()) { skipped.append(resource); return }
@@ -107,7 +108,7 @@ public enum IPAPackager {
             let place = language.hasSuffix(".lproj") ? "\(language)/\(file.lastPathComponent)" : file.lastPathComponent
             try copy(file, as: folder + place, add: { try add($0, $1) })
         }
-        for resource in plan.resources where !resource.hasSuffix(".xcassets") { try add(resource: resource) }
+        for resource in plan.resources where !resource.hasSuffix(".xcassets") && !resource.hasSuffix(".icon") { try add(resource: resource) }
         func shaders(_ paths: [String]) throws -> Data {
             try Shaders.combined(paths.map { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : importedFolder.appendingPathComponent($0) })
         }
@@ -117,7 +118,9 @@ public enum IPAPackager {
                         "CFBundlePackageType": "BNDL", "CFBundleInfoDictionaryVersion": "6.0"]
             try add(bundle + "/Info.plist", PropertyListSerialization.data(fromPropertyList: info, format: .binary, options: 0))
             let catalogs = resources.filter { $0.hasSuffix(".xcassets") }.map { importedFolder.file($0) }
-            for file in try AssetCatalog(catalogs: catalogs, icon: nil).files { try add("\(bundle)/\(file.path)", file.data) }
+            var assets = try AssetCatalog(catalogs: catalogs, icon: nil)
+            skipped += assets.draw(with: pictures)
+            for file in assets.files { try add("\(bundle)/\(file.path)", file.data) }
             for resource in resources where !resource.hasSuffix(".xcassets") { try add(resource: resource, in: bundle + "/", module: module) }
         }
         // Each package keeps its resources in its own bundle.
