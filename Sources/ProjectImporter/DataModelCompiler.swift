@@ -1,11 +1,27 @@
 import Foundation
 #if canImport(CoreData)
+#if canImport(Catcher)
+import Catcher
+#endif
 import CoreData
 
 extension DataModel {
     /// The files to put in the app, such as `Notes.momd/Notes.mom`.
     /// - Parameter module: the module of classes that are marked as the app's own.
     func compiled(module: String) throws -> [(path: String, data: Data)] {
+        #if canImport(ObjectiveC) && canImport(Catcher)
+        var result: Result<[(path: String, data: Data)], Error> = .success([])
+        // Core Data uses exceptions for anything it doesn't accept, such as a filter that's written wrong.
+        if let reason = PBCatchException({ result = Result { try make(module: module) } }) {
+            throw ImportError("Core Data doesn't accept the data model \(name): \(reason)")
+        }
+        return try result.get()
+        #else
+        return try make(module: module)
+        #endif
+    }
+
+    private func make(module: String) throws -> [(path: String, data: Data)] {
         var files: [(String, Data)] = [], hashes: [String: [String: Data]] = [:], checksums: [String: String] = [:]
         for version in versions {
             let model = try Self.model(version, module: module)
@@ -135,8 +151,10 @@ extension DataModel {
         made.allowsExternalBinaryDataStorage = source.isOn("allowsExternalBinaryDataStorage")
         if source.isOn("allowsCloudEncryption") { made.allowsCloudEncryption = true }
         if source.isOn("preserveAfterDeletion") { made.preservesValueInHistoryOnDeletion = true }
-        if let text = settings["defaultValueString"] { made.defaultValue = value(text, source.type) }
-        if let time = settings["defaultDateTimeInterval"].flatMap({ Double($0) }) { made.defaultValue = Date(timeIntervalSinceReferenceDate: time) }
+        // Calculated values can't have a default, but Xcode still writes one down for numbers.
+        let isDerived = made is NSDerivedAttributeDescription
+        if !isDerived, let text = settings["defaultValueString"] { made.defaultValue = value(text, source.type) }
+        if !isDerived, let time = settings["defaultDateTimeInterval"].flatMap({ Double($0) }) { made.defaultValue = Date(timeIntervalSinceReferenceDate: time) }
 
         // The limits that Xcode shows under "Validation".
         var rules: [(NSPredicate, Int)] = []

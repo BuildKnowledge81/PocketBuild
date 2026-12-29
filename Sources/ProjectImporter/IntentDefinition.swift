@@ -82,6 +82,8 @@ public struct IntentDefinition {
         return (prefix ?? "") + name
     }
 
+    /// Without this, iOS doesn't save them in its strict way, which it does when it hands them to other apps.
+    private static let saving = "    override public class var supportsSecureCoding: Bool { true }"
     private static func capital(_ name: String) -> String { name.prefix(1).uppercased() + name.dropFirst() }
     private static func word(_ name: String) -> String { DataModel.word(name) }
 
@@ -114,7 +116,7 @@ public struct IntentDefinition {
     private func type(_ item: [String: Any]) -> [String] {
         let name = className(ofType: item["INTypeName"] as? String ?? "")
         let properties = list("INTypeProperties", in: item).filter { $0["INTypePropertyDefault"] as? Bool != true }.map { property($0, "INTypeProperty") }
-        return ["@objc(\(name))", "public class \(name): INObject {"] + properties + ["}", "",
+        return ["@objc(\(name))", "public class \(name): INObject {", Self.saving] + properties + ["}", "",
             "@objc(\(name)ResolutionResult)", "public class \(name)ResolutionResult: INObjectResolutionResult {",
             "    @objc(successWithResolved\(name):)", "    public class func success(with resolvedObject: \(name)) -> Self { super.success(with: resolvedObject as INObject) }", "",
             "    @objc(disambiguationWith\(name)sToDisambiguate:)",
@@ -126,7 +128,7 @@ public struct IntentDefinition {
     private func intent(_ intent: [String: Any], code: [String]) -> [String] {
         let short = intent["INIntentName"] as? String ?? "", name = (intent["INIntentClassPrefix"] as? String ?? "") + short + "Intent"
         let parameters = list("INIntentParameters", in: intent)
-        var lines = ["@objc(\(name))", "public class \(name): INIntent {"] + parameters.map { property($0, "INIntentParameter") } + ["}", ""]
+        var lines = ["@objc(\(name))", "public class \(name): INIntent {", Self.saving] + parameters.map { property($0, "INIntentParameter") } + ["}", ""]
 
         // The answers that an app can give are listed per value, when it has its own reasons for refusing one.
         var functions: [String] = []
@@ -182,7 +184,7 @@ public struct IntentDefinition {
         for (number, code) in codes.compactMap({ $0["INIntentResponseCodeName"] as? String }).filter({ !["success", "failure"].contains($0) }).enumerated() {
             lines.append("    case \(Self.word(code)) = \(100 + number)")
         }
-        lines += ["}", "", "@objc(\(name)Response)", "public class \(name)Response: INIntentResponse {"] + properties.map { property($0, "INIntentResponseParameter") }
+        lines += ["}", "", "@objc(\(name)Response)", "public class \(name)Response: INIntentResponse {", Self.saving] + properties.map { property($0, "INIntentResponseParameter") }
         lines += ["    @objc public fileprivate(set) var code: \(name)ResponseCode = .unspecified", "",
                   "    @objc(initWithCode:userActivity:)", "    public convenience init(code: \(name)ResponseCode, userActivity: NSUserActivity?) {",
                   "        self.init()", "        self.code = code", "        self.userActivity = userActivity", "    }", ""]

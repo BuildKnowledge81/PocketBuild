@@ -431,7 +431,7 @@ final class ImporterTests: XCTestCase {
         let code = try plan.swiftFiles.map { try String(contentsOf: example.appendingPathComponent($0), encoding: .utf8) }
         let made = try XCTUnwrap(plan.intentSources(plan.resources, importedFolder: example, code: code).first)
         XCTAssertEqual(made.name, "KitchenIntents.swift")
-        for line in ["public class OrderSoupIntent: INIntent {", "@NSManaged public var soup: Soup?", "@NSManaged public var size: SoupSize\n", "@NSManaged public var extras: [String]?",
+        for line in ["public class OrderSoupIntent: INIntent {\n    override public class var supportsSecureCoding: Bool { true }", "@NSManaged public var soup: Soup?", "@NSManaged public var size: SoupSize\n", "@NSManaged public var extras: [String]?",
                      "func resolveSize(for intent: OrderSoupIntent) async -> SoupSizeResolutionResult", "with completion: @escaping (OrderSoupQuantityResolutionResult) -> Swift.Void",
                      "optional func confirm(intent: OrderSoupIntent, completion:", "case soldOut = 100",
                      "public static func success(soup: Soup, minutes: NSNumber) -> OrderSoupIntentResponse {"] {

@@ -32,6 +32,7 @@ final class BuildModel: ObservableObject {
         unfinishedLog = URL.cachesDirectory.appendingPathComponent("Unfinished \(project.name).txt")
         if let text = try? String(contentsOf: unfinishedLog, encoding: .utf8) {
             log = text + "\nPocketBuild closed before this build finished.\n"
+            if let reason = try? String(contentsOf: ClosingReason.file, encoding: .utf8) { log += "The reason was: \(reason)\n" }
         }
     }
 
@@ -79,6 +80,7 @@ final class BuildModel: ObservableObject {
         guard !isBuilding else { return }
         isBuilding = true
         try? Data().write(to: unfinishedLog)
+        try? FileManager.default.removeItem(at: ClosingReason.file)
         defer {
             isBuilding = false
             try? FileManager.default.removeItem(at: unfinishedLog)
