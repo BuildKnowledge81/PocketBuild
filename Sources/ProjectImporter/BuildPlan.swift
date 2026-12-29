@@ -74,6 +74,8 @@ public struct BuildPlan: Codable {
     public var fileFlags: [String: [String]] = [:]
     /// Resources that belong in a bundle of their own, by its name.
     public var resourceBundles: [String: [String]] = [:]
+    /// Siri intent files that another part of the project makes the classes for.
+    public var intentsWithoutCode: [String] = []
     /// What to download before building.
     public var downloads: [PackageDownload] = []
     /// Libraries and frameworks that the project links itself: linker arguments, and paths of ones in the project.
@@ -87,7 +89,7 @@ public struct BuildPlan: Codable {
 
     private enum CodingKeys: String, CodingKey {
         case project, target, bundleID, minimumOS, swiftVersion, swiftFiles, clangFiles, resources, shaders
-        case infoPlist, entitlements, imports, macros, packageProducts, packages, packageModules, frameworks, publicHeaders, pod, fileFlags, resourceBundles, downloads, linkerArguments, libraries, headerFolders, issues
+        case infoPlist, entitlements, imports, macros, packageProducts, packages, packageModules, frameworks, publicHeaders, pod, fileFlags, resourceBundles, intentsWithoutCode, downloads, linkerArguments, libraries, headerFolders, issues
     }
 
     /// The app's asset catalogs, converted.
@@ -107,6 +109,16 @@ public struct BuildPlan: Codable {
     public static func dataModelSources(_ resources: [String], importedFolder: URL) throws -> [(name: String, text: String)] {
         try resources.filter { $0.hasSuffix(".xcdatamodeld") || $0.hasSuffix(".xcdatamodel") }
             .flatMap { try DataModel(importedFolder.file($0)).swiftSources() }
+    }
+
+    /// The Swift classes that Xcode makes from Siri intent files.
+    /// - Parameter code: the project's Swift files, which show how the classes are used.
+    public func intentSources(_ resources: [String], importedFolder: URL, code: [String]) throws -> [(name: String, text: String)] {
+        // Translated ones are in several folders, but describe the same thing.
+        var done: Set<String> = []
+        return try resources.filter { $0.hasSuffix(".intentdefinition") && !intentsWithoutCode.contains($0) }.map { importedFolder.file($0) }
+            .filter { done.insert($0.lastPathComponent).inserted }
+            .map { ($0.deletingPathExtension().lastPathComponent + "Intents.swift", try IntentDefinition($0).swiftSource(for: code)) }
     }
 
     /// Converts a storyboard or xib.
@@ -275,6 +287,12 @@ public enum ProjectImporter {
 
         plan.resources.removeAll(where: launchScreens.contains)
 
+        plan.intentsWithoutCode = project.filesWithoutCode(of: target).map(relative)
+        let intentFiles = byType["intentdefinition"] ?? [], brokenIntents = intentFiles.filter { (try? IntentDefinition(importedFolder.file($0))) == nil }
+        if !brokenIntents.isEmpty { add(.blocked, "Siri intent files", "Some can't be read: \(list(brokenIntents)).") }
+        if intentFiles.contains(where: { !plan.intentsWithoutCode.contains($0) }), plan.swiftFiles.isEmpty || settings["INTENTS_CODEGEN_LANGUAGE"] == "Objective-C" {
+            add(.blocked, "Siri intent files", "Their classes can only be made in Swift, and this project needs Objective-C.")
+        }
         var badModels: [String] = [], modelProblems: [String] = []
         for path in ["xcdatamodeld", "xcdatamodel"].flatMap({ byType[$0] ?? [] }) {
             do {
@@ -299,7 +317,6 @@ public enum ProjectImporter {
         for (types, title, why) in [
             (["metal"], "Metal shaders", "need Apple's Metal compiler"),
             (["mlmodel", "mlpackage"], "Core ML models", "need Apple's coremlc, which only runs on a Mac"),
-            (["intentdefinition"], "Siri intent files", "need Apple's intent compiler"),
         ] {
             let files = types.flatMap { byType[$0] ?? [] }
             if !files.isEmpty { add(.blocked, title, "\(list(files)): these \(why).") }

@@ -5,7 +5,7 @@ public enum IPAPackager {
     /// Files that must be converted before an iPhone can read them.
     private static let needsConversion: Set<String> = [
         "icon",
-        "metal", "mlmodel", "mlpackage", "atlas", "intentdefinition",
+        "metal", "mlmodel", "mlpackage", "atlas",
     ]
 
     /// Returns the resources that were left out because they need converting first.
@@ -60,6 +60,9 @@ public enum IPAPackager {
                 let compiled = try plan.interface(resource, importedFolder: importedFolder, module: module, colors: assets.colorValues)
                 for part in compiled.files { try add(folder + (language.hasSuffix(".lproj") ? language + "/" : "") + part.path, part.data) }
                 return
+            }
+            if file.pathExtension == "intentdefinition" {
+                return try add(folder + (language.hasSuffix(".lproj") ? language + "/" : "") + file.lastPathComponent, IntentDefinition(file).compiled())
             }
             let place = language.hasSuffix(".lproj") ? "\(language)/\(file.lastPathComponent)" : file.lastPathComponent
             try copy(file, as: folder + place, add: { try add($0, $1) })

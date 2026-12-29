@@ -142,13 +142,10 @@ public struct DataModel {
             }
             var lines = ["extension \(name) {", "", "    @nonobjc public class func fetchRequest() -> NSFetchRequest<\(name)> {",
                          "        return NSFetchRequest<\(name)>(entityName: \"\(entity.name)\")", "    }", ""]
-            // Properties can have names that are also words in Swift.
-            func word(_ name: String) -> String { ["default", "in", "is", "as", "class", "return", "self", "switch", "case", "public", "private", "internal", "repeat", "where", "for", "while", "if", "else",
-                                                   "func", "var", "let", "init", "enum", "struct", "protocol", "extension", "operator", "import", "static", "true", "false", "nil"].contains(name) ? "`\(name)`" : name }
             var variables: [(String, String)] = entity.attributes.map { ($0.name, Self.swiftType($0)) }
             variables += entity.relationships.map { ($0.name, $0.isToMany ? ($0.isOrdered ? "NSOrderedSet?" : "NSSet?") : type($0.settings["destinationEntity"]) + "?") }
             variables += entity.fetched.map { ($0.name, "[\(type($0.request?.settings["entity"]))]") }
-            lines += variables.sorted { $0.0 < $1.0 }.map { "    @NSManaged public var \(word($0.0)): \($0.1)" } + ["", "}", ""]
+            lines += variables.sorted { $0.0 < $1.0 }.map { "    @NSManaged public var \(Self.word($0.0)): \($0.1)" } + ["", "}", ""]
             for link in entity.relationships where link.isToMany {
                 let upper = link.name.prefix(1).uppercased() + link.name.dropFirst(), other = type(link.settings["destinationEntity"])
                 lines += ["// MARK: Generated accessors for \(link.name)", "extension \(name) {", ""]
@@ -171,6 +168,13 @@ public struct DataModel {
             result.append(("\(name)+CoreDataProperties.swift", start + lines.joined(separator: "\n") + "\n"))
         }
         return result
+    }
+
+    /// Names can also be words in Swift.
+    static func word(_ name: String) -> String {
+        let words: Set<String> = ["default", "in", "is", "as", "class", "return", "self", "switch", "case", "public", "private", "internal", "repeat", "where", "for", "while", "if", "else",
+                                  "func", "var", "let", "init", "enum", "struct", "protocol", "extension", "operator", "import", "static", "true", "false", "nil", "continue", "break", "do", "try", "throw", "super", "guard"]
+        return words.contains(name) ? "`\(name)`" : name
     }
 
     private static func swiftType(_ attribute: Attribute) -> String {

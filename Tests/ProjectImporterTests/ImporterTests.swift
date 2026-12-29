@@ -422,6 +422,43 @@ final class ImporterTests: XCTestCase {
         XCTAssertTrue(made["Folder+CoreDataProperties.swift"]!.contains("@objc(addNotesObject:)"))
     }
 
+    func testIntents() throws {
+        let example = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Examples/IntentsApp").standardizedFileURL
+        let plan = try XCTUnwrap(ProjectImporter.plans(for: example.appendingPathComponent("IntentsApp.xcodeproj"), importedFolder: example).first)
+        XCTAssertNil(plan.worst)
+        XCTAssertEqual(plan.resources, ["IntentsApp/Kitchen.intentdefinition"])
+
+        let code = try plan.swiftFiles.map { try String(contentsOf: example.appendingPathComponent($0), encoding: .utf8) }
+        let made = try XCTUnwrap(plan.intentSources(plan.resources, importedFolder: example, code: code).first)
+        XCTAssertEqual(made.name, "KitchenIntents.swift")
+        for line in ["public class OrderSoupIntent: INIntent {", "@NSManaged public var soup: Soup?", "@NSManaged public var size: SoupSize\n", "@NSManaged public var extras: [String]?",
+                     "func resolveSize(for intent: OrderSoupIntent) async -> SoupSizeResolutionResult", "with completion: @escaping (OrderSoupQuantityResolutionResult) -> Swift.Void",
+                     "optional func confirm(intent: OrderSoupIntent, completion:", "case soldOut = 100",
+                     "public static func success(soup: Soup, minutes: NSNumber) -> OrderSoupIntentResponse {"] {
+            XCTAssertTrue(made.text.contains(line), line)
+        }
+
+        // Another part of the project can be the one that makes the classes.
+        var other = plan
+        other.intentsWithoutCode = plan.resources
+        XCTAssertTrue(try other.intentSources(plan.resources, importedFolder: example, code: code).isEmpty)
+
+        let app = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: app) }
+        let data = try IntentDefinition(example.appendingPathComponent(plan.resources[0])).compiled()
+        let file = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        XCTAssertNotNil((file["INIntents"] as? [[String: Any]])?.first?["INIntentHash"])
+        try Data("no".utf8).write(to: app)
+        XCTAssertThrowsError(try IntentDefinition(app))
+    }
+
+    func testIntentCodeStyles() {
+        func styles(_ code: String) -> [Bool] { let found = IntentDefinition.styles(of: "handle", intent: "AIntent", in: [code]); return [found.closure, found.async] }
+        XCTAssertEqual(styles("func handle(intent: AIntent) async -> R { completion() }"), [false, true])
+        XCTAssertEqual(styles("func handle(intent: AIntent,\n completion: @escaping (R) -> Void) {"), [true, false])
+        XCTAssertEqual(styles("func handle(intent: BAIntent) async -> R {"), [false, false])
+    }
+
     func testDataModelProblemsAreExplained() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), model = folder.appendingPathComponent("A.xcdatamodel")
         try FileManager.default.createDirectory(at: model, withIntermediateDirectories: true)

@@ -266,6 +266,13 @@ public struct XcodeProject {
         return ["[sdk=iphoneos*]", "[sdk=*]", "[arch=arm64]", "[arch=*]"].contains(String(key[bracket...])) ? String(key[..<bracket]) : nil
     }
 
+    /// Intent files that this target doesn't need classes for, because another one makes them.
+    func filesWithoutCode(of target: Target) -> [URL] {
+        phases(of: target).flatMap { $0["files"]?.strings ?? [] }.filter { objects[$0]?["settings"]?.dict?["ATTRIBUTES"]?.strings.contains("no_codegen") == true }
+            .compactMap { objects[$0]?["fileRef"]?.string }
+            .flatMap { ref in objects[ref]?["isa"]?.string == "PBXVariantGroup" ? objects[ref]?["children"]?.strings ?? [] : [ref] }.compactMap(url(for:))
+    }
+
     /// The flags that some files are compiled with, by path.
     func fileFlags(of target: Target) -> [String: [String]] {
         var result: [String: [String]] = [:]

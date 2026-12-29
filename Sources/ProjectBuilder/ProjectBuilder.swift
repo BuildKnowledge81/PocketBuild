@@ -84,13 +84,16 @@ public struct ProjectBuilder {
             try build(module, number: number, minimumOS: minimumOS, url: url, scratch: scratch, products: &products, log: tidy)
         }
 
+        // The app's code for Siri can be in a different part of the project than the file that describes it.
+        let hasIntents = plan.resources.contains { $0.hasSuffix(".intentdefinition") }
+        let intentCode = !hasIntents ? [] : ([plan] + plan.frameworks).flatMap(\.swiftFiles).compactMap { try? String(contentsOf: url($0), encoding: .utf8) }.filter { $0.contains("Intent") }
         for (number, framework) in plan.frameworks.enumerated() {
             log("Framework \(framework.target) (\(number + 1) of \(plan.frameworks.count))\n")
-            try compile(framework, isFramework: true, minimumOS: minimumOS, importedFolder: importedFolder,
+            try compile(framework, isFramework: true, intentCode: intentCode, minimumOS: minimumOS, importedFolder: importedFolder,
                         scratch: scratch.appendingPathComponent("Framework \(number)"), modules: scratch.appendingPathComponent("Modules"),
                         products: &products, log: log, tidy: tidy)
         }
-        try compile(plan, isFramework: false, minimumOS: minimumOS, importedFolder: importedFolder, scratch: scratch,
+        try compile(plan, isFramework: false, intentCode: intentCode, minimumOS: minimumOS, importedFolder: importedFolder, scratch: scratch,
                     modules: scratch.appendingPathComponent("Modules"), products: &products, log: log, tidy: tidy)
 
         log("Linking\n")
@@ -113,7 +116,7 @@ public struct ProjectBuilder {
     }
 
     /// Compiles the app's own code, or one of the project's frameworks.
-    private func compile(_ plan: BuildPlan, isFramework: Bool, minimumOS: String, importedFolder: URL, scratch: URL, modules: URL,
+    private func compile(_ plan: BuildPlan, isFramework: Bool, intentCode: [String], minimumOS: String, importedFolder: URL, scratch: URL, modules: URL,
                          products: inout Products, log: @escaping (String) -> Void, tidy: @escaping (String) -> Void) throws {
         let files = FileManager.default
         try files.createDirectory(at: scratch, withIntermediateDirectories: true)
@@ -164,7 +167,7 @@ public struct ProjectBuilder {
         if !plan.swiftFiles.isEmpty {
             log("Compiling \(plan.swiftFiles.count) Swift \(plan.swiftFiles.count == 1 ? "file" : "files")\n")
             let object = scratch.appendingPathComponent("swift.o").path
-            let sources = try swiftSources(plan, importedFolder: importedFolder, scratch: scratch)
+            let sources = try swiftSources(plan, importedFolder: importedFolder, scratch: scratch, code: intentCode)
             var extra = products.swiftArguments
             if isFramework {
                 extra += ["-emit-module-path", modules.appendingPathComponent(moduleName + ".swiftmodule").path]
@@ -266,7 +269,7 @@ public struct ProjectBuilder {
     }
 
     /// The files to compile. Ones that need changes are copied, so the project itself stays as it was.
-    func swiftSources(_ plan: BuildPlan, importedFolder: URL, scratch: URL) throws -> [String] {
+    func swiftSources(_ plan: BuildPlan, importedFolder: URL, scratch: URL, code: [String] = []) throws -> [String] {
         let prepared = scratch.appendingPathComponent("Prepared")
         func save(_ text: String, as path: String) throws -> String {
             let file = prepared.appendingPathComponent(path)
@@ -288,6 +291,9 @@ public struct ProjectBuilder {
         let shared = Set(plan.frameworks.flatMap(\.resources))
         for file in try BuildPlan.dataModelSources(plan.resources.filter { !shared.contains($0) }, importedFolder: importedFolder) {
             result.append(try save(file.text, as: "DataModels/\(file.name)"))
+        }
+        for file in try plan.intentSources(plan.resources.filter { !shared.contains($0) }, importedFolder: importedFolder, code: code) {
+            result.append(try save(file.text, as: "Intents/\(file.name)"))
         }
         let assets = try plan.assets(importedFolder: importedFolder, includingIcon: false)
         if assets.needsSwiftSource {
