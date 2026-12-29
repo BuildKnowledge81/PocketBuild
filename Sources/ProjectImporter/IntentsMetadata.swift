@@ -599,7 +599,10 @@ extension CodeType {
         ]
         try addText("description", to: &out)
         // The choices of a widget have nothing to run.
-        if has("WidgetConfigurationIntent") || has("ControlConfigurationIntent") { return out }
+        if has("WidgetConfigurationIntent") || has("ControlConfigurationIntent") {
+            out["outputFlags"] = 8
+            return out
+        }
         guard let result = associated("PerformResult") else {
             throw Problem("the compiler doesn't say what perform() returns")
         }
