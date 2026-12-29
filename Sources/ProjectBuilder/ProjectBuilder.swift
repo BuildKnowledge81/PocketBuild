@@ -15,6 +15,8 @@ public struct ProjectBuilder {
     public let moduleCache: URL
     /// What a new version of PocketBuild gets, if that's what is being built.
     public var ownCompiler: OwnCompiler?
+    /// A folder with parts of Swift that apps need inside them on older versions of iOS.
+    public var swiftLibraries: URL?
 
     public init(engine: BuildEngine, sdk: URL, swiftResources: URL, moduleCache: URL) {
         self.engine = engine
@@ -153,6 +155,7 @@ public struct ProjectBuilder {
             }
         }
 
+        embedded = try completed(embedded, for: [program] + extensions.sorted { $0.key < $1.key }.map(\.value), log: log)
         log("Packaging\n")
         if ownCompiler != nil, OwnCompiler.isNeeded(by: plan) { log("Copying this PocketBuild's compiler into the new version\n") }
         for skipped in try IPAPackager.package(plan, importedFolder: importedFolder, executable: program,
@@ -173,7 +176,8 @@ public struct ProjectBuilder {
         ] + products.objects + ["-L" + sdk.appendingPathComponent("usr/lib/swift").path, "-lSystem", "-lobjc"]
         arguments += products.linkerArguments + plan.linkerArguments
         for part in [plan] + plan.frameworks { arguments += Self.linkerFlags(part.settings["OTHER_LDFLAGS"] ?? "") }
-        if !products.embedded.isEmpty { arguments += ["-rpath", plan.isExtension ? "@executable_path/../../Frameworks" : "@executable_path/Frameworks"] }
+        // Where to look for libraries, in the same order as Xcode: first in iOS and then in the app.
+        for place in ["/usr/lib/swift", "@executable_path/Frameworks"] + (plan.isExtension ? ["@executable_path/../../Frameworks"] : []) { arguments += ["-rpath", place] }
         if plan.isExtension {
             // iOS starts an extension in its own way, and that then looks for the main function by name if there is one.
             arguments += ["-e", "_NSExtensionMain", "-framework", "Foundation", "-dead_strip_dylibs"]

@@ -96,6 +96,7 @@ final class BuildModel: ObservableObject {
                                          swiftResources: Bundle.main.bundleURL.appendingPathComponent("SwiftResources"),
                                          moduleCache: URL.cachesDirectory.appendingPathComponent("Modules"))
             builder.ownCompiler = OwnCompiler(app: Bundle.main.bundleURL)
+            builder.swiftLibraries = Bundle.main.bundleURL.appendingPathComponent("Frameworks")
             let folder = project.folder
             let name = plan.target.replacingOccurrences(of: "/", with: "-")
             let output = URL.documentsDirectory.appendingPathComponent("\(name).ipa")

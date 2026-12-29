@@ -216,6 +216,55 @@ final class BuilderTests: XCTestCase {
         XCTAssertTrue(text.value.contains("Done in"), text.value)
     }
 
+    /// An app for an older iOS that uses Span has to have a part of Swift inside it.
+    func testAddsPartsOfSwift() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let engine = environment["BUILD_ENGINE"], environment["SWIFT_FRONTEND"] != nil, let library = environment["SWIFT_LIBRARY"] else {
+            throw XCTSkip("The Swift compiler isn't set up")
+        }
+        let folder = self.folder!, files = FileManager.default, stdlib = URL(fileURLWithPath: library), sdk = folder.appendingPathComponent("SDK")
+        try files.removeItem(at: folder.appendingPathComponent("Hello"))
+        try files.copyItem(at: repo.appendingPathComponent("Examples/HelloSwift"), to: folder.appendingPathComponent("Hello"))
+        try files.copyItem(at: miniSDK, to: sdk)
+        try files.copyItem(at: stdlib.appendingPathComponent("lib"), to: sdk.appendingPathComponent("usr/lib/swift"))
+        // Apple's SDK says where these were before iOS 26.
+        let tbd = sdk.appendingPathComponent("usr/lib/swift/libswiftCore.tbd"), text = try String(contentsOf: tbd, encoding: .utf8)
+        let moved = ["_$ss4SpanVMa", "_$ss4SpanVMn"].map { "\"$ld$previous$@rpath/libswiftCompatibilitySpan.dylib$$2$1.0$26.0$\($0)$\"," }.joined()
+        XCTAssertTrue(text.contains("\"_$ss4SpanVMa\""))
+        try Data(text.replacingOccurrences(of: "\"_$ss4SpanVMa\"", with: moved + "\"_$ss4SpanVMa\"").utf8).write(to: tbd)
+        let code = folder.appendingPathComponent("Hello/HelloSwift/Message.swift")
+        try Data((String(contentsOf: code, encoding: .utf8) + """
+
+            @inline(never) @_optimize(none) func size<T: ~Copyable & ~Escapable>(_ value: borrowing T) -> Int { MemoryLayout<T>.size }
+            public func usesSpan(_ values: UnsafeBufferPointer<Int>) -> Int { size(Span(_unsafeElements: values)) }
+
+            """).utf8).write(to: code)
+        var builder = ProjectBuilder(engine: try BuildEngine(library: URL(fileURLWithPath: engine)), sdk: sdk,
+                                     swiftResources: stdlib.appendingPathComponent("resources"), moduleCache: folder.appendingPathComponent("cache"))
+        final class Text: @unchecked Sendable { var value = "" }
+        func build() throws -> (log: String, files: [String]) {
+            let text = Text(), ipa = folder.appendingPathComponent("Hello.ipa"), out = folder.appendingPathComponent("out")
+            do {
+                try builder.build(try plan(), importedFolder: folder, scratch: folder.appendingPathComponent("scratch"), output: ipa) { text.value += $0 }
+            } catch { return (text.value + "FAILED: \(error)", []) }
+            try? files.removeItem(at: out)
+            try ZipArchive.extract(Data(contentsOf: ipa), to: out)
+            return (text.value, try files.subpathsOfDirectory(atPath: out.path))
+        }
+        let name = "libswiftCompatibilitySpan.dylib"
+        var result = try build()
+        XCTAssertTrue(result.log.contains("WARNING: program needs \(name), which isn't in the app"), result.log)
+        builder.swiftLibraries = folder.appendingPathComponent("Parts")
+        try files.createDirectory(at: folder.appendingPathComponent("Parts"), withIntermediateDirectories: true)
+        try Data("library".utf8).write(to: folder.appendingPathComponent("Parts/" + name))
+        result = try build()
+        XCTAssertTrue(result.log.contains("Adding \(name)") && !result.log.contains("WARNING"), result.log)
+        XCTAssertTrue(result.files.contains("Payload/HelloSwift.app/Frameworks/" + name), "\(result.files)")
+        let program = try Data(contentsOf: folder.appendingPathComponent("out/Payload/HelloSwift.app/HelloSwift"))
+        XCTAssertNotNil(program.range(of: Data("/usr/lib/swift\0".utf8)))
+        XCTAssertNotNil(program.range(of: Data("@executable_path/Frameworks\0".utf8)))
+    }
+
     func testBuildsSwift() async throws {
         let environment = ProcessInfo.processInfo.environment
         guard let engine = environment["BUILD_ENGINE"], environment["SWIFT_FRONTEND"] != nil, let library = environment["SWIFT_LIBRARY"] else {

@@ -13,7 +13,7 @@ public struct OwnCompiler {
     /// Signing tools can add libraries of their own, which don't belong in the next version.
     private static func isPart(framework name: String) -> Bool {
         name == "BuildEngine.framework" || name == "libPocketCompiler.dylib"
-            || name.hasPrefix("lib") && (name.hasSuffix("Macros.dylib") || PackageMacros.ready[String(name.dropFirst(3).dropLast(6))] != nil) || name.hasPrefix("libSwift") || name.hasPrefix("lib_CompilerSwift")
+            || name.hasPrefix("lib") && (name.hasSuffix("Macros.dylib") || PackageMacros.ready[String(name.dropFirst(3).dropLast(6))] != nil) || name.hasPrefix("libSwift") || name.hasPrefix("lib_CompilerSwift") || name.hasPrefix("libswiftCompatibility")
     }
 
     public static func isNeeded(by plan: BuildPlan) -> Bool {
