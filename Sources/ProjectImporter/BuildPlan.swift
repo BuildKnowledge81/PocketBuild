@@ -371,7 +371,7 @@ public enum ProjectImporter {
                       let path = project.objects[ref]?["path"]?.string else { continue }
                 let tree = project.objects[ref]?["sourceTree"]?.string, item = URL(fileURLWithPath: path)
                 let name = item.deletingPathExtension().lastPathComponent
-                if ["SDKROOT", "DEVELOPER_DIR"].contains(tree) || path.hasPrefix("System/Library/") || path.hasPrefix("usr/lib/") {
+                if ["SDKROOT", "DEVELOPER_DIR"].contains(tree) || "/\(path)".contains("/System/Library/") || path.hasPrefix("usr/lib/") || path.contains("../usr/lib/") {
                     if item.pathExtension == "framework" { plan.linkerArguments += ["-framework", name] }
                     if ["tbd", "dylib"].contains(item.pathExtension), name.hasPrefix("lib") { plan.linkerArguments.append("-l" + name.dropFirst(3)) }
                 } else if tree != "BUILT_PRODUCTS_DIR", let url = project.url(for: ref), ["framework", "xcframework", "a"].contains(url.pathExtension) {

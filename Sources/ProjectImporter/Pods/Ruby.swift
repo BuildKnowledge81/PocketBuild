@@ -31,11 +31,29 @@ struct RubyScanner {
         while let c = next {
             if c == "\n", depth <= 0 { return }
             if c == "#", position == 0 || text[position - 1].isWhitespace { skipLine(); continue }
-            if c == "'" || c == "\"" { if (try? string()) == nil { position += 1 }; continue }
-            if has("<<-") || has("<<~"), (try? heredoc()) != nil { continue }
+            if c == "'" || c == "\"" || c == "`" { skipText(); continue }
+            let start = position
+            if has("<<-") || has("<<~") { if (try? heredoc()) != nil { continue }; position = start }
             if "([{".contains(c) { depth += 1 } else if ")]}".contains(c) { depth -= 1 }
             position += 1
         }
+    }
+
+    /// Moves past quoted text without reading it, or past just the quote when nothing closes it.
+    private mutating func skipText() {
+        guard let quote = next else { return }
+        position += 1
+        let start = position
+        var depth = 0
+        while let c = next {
+            position += 1
+            if c == "\\", !isAtEnd { position += 1 }
+            // What's in #{…} can have quotes of its own.
+            else if c == "#", quote != "'", next == "{" { depth += 1; position += 1 }
+            else if depth > 0 { if c == "{" { depth += 1 } else if c == "}" { depth -= 1 } }
+            else if c == quote { return }
+        }
+        position = start
     }
 
     func line(from start: Int) -> String { String(text[start..<position]) }
@@ -75,7 +93,13 @@ struct RubyScanner {
     }
 
     /// Values separated by commas. Ones with a key, such as `:git => '…'`, are returned separately.
+    /// Doesn't move if they can't be read.
     mutating func arguments() throws -> (values: [Any], options: [String: Any]) {
+        let start = position
+        do { return try readArguments() } catch { position = start; throw error }
+    }
+
+    private mutating func readArguments() throws -> (values: [Any], options: [String: Any]) {
         var values: [Any] = [], options: [String: Any] = [:]
         skipSpace()
         let hasBrackets = take("(")

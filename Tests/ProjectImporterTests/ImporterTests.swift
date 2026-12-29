@@ -474,6 +474,36 @@ final class ImporterTests: XCTestCase {
         XCTAssertEqual(try problem("<model><entity name='B'/></model>"), "")
     }
 
+    func testPodfileWithCodeAndDamage() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), file = folder.appendingPathComponent("Podfile")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let text = """
+            require File.join(File.dirname(`node --print "require.resolve('a/package.json')"`), "scripts/b")
+            podfile_properties = JSON.parse(File.read(File.join(__dir__, 'a.json'))) rescue {}
+            puts "It's #{x.map { |y| "\\"#{y}" }} done"
+            note = <<~TEXT
+              isn't
+            TEXT
+            target 'App' do
+              pod "One", "~> #{ENV['V']}"
+              pod 'Two', '1.0' # it's fine
+            end
+            """
+        try Data(text.utf8).write(to: file)
+        XCTAssertEqual(try Podfile(folder: folder).pods(for: "App").map(\.name), ["Two"])
+        // Whatever is wrong with a file, reading it has to end.
+        let characters = Array(text), marks = Array("'\"`#{}[]()<%:\\\n")
+        for index in characters.indices {
+            var changed = characters
+            changed[index] = marks[index % marks.count]
+            for damaged in [String(characters[..<index]), String(changed)] {
+                try Data(damaged.utf8).write(to: file)
+                _ = try Podfile(folder: folder)
+            }
+        }
+    }
+
     func testPodVersions() {
         func fitting(_ rules: String...) -> [String] {
             ["0.9", "1.2", "1.2.3", "1.9.0", "2.0.0-beta.1", "2.0", "3.1.15.7"].filter { PodVersion($0).fits(rules) }
