@@ -176,16 +176,9 @@ public struct PackageDownloader {
 
     /// Other repositories inside a package, which its zip doesn't have, that its code needs.
     static func missingParts(of folder: URL) -> [(path: String, location: String)] {
-        guard let list = try? String(contentsOf: folder.appendingPathComponent(".gitmodules"), encoding: .utf8),
-              let source = try? String(contentsOf: folder.appendingPathComponent("Package.swift"), encoding: .utf8),
+        let parts = parts(of: folder)
+        guard !parts.isEmpty, let source = try? String(contentsOf: folder.appendingPathComponent("Package.swift"), encoding: .utf8),
               let manifest = try? PackageManifest(source: source, folder: folder) else { return [] }
-        var parts: [(path: String, location: String)] = [], path = ""
-        for line in list.split(whereSeparator: \.isNewline) {
-            let words = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-            guard words.count == 2 else { continue }
-            if words[0] == "path" { path = words[1] }
-            if words[0] == "url", !path.isEmpty { parts.append((path, words[1])); path = "" }
-        }
         func standard(_ path: String) -> String { URL(fileURLWithPath: "/" + path).standardizedFileURL.path }
         let used = manifest.targets.filter { ![.testTarget, .plugin].contains($0.kind) }.flatMap { target -> [String] in
             let folder = target.path ?? "Sources/\(target.name)"
@@ -275,12 +268,31 @@ public struct PackageDownloader {
         try await fetch(url, to: target, name: url.lastPathComponent, checksum: package.checksum, dropFirstFolder: false)
     }
 
-    private func fetch(_ repository: Repository, _ commit: String, to target: URL, name: String) async throws {
+    func fetch(_ repository: Repository, _ commit: String, to target: URL, name: String) async throws {
         do { try await fetch(repository.zip(commit), to: target, name: name) } catch let error as MissingFile {
             guard let zip = repository.privateZip?(commit) else { throw error }
             guard token != nil else { throw Self.hidden(name, hasToken: false) }
             do { try await fetch(zip, to: target, name: name) } catch is MissingFile { throw Self.hidden(name, hasToken: true) }
         }
+    }
+
+    /// Every other repository that belongs inside this one.
+    static func parts(of folder: URL) -> [(path: String, location: String)] {
+        guard let list = try? String(contentsOf: folder.appendingPathComponent(".gitmodules"), encoding: .utf8) else { return [] }
+        var parts: [(path: String, location: String)] = [], path = "", location = ""
+        func finish() {
+            if !path.isEmpty, !location.isEmpty { parts.append((path, location)) }
+            (path, location) = ("", "")
+        }
+        for line in list.split(whereSeparator: \.isNewline) {
+            if line.trimmingCharacters(in: .whitespaces).hasPrefix("[") { finish() }
+            let words = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            guard words.count == 2 else { continue }
+            if words[0] == "path" { path = words[1] }
+            if words[0] == "url" { location = words[1] }
+        }
+        finish()
+        return parts
     }
 
     struct MissingFile: Error, CustomStringConvertible, LocalizedError {
@@ -292,7 +304,7 @@ public struct PackageDownloader {
     /// GitHub doesn't say whether a package is private or doesn't exist.
     static func hidden(_ name: String, hasToken: Bool) -> ImportError {
         ImportError(hasToken ? "\(name) couldn't be found with your GitHub token. Check that the token hasn't expired and can read that repository"
-            : "\(name) couldn't be found. If it's private, tap + on the first screen, then Private Packages")
+            : "\(name) couldn't be found. If it's private, add a token under Settings → GitHub Account first")
     }
 
     /// The token only goes to GitHub itself, never to other sites that a project mentions.

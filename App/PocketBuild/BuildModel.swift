@@ -13,6 +13,15 @@ final class BuildModel: ObservableObject {
     @Published private(set) var progress = ""
     @Published private(set) var ipa: URL?
 
+    /// All Xcode projects in the folder, with the one that's built first.
+    @Published private(set) var projectFiles: [URL] = []
+
+    enum Update: Equatable { case unknown, checking, current, available(String), installing }
+    /// Where the project came from, if that was GitHub.
+    @Published private(set) var source: ProjectSource?
+    @Published private(set) var update = Update.unknown
+    @Published private(set) var updateProblem: String?
+
     let project: SavedProject
     var plan: BuildPlan? { plans.indices.contains(selected) ? plans[selected] : nil }
 
@@ -37,6 +46,17 @@ final class BuildModel: ObservableObject {
         return BuildCache(folder: cacheFolder, tools: parts.joined(separator: "\n"))
     }
 
+    static func savedSize() async -> Int {
+        await Task.detached {
+            var total = 0
+            for folder in [cacheFolder, URL.cachesDirectory.appendingPathComponent("Modules")] {
+                let found = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.fileSizeKey])
+                while let file = found?.nextObject() as? URL { total += (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 }
+            }
+            return total
+        }.value
+    }
+
     /// Makes the next build compile everything.
     static func forgetEarlierBuilds() {
         try? FileManager.default.removeItem(at: cacheFolder)
@@ -58,16 +78,67 @@ final class BuildModel: ObservableObject {
     func load() async {
         let folder = project.folder
         let result = await Task.detached(priority: .userInitiated) {
-            Result {
-                guard let file = ProjectImporter.findProjects(in: folder).first else { throw ImportError("The Xcode project is missing") }
+            let files = ProjectImporter.findProjects(in: folder)
+            return (files, ProjectSource.read(from: folder), Result {
+                guard let file = files.first else { throw ImportError("The Xcode project is missing") }
                 return try ProjectImporter.plans(for: file, importedFolder: folder)
-            }
+            })
         }.value
-        switch result {
+        (projectFiles, source) = (result.0, result.1)
+        switch result.2 {
         case .success(let found): (plans, problem) = (found, nil)
         case .failure(let error): (plans, problem) = ([], "\(error)")
         }
         if !plans.indices.contains(selected) { selected = 0 }
+    }
+
+    /// Builds another one of the projects in the folder.
+    func choose(_ file: URL) async {
+        guard !isBuilding, file != projectFiles.first else { return }
+        do { try ProjectImporter.choose(file, in: project.folder) } catch { problem = error.localizedDescription }
+        (selected, log, ipa) = (0, "", nil)
+        await load()
+    }
+
+    /// Asks GitHub for the newest version.
+    /// - Parameter isQuiet: for when nobody asked, so that being offline isn't a problem.
+    func checkForUpdate(isQuiet: Bool = false) async {
+        guard let source, update != .checking, update != .installing else { return }
+        (update, updateProblem) = (.checking, nil)
+        do {
+            let found = try await RepositoryImporter.branches(of: source.location, token: GitHubToken.saved)
+            guard let branch = found.branches.first(where: { $0.name == source.branch }) else { throw ImportError("The branch \(source.branch) doesn't exist anymore. Import the project again to choose another one.") }
+            update = branch.commit == source.commit ? .current : .available(branch.commit)
+        } catch {
+            update = .unknown
+            if !isQuiet { updateProblem = (error as? ImportError).map { "\($0)" } ?? error.localizedDescription }
+        }
+    }
+
+    /// Replaces the project with a newer version. The old one stays if anything goes wrong.
+    func install(_ commit: String) async {
+        guard var new = source, !isBuilding else { return }
+        new.commit = commit
+        (isBuilding, update, updateProblem, progress) = (true, .installing, nil, "")
+        let folder = project.folder, token = GitHubToken.saved, source = new
+        do {
+            let notes = try await Task.detached(priority: .userInitiated) { [weak self] in
+                let place = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                defer { try? FileManager.default.removeItem(at: place) }
+                let new = place.appendingPathComponent("Project")
+                let notes = try await RepositoryImporter.download(source, to: new, token: token) { text in Task { @MainActor in self?.progress = text } }
+                guard !ProjectImporter.findProjects(in: new).isEmpty else { throw ImportError("The new version has no Xcode project in it, so the old one was kept") }
+                try RepositoryImporter.replace(folder, with: new)
+                return notes
+            }.value
+            (update, log, ipa) = (.current, "", nil)
+            if !notes.isEmpty { updateProblem = notes.joined(separator: "\n") }
+        } catch {
+            update = .available(commit)
+            updateProblem = (error as? ImportError).map { "\($0)" } ?? error.localizedDescription
+        }
+        (isBuilding, progress) = (false, "")
+        await load()
     }
 
     /// Gets the packages this project needs. After that, it builds offline.

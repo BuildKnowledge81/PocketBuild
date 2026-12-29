@@ -1,0 +1,158 @@
+import os
+import SwiftUI
+
+/// Shown the first time PocketBuild opens: what it does, and what it needs.
+struct WelcomeView: View {
+    private enum Step: Int, CaseIterable { case hello, sdk, signing, github, example }
+
+    @EnvironmentObject private var library: ProjectLibrary
+    @State private var step = Step.hello
+    @State private var isPicking = false
+    @State private var problem: String?
+    /// Whether to add an example project on the way out.
+    let onFinish: (_ addsExample: Bool) -> Void
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    Image(systemName: picture)
+                        .font(.system(size: 56)).foregroundStyle(.tint)
+                        .frame(maxWidth: .infinity).padding(.top, 32)
+                    Text(title).font(.largeTitle.bold()).multilineTextAlignment(.center).frame(maxWidth: .infinity)
+                    content
+                }
+                .padding(.horizontal, 24)
+                .padding(.bottom, 24)
+            }
+            .safeAreaInset(edge: .bottom) { buttons }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    if step != .hello { Button("Back", systemImage: "chevron.left") { move(-1) }.disabled(library.isImporting) }
+                }
+                ToolbarItem(placement: .principal) {
+                    Text("\(step.rawValue + 1) of \(Step.allCases.count)").font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .sheet(isPresented: $isPicking) {
+                DocumentPicker(kind: .zip) { urls in
+                    guard let zip = urls.first else { return }
+                    problem = nil
+                    Task { problem = await library.addSDK(zip) }
+                }
+                .ignoresSafeArea()
+            }
+        }
+        .interactiveDismissDisabled()
+    }
+
+    private var picture: String {
+        switch step {
+        case .hello: "hammer.fill"
+        case .sdk: "shippingbox.fill"
+        case .signing: "signature"
+        case .github: "arrow.down.circle.fill"
+        case .example: "sparkles"
+        }
+    }
+
+    private var title: String {
+        switch step {
+        case .hello: "Welcome to PocketBuild"
+        case .sdk: "Add Apple's SDK"
+        case .signing: "Installing your apps"
+        case .github: "Connect GitHub"
+        case .example: "You're ready"
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch step {
+        case .hello:
+            Text("PocketBuild turns Xcode projects into iPhone apps, right on your iPhone. You don't need a Mac to build.")
+            row("folder", "Import", "Add an Xcode project from a zip, a folder or a GitHub link.")
+            row("hammer", "Build", "The compiler runs on this iPhone. Your code isn't sent anywhere.")
+            row("square.and.arrow.up", "Share", "You get an IPA file, ready to sign and install.")
+        case .sdk:
+            Text("The SDK is Apple's description of everything an iPhone app can use. Almost every app needs it, and you only add it once.")
+            if let version = library.sdkVersion {
+                Label("iPhone SDK \(version) is ready", systemImage: "checkmark.circle.fill").foregroundStyle(.green).bold()
+            } else if library.isImporting {
+                HStack { ProgressView(); Text("Adding the SDK. This can take a minute…") }
+            } else {
+                Button { isPicking = true } label: { Label("Choose the SDK Zip", systemImage: "doc.zipper").frame(maxWidth: .infinity) }
+                    .buttonStyle(.bordered).controlSize(.large)
+            }
+            if let problem { Text(problem).foregroundStyle(.red) }
+            if library.sdkVersion == nil { SDKInstructions() }
+        case .signing:
+            Text("iOS only installs apps that are signed. PocketBuild makes unsigned IPAs, so you need a signing app or service, or your own certificate from Apple.")
+            row("1.circle", "Build", "PocketBuild makes the IPA.")
+            row("2.circle", "Share", "Tap Share IPA and send it to your signing app.")
+            row("3.circle", "Install", "Sign it there and install it.")
+            row("memorychip", "Building large projects", "PocketBuild can use \(memory) of memory now. If a large project makes it close, sign PocketBuild again with Increased Memory Limit turned on.")
+        case .github:
+            Text("You can import public projects without an account. For your own private ones, save a GitHub token here. It stays in this iPhone's Keychain and is only sent to GitHub.")
+            NavigationLink { GitHubAccountView() } label: { Label("Add a GitHub Token", systemImage: "key").frame(maxWidth: .infinity) }
+                .buttonStyle(.bordered).controlSize(.large)
+            Text("This is optional. You can do it later in Settings.").font(.callout).foregroundStyle(.secondary)
+        case .example:
+            Text("Try the small example first. It shows that everything works, and it builds in seconds.")
+            if library.sdkVersion == nil {
+                Label("There's no SDK yet. The example works without it, but most other projects need it. You can add it later in Settings.", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+            }
+            row("questionmark.circle", "Need help?", "Settings has answers to common questions.")
+        }
+    }
+
+    private var buttons: some View {
+        VStack(spacing: 12) {
+            Button {
+                if step == .example { onFinish(true) } else { move(1) }
+            } label: { Text(step == .example ? "Add the Example" : "Continue").bold().frame(maxWidth: .infinity) }
+                .buttonStyle(.borderedProminent).controlSize(.large)
+                .disabled(library.isImporting)
+            Button(step == .example ? "Start Without It" : "Skip Setup") { onFinish(false) }.disabled(library.isImporting)
+        }
+        .padding(.horizontal, 24).padding(.vertical, 12)
+        .background(.bar)
+    }
+
+    private var memory: String { String(format: "%.1f GB", Double(os_proc_available_memory()) / 1_073_741_824) }
+
+    private func move(_ change: Int) { withAnimation { step = Step(rawValue: step.rawValue + change) ?? step } }
+
+    private func row(_ icon: String, _ title: String, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 16) {
+            Image(systemName: icon).font(.title2).foregroundStyle(.tint).frame(width: 32)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline)
+                Text(text).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// How to get the SDK. Apple's license doesn't let PocketBuild come with it.
+struct SDKInstructions: View {
+    static let command = "cd \"$(xcode-select -p)/Platforms/iPhoneOS.platform/Developer/SDKs\" && zip -qry ~/Desktop/iPhoneOS.sdk.zip iPhoneOS.sdk"
+    @State private var isCopied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("How to get it").font(.headline)
+            Text("The SDK is part of Xcode, so you need a Mac for a few minutes, once. A borrowed one is fine.")
+            Text("1. Install Xcode on the Mac and open it once.\n2. Open Terminal and run this:")
+            Text(Self.command).font(.caption.monospaced()).textSelection(.enabled)
+                .padding(10).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+            Button(isCopied ? "Copied" : "Copy Command", systemImage: isCopied ? "checkmark" : "doc.on.doc") {
+                UIPasteboard.general.string = Self.command
+                isCopied = true
+            }
+            Text("3. Send iPhoneOS.sdk.zip from the Desktop to this iPhone, for example with AirDrop.\n4. Save it in Files, and choose it here. Keep it zipped.")
+            Text("Keep a copy of the zip outside PocketBuild's own folder. Deleting PocketBuild deletes everything in there.")
+                .font(.callout).foregroundStyle(.secondary)
+        }
+    }
+}

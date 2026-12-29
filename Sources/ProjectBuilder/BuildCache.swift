@@ -166,7 +166,11 @@ final class BuildMemory: @unchecked Sendable {
         willCompile()
         let messages = Messages()
         let worked = compile { messages.text += $0; log($0) }
-        if worked, isSafe() { cache.save(key, outputs: outputs, messages: neutral(messages.text)) }
+        if worked, isSafe() { 
+            // The engine's notes about memory are only true once.
+            let text = messages.text.split(separator: "\n", omittingEmptySubsequences: false).filter { !$0.hasPrefix("  Memory left before starting") }.joined(separator: "\n")
+            cache.save(key, outputs: outputs, messages: neutral(text))
+        }
         return (worked, key)
     }
 

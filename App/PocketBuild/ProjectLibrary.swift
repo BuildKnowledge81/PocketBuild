@@ -75,8 +75,57 @@ final class ProjectLibrary: ObservableObject {
         return problems
     }
 
+    private func finishImport() {
+        isImporting = false
+        reload()
+        // Something may have been shared to PocketBuild in the meantime.
+        if !queue.isEmpty { Task { _ = await add([]) } }
+    }
+
+    /// Adds Apple's SDK from its zip.
+    /// - Returns: what went wrong, if anything did.
+    func addSDK(_ zip: URL) async -> String? {
+        guard !isImporting else { return "Something else is being imported. Try again in a moment." }
+        isImporting = true
+        defer { finishImport() }
+        do {
+            try await add(zip, isSDK: true)
+            return nil
+        } catch { return (error as? ImportError).map { "\($0)" } ?? error.localizedDescription }
+    }
+
+    /// Downloads a project from GitHub.
+    /// - Returns: the project, and what may be missing from it.
+    func add(_ source: ProjectSource, progress: @escaping @Sendable (String) -> Void) async throws -> (project: SavedProject, notes: [String]) {
+        guard !isImporting else { throw ImportError("Something else is being imported. Try again in a moment.") }
+        isImporting = true
+        defer { finishImport() }
+        let token = GitHubToken.saved
+        return try await Task.detached(priority: .userInitiated) {
+            let place = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: place) }
+            let folder = place.appendingPathComponent("Project")
+            let notes = try await RepositoryImporter.download(source, to: folder, token: token, progress: progress)
+            guard !ProjectImporter.findProjects(in: folder).isEmpty else {
+                throw ImportError("There's no Xcode project (.xcodeproj) in \(source.name), or on this branch. Some projects make theirs with a tool that only runs on a Mac.")
+            }
+            let target = Self.freePlace(for: source.name)
+            try FileManager.default.moveItem(at: folder, to: target)
+            return (SavedProject(folder: target.standardizedFileURL), notes)
+        }.value
+    }
+
+    private nonisolated static func freePlace(for name: String) -> URL {
+        var target = root.appendingPathComponent(name), number = 2
+        while FileManager.default.fileExists(atPath: target.path) {
+            target = root.appendingPathComponent("\(name) \(number)")
+            number += 1
+        }
+        return target
+    }
+
     /// Copies in a zip or folder. A zip can also hold Apple's SDK. Nothing is kept if it has no Xcode project.
-    private func add(_ source: URL) async throws {
+    private func add(_ source: URL, isSDK: Bool = false) async throws {
         try await Task.detached(priority: .userInitiated) {
             let allowed = source.startAccessingSecurityScopedResource()
             defer { if allowed { source.stopAccessingSecurityScopedResource() } }
@@ -98,19 +147,14 @@ final class ProjectLibrary: ObservableObject {
                     try? folder.setResourceValues(values)
                     return
                 }
+                if isSDK { throw ImportError("There's no iPhone SDK in that zip. It should be iPhoneOS.sdk.zip, from a Mac with Xcode.") }
                 try files.createDirectory(at: temporary, withIntermediateDirectories: true)
                 try ZipArchive.extract(data, to: temporary)
             }
             guard let project = ProjectImporter.findProjects(in: temporary).first else {
                 throw ImportError("There's no .xcodeproj in there. Zip the whole project folder, then try again.")
             }
-            let name = project.deletingPathExtension().lastPathComponent
-            var target = Self.root.appendingPathComponent(name), number = 2
-            while files.fileExists(atPath: target.path) {
-                target = Self.root.appendingPathComponent("\(name) \(number)")
-                number += 1
-            }
-            try files.moveItem(at: temporary, to: target)
+            try files.moveItem(at: temporary, to: Self.freePlace(for: project.deletingPathExtension().lastPathComponent))
         }.value
     }
 }

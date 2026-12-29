@@ -214,15 +214,41 @@ public struct BuildPlan: Codable {
 }
 
 public enum ProjectImporter {
-    /// Finds `.xcodeproj` folders, nearest to the top first, skipping dependencies.
-    public static func findProjects(in folder: URL, depth: Int = 0) -> [URL] {
+    private static let choiceFile = ".pocketbuild-project"
+
+    /// Remembers which project to build, for folders with several.
+    public static func choose(_ project: URL, in folder: URL) throws {
+        try Data(relativePath(of: project, in: folder).utf8).write(to: folder.appendingPathComponent(choiceFile))
+    }
+
+    public static func relativePath(of file: URL, in folder: URL) -> String {
+        file.pathComponents.dropFirst(folder.pathComponents.count).joined(separator: "/")
+    }
+
+    /// The new version of a project keeps the choice, if it still has that project.
+    static func copyChoice(from old: URL, to new: URL) {
+        guard let choice = FileManager.default.contents(atPath: old.appendingPathComponent(choiceFile).path) else { return }
+        try? choice.write(to: new.appendingPathComponent(choiceFile))
+    }
+
+    /// Finds `.xcodeproj` folders, skipping dependencies. The chosen one is first, and then the nearest to the top.
+    public static func findProjects(in folder: URL) -> [URL] {
+        var found = findProjects(in: folder, depth: 0)
+        if let data = FileManager.default.contents(atPath: folder.appendingPathComponent(choiceFile).path) {
+            let choice = String(decoding: data, as: UTF8.self)
+            if let index = found.firstIndex(where: { relativePath(of: $0, in: folder) == choice }) { found.insert(found.remove(at: index), at: 0) }
+        }
+        return found
+    }
+
+    private static func findProjects(in folder: URL, depth: Int) -> [URL] {
         guard depth < 6 else { return [] }
         let skip: Set<String> = ["Pods", "Carthage", "node_modules", "DerivedData", "SourcePackages", "build", PackageDownloader.folderName]
         let names = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted()
             .filter { !$0.hasPrefix(".") && !skip.contains($0) }
         let here = names.filter { $0.hasSuffix(".xcodeproj") }.map { folder.appendingPathComponent($0) }
         let below = names.filter { !$0.contains(".xc") }.flatMap { findProjects(in: folder.appendingPathComponent($0), depth: depth + 1) }
-        return (here + below).sorted { $0.pathComponents.count < $1.pathComponents.count }
+        return (here + below).sorted { ($0.pathComponents.count, $0.path) < ($1.pathComponents.count, $1.path) }
     }
 
     /// Makes a plan for each iPhone app in the project.
@@ -441,7 +467,7 @@ public enum ProjectImporter {
 
         // Risky
         if !plan.shaders.isEmpty || plan.packageModules.contains(where: { !$0.shaders.isEmpty }) {
-            add(.risky, "Metal shaders", "The app will compile these when it starts, which doesn't work for every shader.")
+            add(.risky, "Metal shaders", "iOS translates these when the app starts, instead of Xcode while building. That works for most of them, so check the parts of the app with special graphics or video.")
         }
         if macros.contains("#Preview") {
             add(.note, "Previews left out", "#Preview is only used inside Xcode.")
