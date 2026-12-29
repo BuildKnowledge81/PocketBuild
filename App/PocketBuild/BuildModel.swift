@@ -24,6 +24,25 @@ final class BuildModel: ObservableObject {
         try BuildEngine(library: Bundle.main.bundleURL.appendingPathComponent("Frameworks/BuildEngine.framework/BuildEngine"))
     }
 
+    private nonisolated static var cacheFolder: URL { URL.cachesDirectory.appendingPathComponent("Built") }
+
+    /// What was compiled before. It's only used again with the same PocketBuild, compiler and SDK.
+    private static var cache: BuildCache {
+        let info = Bundle.main.infoDictionary ?? [:]
+        var parts = [info["CFBundleShortVersionString"] as? String ?? "", info["CFBundleVersion"] as? String ?? ""]
+        for file in [Bundle.main.executableURL, Bundle.main.bundleURL.appendingPathComponent("Frameworks/libPocketCompiler.dylib"), sdk.appendingPathComponent("SDKSettings.plist"), sdk] {
+            let values = try? file?.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            parts.append("\(values?.fileSize ?? 0) \(values?.contentModificationDate?.timeIntervalSince1970 ?? 0)")
+        }
+        return BuildCache(folder: cacheFolder, tools: parts.joined(separator: "\n"))
+    }
+
+    /// Makes the next build compile everything.
+    static func forgetEarlierBuilds() {
+        try? FileManager.default.removeItem(at: cacheFolder)
+        try? FileManager.default.removeItem(at: URL.cachesDirectory.appendingPathComponent("Modules"))
+    }
+
     /// The log of a build that's still running. If it's there when the app opens, iOS closed the app during that build.
     private let unfinishedLog: URL
 
@@ -95,6 +114,7 @@ final class BuildModel: ObservableObject {
             var builder = ProjectBuilder(engine: engine, sdk: Self.sdk,
                                          swiftResources: Bundle.main.bundleURL.appendingPathComponent("SwiftResources"),
                                          moduleCache: URL.cachesDirectory.appendingPathComponent("Modules"))
+            builder.cache = Self.cache
             builder.ownCompiler = OwnCompiler(app: Bundle.main.bundleURL)
             builder.swiftLibraries = Bundle.main.bundleURL.appendingPathComponent("Frameworks")
             let folder = project.folder

@@ -12,6 +12,9 @@ struct Assembly {
     /// Files that are done, or being done, and their C versions.
     private var converted: [String: URL] = [:]
 
+    /// Whether everything it includes is a header, so that changes are noticed.
+    private(set) var hasOnlyHeaders = true
+
     init(search: [String], output: URL) { (self.search, self.output) = (search, output) }
 
     static let start = """
@@ -29,6 +32,7 @@ struct Assembly {
         converted[path] = result
         // Every byte is a character here, so nothing gets lost.
         guard let data = FileManager.default.contents(atPath: path), let text = String(data: data, encoding: .isoLatin1) else { throw CocoaError(.fileReadUnknown) }
+        if isIncluded && !BuildMemory.headerTypes.contains(file.pathExtension.lowercased()) || text.contains(".incbin") { hasOnlyHeaders = false }
         var code = isIncluded ? "" : Self.start, block: [String] = []
         func finish() {
             if !block.isEmpty { code += "__asm__(\n" + block.map { "POCKETBUILD_ASM(\n\($0)\n) \"\\n\"\n" }.joined() + ");\n" }

@@ -18,6 +18,10 @@ struct Products {
     private var moduleMaps: [String] = []
     /// Folders of pods' headers, for code that doesn't say which pod a header is from.
     var podFolders: [String] = []
+    /// The fingerprints of all Swift code so far, because the next code can use it.
+    var fingerprints: [String] = []
+    /// Where code can include files from.
+    var headerPlaces: [String] { headerFolders + podFolders + frameworkFolders }
 
     mutating func add(_ library: PrebuiltLibrary) {
         guard !libraries.contains(where: { $0.file == library.file }) else { return }
@@ -61,11 +65,11 @@ struct Products {
 
 extension ProjectBuilder {
     /// Compiles one module of a package, so that the modules after it and the app can use it.
-    func build(_ module: PackageModule, number: Int, minimumOS: String, url: (String) -> URL, scratch: URL,
+    func build(_ module: PackageModule, minimumOS: String, url: (String) -> URL, scratch: URL,
                products: inout Products, log: @escaping (String) -> Void) throws {
         if let library = module.library { return products.add(try PrebuiltLibrary(url(library))) }
         let files = FileManager.default, modules = scratch.appendingPathComponent("Modules")
-        let folder = scratch.appendingPathComponent("Packages/\(number)")
+        let folder = scratch.appendingPathComponent("Packages/\(module.name)")
         try files.createDirectory(at: modules, withIntermediateDirectories: true)
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
         products.link(module.options)
@@ -120,7 +124,10 @@ extension ProjectBuilder {
             if options.usesCPlusPlus { extra.append("-cxx-interoperability-mode=default") }
             let arguments = swiftArguments(module: module.name, language: Self.languageMode(module.language), files: sources,
                                            minimumOS: minimumOS, object: object, extra: extra)
-            guard engine.swift(arguments, log: log) else { throw ImportError("The package \(module.name) didn't compile") }
+            let result = compileSwift(arguments, sources: sources, context: products.fingerprints + context(for: url(module.folder), with: products),
+                                      outputs: [modules.appendingPathComponent(module.name + ".swiftmodule").path], object: object, log: log)
+            guard result.worked else { throw ImportError("The package \(module.name) didn't compile") }
+            products.fingerprints.append(result.key)
             products.objects.append(object)
             return
         }
@@ -139,10 +146,11 @@ extension ProjectBuilder {
         for path in module.options.headerFolders { extra += ["-I", url(module.folder).appendingPathComponent(path).standardizedFileURL.path] }
         extra += module.options.clangDefines.map { "-D" + $0 }
         let flags = Self.clangFlags(module.options.clangFlags ?? []), plusFlags = Self.clangFlags(module.options.cPlusPlusFlags ?? [])
+        let context = context(for: url(module.folder), with: products)
         for (index, path) in module.clangFiles.enumerated() {
             let file = url(path), object = folder.appendingPathComponent("\(index).o").path
             let own = Self.isCPlusPlus(file) ? plusFlags : flags
-            guard compile(file, minimumOS: minimumOS, object: object, arc: own.arc ?? true, extra: extra + own.arguments, log: log) else {
+            guard compile(file, minimumOS: minimumOS, object: object, arc: own.arc ?? true, extra: extra + own.arguments, context: context, log: log) else {
                 throw ImportError("\(file.lastPathComponent) in the package \(module.name) didn't compile")
             }
             products.objects.append(object)
@@ -177,10 +185,42 @@ extension ProjectBuilder {
 
     static func isCPlusPlus(_ file: URL) -> Bool { ["mm", "cc", "cpp", "cxx"].contains(file.pathExtension.lowercased()) }
 
-    /// Compiles a file in C, Objective-C, C++ or assembly.
-    func compile(_ file: URL, minimumOS: String, object: String, arc: Bool, extra: [String], log: @escaping (String) -> Void) -> Bool {
+    private func context(for folder: URL, with products: Products) -> [String] { memory?.context(for: folder, with: products) ?? [] }
+
+    /// Compiles Swift code, unless the result of an earlier time can be used.
+    /// - Returns: whether it worked, and a fingerprint of the code and everything it uses.
+    func compileSwift(_ arguments: [String], sources: [String], context: [String], outputs: [String], object: String, willCompile: () -> Void = {},
+                      log: @escaping (String) -> Void) -> (worked: Bool, key: String) {
+        guard let memory else { return (engine.swift(arguments, log: log), "") }
+        return memory.run(arguments, sources: sources, context: context, outputs: [object, Self.intentValues(object: object)] + outputs, object: object,
+                          log: log, willCompile: willCompile) { engine.swift(arguments, log: $0) }
+    }
+
+    /// Compiles a file in C, Objective-C, C++ or assembly, unless the result of an earlier time can be used.
+    /// - Parameter context: fingerprints of the files that it can include.
+    func compile(_ file: URL, minimumOS: String, object: String, arc: Bool, extra: [String], context: [String] = [], willCompile: () -> Void = {},
+                 log: @escaping (String) -> Void) -> Bool {
+        guard let memory, memory.cache != nil else {
+            var isSafe = false
+            willCompile()
+            return compile(file, minimumOS: minimumOS, object: object, arc: arc, extra: extra, isSafe: &isSafe, log: log)
+        }
+        var isSafe = true
+        return memory.run(clangArguments(file, minimumOS: minimumOS, object: object, arc: arc, extra: extra), sources: [file.path], context: context,
+                          outputs: [object], object: object, log: log, willCompile: willCompile, isSafe: { isSafe }) {
+            compile(file, minimumOS: minimumOS, object: object, arc: arc, extra: extra, isSafe: &isSafe, log: $0)
+        }.worked
+    }
+
+    /// - Parameter isSafe: whether changes in everything it uses would be noticed.
+    private func compile(_ file: URL, minimumOS: String, object: String, arc: Bool, extra: [String], isSafe: inout Bool, log: @escaping (String) -> Void) -> Bool {
         guard file.pathExtension.lowercased() == "s" else {
-            return engine.clang(clangArguments(file, minimumOS: minimumOS, object: object, arc: arc, extra: extra), log: log)
+            let list = object + ".d"
+            defer { try? FileManager.default.removeItem(atPath: list) }
+            let arguments = clangArguments(file, minimumOS: minimumOS, object: object, arc: arc, extra: (isSafe ? ["-dependency-file", list, "-MT", "x"] : []) + extra)
+            let worked = engine.clang(arguments, log: log)
+            isSafe = isSafe && worked && BuildMemory.isCovered(by: list, for: file, sdk: sdk)
+            return worked
         }
         var search: [String] = [], folders: [String] = [], previous = ""
         for argument in extra {
@@ -195,6 +235,7 @@ extension ProjectBuilder {
         do {
             var assembly = Assembly(search: folders, output: scratch)
             let wrapped = try assembly.convert(file)
+            isSafe = isSafe && assembly.hasOnlyHeaders
             return engine.clang(clangArguments(wrapped, minimumOS: minimumOS, object: object, arc: false,
                                                extra: ["-D__ASSEMBLER__=1", "-w"] + search), log: log)
         } catch {

@@ -694,7 +694,7 @@ final class BuilderTests: XCTestCase {
             try? files.removeItem(at: file)
             try Data("--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-ios ]\ninstall-name: '/usr/lib/\(name).dylib'\nexports:\n  - targets: [ arm64-ios ]\n    symbols: [ \(symbols) ]\n...\n".utf8).write(to: file)
         }
-        let builder = ProjectBuilder(engine: try BuildEngine(library: URL(fileURLWithPath: engine)), sdk: sdk,
+        var builder = ProjectBuilder(engine: try BuildEngine(library: URL(fileURLWithPath: engine)), sdk: sdk,
                                      swiftResources: stdlib.appendingPathComponent("resources"), moduleCache: folder.appendingPathComponent("cache"))
         // The linker accepts a single object file in place of a library.
         try write("ready.c", "int ready_number(void) { return 4; }")
@@ -721,6 +721,57 @@ final class BuilderTests: XCTestCase {
         for name in ["c_math", "Objects", "Ready", "Kit"] { XCTAssertTrue(log.contains("Package \(name) ("), log) }
         XCTAssertTrue(log.contains("Framework Base (1 of 2)"), log)
         XCTAssertTrue(log.contains("Framework Top (2 of 2)"), log)
+        // With what was compiled earlier, the result has to be the same as without, whatever changed.
+        let plain = builder
+        try write("Hello/HelloSwift/lines.c", "#include \"Nearby.h\"\n#include \"more.c\"\nint lines(void) { return bridged() + more(); }\n")
+        try write("Hello/HelloSwift/more.c", "#ifndef MORE\n#define MORE\nstatic inline int more(void) { return 1; }\n#endif\n")
+        try write("Hello/HelloSwift/only.c", "int only(void) { return 1; }\n")
+        builder.cache = BuildCache(folder: folder.appendingPathComponent(".built"), tools: "1")
+        func program(_ builder: ProjectBuilder, in folder: URL) throws -> (program: Data, log: String) {
+            let text = Text(), scratch = folder.appendingPathComponent("scratch"), project = try XCTUnwrap(ProjectImporter.findProjects(in: folder).first)
+            let plan = try XCTUnwrap(ProjectImporter.plans(for: project, importedFolder: folder).first)
+            try builder.build(plan, importedFolder: folder, scratch: scratch, output: folder.appendingPathComponent("Hello.ipa")) { text.value += $0 }
+            return (try Data(contentsOf: scratch.appendingPathComponent("program")), text.value)
+        }
+        func check(_ change: String, reused: Int, in folder: URL, line: UInt = #line) throws {
+            let quick = try program(builder, in: folder), full = try program(plain, in: folder)
+            XCTAssertEqual(quick.program, full.program, "\(change) gives a different program", line: line)
+            let count = quick.log.firstMatch(of: #/Reused (\d+) part/#).flatMap { Int($0.output.1) } ?? 0
+            XCTAssertEqual(count, reused, "\(change)\n\(quick.log)", line: line)
+        }
+        // 3 parts in packages, 3 in frameworks, and the app's Swift code and 4 C files.
+        try check("The first build", reused: 0, in: folder)
+        // A file that includes something that isn't a header is always compiled.
+        try check("Nothing", reused: 10, in: folder)
+        try write("Hello/HelloSwift/only.c", "int only(void) { return 2; }\n")
+        try check("A C file", reused: 9, in: folder)
+        try write("Hello/HelloSwift/more.c", "#ifndef MORE\n#define MORE\nstatic inline int more(void) { return 2; }\n#endif\n")
+        try check("An included C file", reused: 9, in: folder)
+        try write("Hello/HelloSwift/Message.swift", String(contentsOf: folder.appendingPathComponent("Hello/HelloSwift/Message.swift"), encoding: .utf8) + "\npublic func added() -> Int { 1 }\n")
+        try check("The app's Swift code", reused: 9, in: folder)
+        let top = "import Base\nimport Kit\npublic func top() -> Int32 { doubled() + base_number() + Kit().total() + 1 }\n"
+        try write("Hello/Top/Top.swift", top)
+        try check("A framework", reused: 8, in: folder)
+        try write("Hello/Elsewhere/Nearby.h", "static inline int bridged(void) { return 8; }\n")
+        try check("A header", reused: 0, in: folder)
+        builder.cache = BuildCache(folder: folder.appendingPathComponent(".built"), tools: "2")
+        try check("A new compiler", reused: 0, in: folder)
+        // Importing the project again puts it in another folder.
+        let again = folder.appendingPathComponent(".again")
+        try files.createDirectory(at: again, withIntermediateDirectories: true)
+        try files.copyItem(at: folder.appendingPathComponent("Hello"), to: again.appendingPathComponent("Hello"))
+        try check("The place", reused: 10, in: again)
+        // A damaged result isn't used.
+        for name in try files.contentsOfDirectory(atPath: folder.appendingPathComponent(".built").path) {
+            try Data("x".utf8).write(to: folder.appendingPathComponent(".built/\(name)/0"))
+        }
+        try check("The results", reused: 0, in: folder)
+        builder.cache?.limit = 0
+        builder.cache?.trim()
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: folder.appendingPathComponent(".built").path), [])
+        builder.cache?.limit = 100 << 20
+        try files.removeItem(at: again)
+
         let out = folder.appendingPathComponent("out")
         try ZipArchive.extract(Data(contentsOf: folder.appendingPathComponent("Hello.ipa")), to: out)
         XCTAssertTrue(files.fileExists(atPath: out.appendingPathComponent("Payload/HelloSwift.app/note.txt").path))

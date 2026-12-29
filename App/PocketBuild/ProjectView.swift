@@ -35,6 +35,15 @@ struct ProjectView: View {
         }
         .navigationTitle(model.project.name)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            Menu {
+                Button("Build Everything Again", systemImage: "arrow.counterclockwise") {
+                    BuildModel.forgetEarlierBuilds()
+                    Task { await model.build() }
+                }
+                .disabled(model.isBuilding || model.plan.map { ProjectBuilder.obstacle(for: $0, sdk: BuildModel.sdk) != nil } ?? true)
+            } label: { Label("More", systemImage: "ellipsis.circle") }
+        }
         .task { await model.load() }
     }
 

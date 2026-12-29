@@ -13,6 +13,10 @@ public struct ProjectBuilder {
     public let swiftResources: URL
     /// Where the compiler keeps prepared modules, so later builds are faster.
     public let moduleCache: URL
+    /// What was compiled before, to use again. Without it, everything is compiled every time.
+    public var cache: BuildCache?
+    /// Only during a build.
+    var memory: BuildMemory?
     /// What a new version of PocketBuild gets, if that's what is being built.
     public var ownCompiler: OwnCompiler?
     /// A folder with parts of Swift that apps need inside them on older versions of iOS.
@@ -61,6 +65,14 @@ public struct ProjectBuilder {
     /// Builds in a scratch folder that is emptied first. Call from a thread with a large stack; see `runWithLargeStack`.
     public func build(_ plan: BuildPlan, importedFolder: URL, scratch: URL, output: URL, log: @escaping (String) -> Void) throws {
         if let obstacle = Self.obstacle(for: plan, sdk: sdk) { throw ImportError(obstacle) }
+        guard let memory else {
+            var builder = self
+            builder.memory = BuildMemory(cache: cache, project: importedFolder, downloads: importedFolder.appendingPathComponent(PackageDownloader.folderName), scratch: scratch,
+                                         places: [(scratch.path, "<scratch>"), (sdk.path, "<sdk>"), (swiftResources.path, "<swift>"),
+                                                  (moduleCache.path, "<modules>"), (importedFolder.path, "<project>")])
+            return try builder.build(plan, importedFolder: importedFolder, scratch: scratch, output: output, log: log)
+        }
+        defer { cache?.trim() }
         let files = FileManager.default
         try? files.removeItem(at: scratch)
         try files.createDirectory(at: scratch, withIntermediateDirectories: true)
@@ -86,10 +98,10 @@ public struct ProjectBuilder {
         func objects(for program: BuildPlan) -> [String] {
             (program.packageModules.map { "Package " + $0.name } + program.frameworks.map { "Framework " + $0.target }).flatMap { made[$0] ?? [] }
         }
-        func make(_ name: String, _ work: (Int) throws -> Void) throws {
+        func make(_ name: String, _ work: () throws -> Void) throws {
             guard made[name] == nil else { return }
             let before = products.objects.count
-            try work(made.count)
+            try work()
             made[name] = Array(products.objects[before...])
         }
 
@@ -100,18 +112,18 @@ public struct ProjectBuilder {
         func makeParts(of program: BuildPlan, minimumOS: String) throws {
             for path in program.libraries { try products.add(PrebuiltLibrary(url(path))) }
             for (number, module) in program.packageModules.enumerated() {
-                try make("Package " + module.name) { id in
+                try make("Package " + module.name) {
                     log("Package \(module.name) (\(number + 1) of \(program.packageModules.count))\n")
                     let least = Self.minimumOS(of: module, app: minimumOS, made: packageMinimums)
                     packageMinimums[module.name] = least
-                    try build(module, number: id, minimumOS: least, url: url, scratch: scratch, products: &products, log: tidy)
+                    try Self.timed(log) { try build(module, minimumOS: least, url: url, scratch: scratch, products: &products, log: tidy) }
                 }
             }
             for (number, framework) in program.frameworks.enumerated() {
-                try make("Framework " + framework.target) { id in
+                try make("Framework " + framework.target) {
                     log("Framework \(framework.target) (\(number + 1) of \(program.frameworks.count))\n")
                     try compile(framework, isFramework: true, intentCode: intentCode, minimumOS: minimumOS, importedFolder: importedFolder,
-                                scratch: scratch.appendingPathComponent("Framework \(id)"), modules: modules, products: &products, log: log, tidy: tidy)
+                                scratch: scratch.appendingPathComponent("Framework " + framework.target.replacingOccurrences(of: "/", with: "-")), modules: modules, products: &products, log: log, tidy: tidy)
                 }
             }
         }
@@ -158,13 +170,26 @@ public struct ProjectBuilder {
         embedded = try completed(embedded, for: [program] + extensions.sorted { $0.key < $1.key }.map(\.value), log: log)
         log("Packaging\n")
         if ownCompiler != nil, OwnCompiler.isNeeded(by: plan) { log("Copying this PocketBuild's compiler into the new version\n") }
-        for skipped in try IPAPackager.package(plan, importedFolder: importedFolder, executable: program,
-                                                  frameworks: embedded, extensions: extensions, intents: intents,
-                                                  compiler: ownCompiler, to: output) {
+        let skipped = try Self.timed(log) {
+            try IPAPackager.package(plan, importedFolder: importedFolder, executable: program, frameworks: embedded, extensions: extensions, intents: intents,
+                                    compiler: ownCompiler, to: output)
+        }
+        for skipped in skipped {
             log("  Left out: \(skipped)\n")
         }
         if !leftOut.isEmpty { log("The app was built WITHOUT \(leftOut.joined(separator: ", ")). See above for why.\n") }
+        if memory.reused > 0 { log("Reused \(memory.reused) \(memory.reused == 1 ? "part" : "parts") from earlier, because nothing changed there\n") }
         log(String(format: "Done in %.1f seconds\n", Date().timeIntervalSince(start)))
+    }
+
+    /// Says how long something took, if that was long enough to notice.
+    private static func timed<Result>(_ log: (String) -> Void, _ work: () throws -> Result) rethrows -> Result {
+        let start = Date()
+        defer {
+            let time = Date().timeIntervalSince(start)
+            if time >= 1 { log(String(format: "  Took %.1f seconds\n", time)) }
+        }
+        return try work()
     }
 
     /// Joins everything that was compiled for the app or an extension into a program.
@@ -183,7 +208,7 @@ public struct ProjectBuilder {
             arguments += ["-e", "_NSExtensionMain", "-framework", "Foundation", "-dead_strip_dylibs"]
             if products.hasMain { arguments += ["-u", "_main"] }
         }
-        guard engine.link(arguments, log: tidy) else { throw ImportError("The program couldn't be linked") }
+        guard Self.timed(log, { engine.link(arguments, log: tidy) }) else { throw ImportError("The program couldn't be linked") }
     }
 
     /// Compiles the app's own code, or one of the project's frameworks.
@@ -211,7 +236,8 @@ public struct ProjectBuilder {
         let defines = Self.words(settings["GCC_PREPROCESSOR_DEFINITIONS"] ?? "").map { "-D" + $0 } + flags.arguments
         // Without these, C++ files get the ones for C.
         let plusFlags = settings["OTHER_CPLUSPLUSFLAGS"].map { Self.clangFlags(Self.words($0).filter { $0 != "$(OTHER_CFLAGS)" }) }
-        let moduleName = plan.moduleName
+        let moduleName = plan.moduleName, soFar = products
+        func context() -> [String] { memory?.context(for: importedFolder, with: soFar) ?? [] }
 
         // A framework's public headers are found as <Name/Header.h>, and describe its Objective-C code to Swift.
         let publicFolder = modules.appendingPathComponent(moduleName)
@@ -238,11 +264,11 @@ public struct ProjectBuilder {
 
         // Swift goes first, because Objective-C can use a header that describes the Swift code.
         if !plan.swiftFiles.isEmpty {
-            log("Compiling \(plan.swiftFiles.count) Swift \(plan.swiftFiles.count == 1 ? "file" : "files")\n")
             let object = scratch.appendingPathComponent("swift.o").path
             let sources = try swiftSources(plan, importedFolder: importedFolder, scratch: scratch, code: intentCode)
-            var extra = products.swiftArguments
+            var extra = products.swiftArguments, outputs: [String] = []
             if isFramework {
+                outputs.append(modules.appendingPathComponent(moduleName + ".swiftmodule").path)
                 extra += ["-emit-module-path", modules.appendingPathComponent(moduleName + ".swiftmodule").path]
                 if !plan.publicHeaders.isEmpty { extra.append("-import-underlying-module") }
             }
@@ -259,7 +285,8 @@ public struct ProjectBuilder {
                 let headers = isFramework ? publicFolder : scratch.appendingPathComponent("Headers")
                 try files.createDirectory(at: headers, withIntermediateDirectories: true)
                 let name = settings["SWIFT_OBJC_INTERFACE_HEADER_NAME"] ?? "\(moduleName)-Swift.h"
-                extra += ["-emit-objc-header-path", headers.appendingPathComponent(URL(fileURLWithPath: name).lastPathComponent).path]
+                outputs.append(headers.appendingPathComponent(URL(fileURLWithPath: name).lastPathComponent).path)
+                extra += ["-emit-objc-header-path", outputs[outputs.count - 1]]
                 search += ["-I", headers.path]
             }
             if plan.isExtension { extra.append("-application-extension") }
@@ -270,7 +297,13 @@ public struct ProjectBuilder {
             }
             let arguments = swiftArguments(module: moduleName, language: Self.languageMode(plan.swiftVersion),
                                            files: sources, minimumOS: minimumOS, object: object, extra: extra)
-            guard engine.swift(arguments, log: tidy) else { throw ImportError(isFramework ? "The framework \(plan.target) didn't compile" : "The Swift code didn't compile") }
+            let result = Self.timed(log) {
+                compileSwift(arguments, sources: sources, context: products.fingerprints + context(), outputs: outputs, object: object, willCompile: {
+                    log("Compiling \(plan.swiftFiles.count) Swift \(plan.swiftFiles.count == 1 ? "file" : "files")\n")
+                }, log: tidy)
+            }
+            products.fingerprints.append(result.key)
+            guard result.worked else { throw ImportError(isFramework ? "The framework \(plan.target) didn't compile" : "The Swift code didn't compile") }
             products.objects.append(object)
             if let peak = Self.peakMemory() { log("  Most memory used so far: \(peak >> 20) MB\n") }
         }
@@ -304,8 +337,9 @@ public struct ProjectBuilder {
             search += ["-include", prefix.hasPrefix("/") ? prefix : root.appendingPathComponent(prefix).path]
         }
         if plan.isExtension { search.append("-fapplication-extension") }
+        // The header that describes the Swift code is there now.
+        let headers = plan.clangFiles.isEmpty ? [] : context()
         for (number, file) in plan.clangFiles.enumerated() {
-            log("Compiling \(url(file).lastPathComponent) (\(number + 1) of \(plan.clangFiles.count))\n")
             // Files in different folders can share a name.
             let object = scratch.appendingPathComponent("\(number).o").path
             let own = Self.clangFlags((plan.fileFlags[file] ?? []).flatMap(Self.words))
@@ -316,7 +350,8 @@ public struct ProjectBuilder {
             // Lets code that counts references itself have weak ones. Automatic counting always has them.
             if !arc, settings["CLANG_ENABLE_OBJC_WEAK"] == "YES" { language.append("-fobjc-weak") }
             guard compile(url(file), minimumOS: minimumOS, object: object, arc: arc,
-                          extra: search + language + defines + (isCPlusPlus ? plusFlags?.arguments ?? [] : []) + own.arguments, log: tidy) else { throw ImportError("\(url(file).lastPathComponent) didn't compile") }
+                          extra: search + language + defines + (isCPlusPlus ? plusFlags?.arguments ?? [] : []) + own.arguments, context: headers,
+                          willCompile: { log("Compiling \(url(file).lastPathComponent) (\(number + 1) of \(plan.clangFiles.count))\n") }, log: tidy) else { throw ImportError("\(url(file).lastPathComponent) didn't compile") }
             products.objects.append(object)
             products.hasCPlusPlus = products.hasCPlusPlus || Self.isCPlusPlus(url(file))
         }
