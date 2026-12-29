@@ -401,6 +401,42 @@ final class ImporterTests: XCTestCase {
         XCTAssertEqual(odd.unsupported, ["holodeck"])
     }
 
+    func testDataModels() throws {
+        let example = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Examples/DataApp").standardizedFileURL
+        let plan = try XCTUnwrap(ProjectImporter.plans(for: example.appendingPathComponent("DataApp.xcodeproj"), importedFolder: example).first)
+        XCTAssertNil(plan.worst)
+        XCTAssertEqual(plan.resources, ["DataApp/Notes.xcdatamodeld"])
+
+        let model = try DataModel(example.appendingPathComponent(plan.resources[0]))
+        XCTAssertEqual(model.versions.map(\.name), ["Notes 2", "Notes"])
+        XCTAssertEqual(model.current, "Notes 2")
+        XCTAssertEqual(model.versions[0].entities.map { $0.fullClassName(module: "App") }, ["Entry", "App.Folder", "Note", "Step"])
+
+        let made = Dictionary(uniqueKeysWithValues: model.swiftSources().map { ($0.name, $0.text) })
+        XCTAssertEqual(made.keys.sorted(), ["Entry+CoreDataClass.swift", "Entry+CoreDataProperties.swift", "Folder+CoreDataProperties.swift",
+                                            "Note+CoreDataClass.swift", "Note+CoreDataProperties.swift"])
+        XCTAssertTrue(made["Note+CoreDataClass.swift"]!.contains("@objc(Note)\npublic class Note: Entry {"))
+        for line in ["var folder: Folder?", "var tags: [String]?", "var priority: Int16", "var steps: NSOrderedSet?", "func insertIntoSteps(_ value: Step, at idx: Int)"] {
+            XCTAssertTrue(made["Note+CoreDataProperties.swift"]!.contains("@NSManaged public \(line)\n"), line)
+        }
+        XCTAssertTrue(made["Folder+CoreDataProperties.swift"]!.contains("@objc(addNotesObject:)"))
+    }
+
+    func testDataModelProblemsAreExplained() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), model = folder.appendingPathComponent("A.xcdatamodel")
+        try FileManager.default.createDirectory(at: model, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func problem(_ contents: String?) throws -> String {
+            if let contents { try Data(contents.utf8).write(to: model.appendingPathComponent("contents")) }
+            do { _ = try DataModel(model); return "" } catch { return "\(error)" }
+        }
+        XCTAssertTrue(try problem(nil).contains("old format"))
+        XCTAssertNotEqual(try problem("<model><entity"), "")
+        XCTAssertTrue(try problem("<model><entity name='B'><attribute name='c' attributeType='Composite'/></entity></model>").contains("Composite"))
+        XCTAssertTrue(try problem("<model><entity name='B'><relationship name='c' destinationEntity='D'/></entity></model>").contains("links B to D"))
+        XCTAssertEqual(try problem("<model><entity name='B'/></model>"), "")
+    }
+
     func testColorsForUIKit() throws {
         let color = folder.appendingPathComponent("A.xcassets/Brand Blue.colorset")
         try FileManager.default.createDirectory(at: color, withIntermediateDirectories: true)

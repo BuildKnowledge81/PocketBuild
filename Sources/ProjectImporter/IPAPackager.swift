@@ -4,7 +4,7 @@ import Foundation
 public enum IPAPackager {
     /// Files that must be converted before an iPhone can read them.
     private static let needsConversion: Set<String> = [
-        "icon", "xcdatamodeld", "xcdatamodel",
+        "icon",
         "metal", "mlmodel", "mlpackage", "atlas", "intentdefinition",
     ]
 
@@ -43,6 +43,15 @@ public enum IPAPackager {
             if file.pathExtension == "xcstrings" {
                 let table = file.deletingPathExtension().lastPathComponent
                 for converted in try StringCatalog.convert(Data(contentsOf: file), table: table) { try add(folder + converted.path, converted.data) }
+                return
+            }
+            if ["xcdatamodeld", "xcdatamodel"].contains(file.pathExtension.lowercased()) {
+                #if canImport(CoreData)
+                let owner = plan.frameworks.first { $0.resources.contains(resource) } ?? plan
+                for part in try DataModel(file).compiled(module: module ?? owner.moduleName) { try add(folder + part.path, part.data) }
+                #else
+                skipped.append(resource)
+                #endif
                 return
             }
             // Resources go at the top level, except translations, which keep their language folder.

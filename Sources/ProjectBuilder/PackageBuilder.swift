@@ -87,6 +87,11 @@ extension ProjectBuilder {
                 try Data(Self.bundleSource(module.bundle).utf8).write(to: file)
                 sources.append(file.path)
             }
+            for source in try BuildPlan.dataModelSources(module.resources.map { url($0).path }, importedFolder: folder) {
+                let file = folder.appendingPathComponent(source.name)
+                try Data(source.text.utf8).write(to: file)
+                sources.append(file.path)
+            }
             let options = module.options, object = folder.appendingPathComponent("module.o").path
             var extra = products.swiftArguments + [
                 "-emit-module-path", modules.appendingPathComponent(module.name + ".swiftmodule").path,

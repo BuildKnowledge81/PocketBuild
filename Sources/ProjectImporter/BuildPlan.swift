@@ -97,6 +97,12 @@ public struct BuildPlan: Codable {
             || frameworks.contains { $0.usesUIKit }
     }
 
+    /// The Swift classes that Xcode makes from data models.
+    public static func dataModelSources(_ resources: [String], importedFolder: URL) throws -> [(name: String, text: String)] {
+        try resources.filter { $0.hasSuffix(".xcdatamodeld") || $0.hasSuffix(".xcdatamodel") }
+            .flatMap { try DataModel(importedFolder.file($0)).swiftSources() }
+    }
+
     /// Converts a storyboard or xib.
     /// - Parameter module: the module of the classes in it, when that isn't the app itself.
     func interface(_ path: String, importedFolder: URL, module: String? = nil, colors: [String: [Double]] = [:]) throws -> CompiledInterface {
@@ -242,6 +248,15 @@ public enum ProjectImporter {
 
         plan.resources.removeAll(where: launchScreens.contains)
 
+        var badModels: [String] = [], modelProblems: [String] = []
+        for path in ["xcdatamodeld", "xcdatamodel"].flatMap({ byType[$0] ?? [] }) {
+            do {
+                let model = try DataModel(importedFolder.file(path))
+                modelProblems += model.unsupported
+                if model.makesObjectiveC { badModels.append("\(model.name) needs Objective-C classes made for it") }
+            } catch { badModels.append("\(error)") }
+        }
+
         if usesShaders, let shaders = byType.removeValue(forKey: "metal") {
             plan.shaders = shaders
             plan.resources.removeAll(where: shaders.contains)
@@ -255,7 +270,6 @@ public enum ProjectImporter {
             add(.blocked, "No code found", "This app has no Swift or Objective-C files to compile.")
         }
         for (types, title, why) in [
-            (["xcdatamodeld", "xcdatamodel"], "Core Data models", "need Apple's momc, which only runs on a Mac"),
             (["metal"], "Metal shaders", "need Apple's Metal compiler"),
             (["mlmodel", "mlpackage"], "Core ML models", "need Apple's coremlc, which only runs on a Mac"),
             (["intentdefinition"], "Siri intent files", "need Apple's intent compiler"),
@@ -263,6 +277,8 @@ public enum ProjectImporter {
             let files = types.flatMap { byType[$0] ?? [] }
             if !files.isEmpty { add(.blocked, title, "\(list(files)): these \(why).") }
         }
+        if !badModels.isEmpty { add(.blocked, "Core Data models", "Some can't be converted: \(list(badModels)).") }
+        if !modelProblems.isEmpty { add(.risky, "Core Data models", "Some parts will be left out: \(list(Set(modelProblems).sorted())).") }
         if !unreadable.isEmpty { add(.blocked, "Storyboards", "Some can't be converted: \(list(unreadable)).") }
         if !interfaceProblems.isEmpty {
             add(.risky, "Storyboards", "Some parts will be missing or look different: \(list(Set(interfaceProblems).sorted())).")
@@ -353,4 +369,9 @@ public enum ProjectImporter {
         }
         return plan
     }
+}
+
+extension URL {
+    /// A file in this folder, unless the path is already a full one.
+    func file(_ path: String) -> URL { path.hasPrefix("/") ? URL(fileURLWithPath: path) : appendingPathComponent(path) }
 }

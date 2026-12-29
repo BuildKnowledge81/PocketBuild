@@ -238,6 +238,11 @@ public struct ProjectBuilder {
             } else { result.append(file.path) }
         }
         if !plan.shaders.isEmpty { result.append(try save(Shaders.swiftSource, as: "PocketBuildShaders.swift")) }
+        // An app's list includes its frameworks' models, but each class belongs to one module.
+        let shared = Set(plan.frameworks.flatMap(\.resources))
+        for file in try BuildPlan.dataModelSources(plan.resources.filter { !shared.contains($0) }, importedFolder: importedFolder) {
+            result.append(try save(file.text, as: "DataModels/\(file.name)"))
+        }
         let assets = try plan.assets(importedFolder: importedFolder, includingIcon: false)
         if assets.needsSwiftSource {
             // Xcode adds these names to new projects only, so older ones may have their own.

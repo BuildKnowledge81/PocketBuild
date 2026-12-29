@@ -209,7 +209,7 @@ struct PackageResolver {
                 let isCopy = copies.contains(url.path)
                 // The files in a processed folder are placed one by one, but some folders are really a single item.
                 if isCopy || ["xcassets", "xcstrings"].contains(ext)
-                    || matches(url, resources) && (type == .typeRegular || ["bundle", "xcdatamodeld", "scnassets"].contains(ext)) {
+                    || matches(url, resources) && (type == .typeRegular || ["bundle", "xcdatamodeld", "xcdatamodel", "scnassets"].contains(ext)) {
                     module.resources.append(path)
                 } else if type == .typeDirectory {
                     pending.append(url)
