@@ -331,9 +331,12 @@ public enum ProjectImporter {
         }
 
         let settings = project.settings(for: target)
+        // Swift is part of iOS since 12.2. Apps for older versions need their own copy of it, and other files from Xcode.
+        let wanted = settings["IPHONEOS_DEPLOYMENT_TARGET"] ?? "", oldestOS = "12.2"
+        let isTooOld = wanted.compare(oldestOS, options: .numeric) == .orderedAscending
         var plan = BuildPlan(project: project.name, target: target.name,
                              bundleID: settings["PRODUCT_BUNDLE_IDENTIFIER"] ?? "",
-                             minimumOS: settings["IPHONEOS_DEPLOYMENT_TARGET"] ?? "",
+                             minimumOS: wanted.isEmpty || !isTooOld ? wanted : oldestOS,
                              swiftVersion: settings["SWIFT_VERSION"] ?? "5.0")
         plan.settings = settings
         plan.extensionFolder = target.extensionFolder
@@ -342,6 +345,7 @@ public enum ProjectImporter {
         func add(_ level: Issue.Level, _ title: String, _ detail: String) {
             plan.issues.append(Issue(level: level, title: title, detail: detail))
         }
+        if !wanted.isEmpty, isTooOld { add(.note, "Old iOS version", "The project is for iOS \(wanted) and later. It's built for iOS \(oldestOS) and later instead, the first version with Swift in it.") }
         func list(_ names: [String], limit: Int = 5) -> String {
             let shown = names.prefix(limit).joined(separator: ", ")
             return names.count > limit ? "\(shown) and \(names.count - limit) more" : shown

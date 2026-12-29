@@ -282,7 +282,11 @@ final class BuilderTests: XCTestCase {
         let project = folder.appendingPathComponent("Hello/HelloSwift.xcodeproj/project.pbxproj"), code = folder.appendingPathComponent("Hello/HelloSwift/Message.swift")
         try Data(String(contentsOf: project, encoding: .utf8).replacingOccurrences(of: "SWIFT_VERSION = 5.0;",
             with: #"SWIFT_VERSION = 5.0; SWIFT_OBJC_BRIDGING_HEADER = Ghost.h; LIBRARY_SEARCH_PATHS = "$(SRCROOT)/build";"#)
-            .replacingOccurrences(of: "-framework UIKit -framework", with: "-lghost -framework UIKit -framework").utf8).write(to: project)
+            .replacingOccurrences(of: "-framework UIKit -framework", with: "-lghost -framework UIKit -framework")
+            // Also a project for an iOS from before Swift was part of it.
+            .replacingOccurrences(of: "IPHONEOS_DEPLOYMENT_TARGET = 17.0", with: "IPHONEOS_DEPLOYMENT_TARGET = 11.4").utf8).write(to: project)
+        XCTAssertEqual(try plan().minimumOS, "12.2")
+        XCTAssertTrue(try plan().issues.contains { $0.level == .note && $0.detail.contains("iOS 11.4") })
         let old = try String(contentsOf: code, encoding: .utf8)
         try Data((old + "\npublic func usesGhost() -> Bool { GhostStop(); return GhostText(\"a\") == nil }\n").utf8).write(to: code)
         var builder = ProjectBuilder(engine: try BuildEngine(library: URL(fileURLWithPath: engine)), sdk: sdk,
