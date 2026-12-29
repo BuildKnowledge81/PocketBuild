@@ -112,9 +112,11 @@ private final class PutBack: SyntaxRewriter {
     private let ranges: [ExprSyntax]
     init(_ ranges: [ExprSyntax]) { self.ranges = ranges; super.init() }
 
-    override func visit(_ node: DeclReferenceExprSyntax) -> ExprSyntax {
-        let prefix = "pocketBuildRange", name = node.baseName.text
-        guard name.hasPrefix(prefix), let index = Int(name.dropFirst(prefix.count)), ranges.indices.contains(index) else { return ExprSyntax(node) }
+    /// TipKit wants the range itself, where the arguments of other functions are inside `build_Arg(…)`.
+    override func visit(_ node: FunctionCallExprSyntax) -> ExprSyntax {
+        let prefix = "pocketBuildRange"
+        guard node.arguments.count == 1, let name = node.arguments.first?.expression.as(DeclReferenceExprSyntax.self)?.baseName.text,
+              name.hasPrefix(prefix), let index = Int(name.dropFirst(prefix.count)), ranges.indices.contains(index) else { return super.visit(node) }
         return ranges[index]
     }
 }

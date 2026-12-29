@@ -404,6 +404,12 @@ final class ImporterTests: XCTestCase {
         let colors = try MachineModel(example.appendingPathComponent("ModelApp/MainColor.mlpackage"))
         XCTAssertEqual(colors.inputs, [.init(name: "image", kind: .image(width: 32, height: 32, pixels: "kCVPixelFormatType_32ARGB"), isOptional: false)])
         XCTAssertEqual(colors.outputs.map(\.kind), [.string, .dictionary(key: "String")])
+        let copy = folder.appendingPathComponent("Copy.mlpackage"), weights = copy.appendingPathComponent("Data/com.apple.CoreML/weights")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: example.appendingPathComponent("ModelApp/MainColor.mlpackage"), to: copy)
+        try FileManager.default.removeItem(at: weights)
+        MachineModel.restoreEmptyFolders(in: copy)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: weights.path), [])
         XCTAssertEqual(MachineModel.identifier("2 fast-model"), "_2_fast_model")
         XCTAssertThrowsError(try MachineModel(example.appendingPathComponent("make-models.py")))
 

@@ -12,6 +12,10 @@ ct.models.utils.save_spec(b.spec, out + "/Prices.mlmodel")
 # Which color a picture has the most of: average of every channel, then a class label.
 @mb.program(input_specs=[mb.TensorSpec(shape=(1, 3, 32, 32))], opset_version=ct.target.iOS16)
 def color(image):
+    # The middle counts more. Larger lists of numbers like this one are kept in a file of their own.
+    line = 1 - np.abs(np.linspace(-0.5, 0.5, 32))
+    weights = np.outer(line, line) / np.outer(line, line).mean()
+    image = mb.mul(x=image, y=np.tile(weights, (1, 3, 1, 1)).astype(np.float32))
     mean = mb.reduce_mean(x=image, axes=[2, 3], keep_dims=False)
     return mb.softmax(x=mb.mul(x=mean, y=10.0), axis=-1, name="scores")
 m = ct.convert(color, convert_to="mlprogram", minimum_deployment_target=ct.target.iOS16,

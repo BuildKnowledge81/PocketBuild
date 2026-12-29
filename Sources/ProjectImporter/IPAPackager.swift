@@ -100,6 +100,7 @@ public enum IPAPackager {
                 return
             }
             if MachineModel.types.contains(file.pathExtension.lowercased()), !copied.contains(resource) {
+                MachineModel.restoreEmptyFolders(in: file)
                 let compiled: URL?
                 do { compiled = try models.compile(file) } catch {
                     throw ImportError("iOS can't use the Core ML model \(file.lastPathComponent): \(error.localizedDescription)")

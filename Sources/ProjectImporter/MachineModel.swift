@@ -53,6 +53,19 @@ public struct MachineModel {
         name = Self.identifier(self.file)
     }
 
+    /// Zips and Git often leave out empty folders, but iOS refuses a model if one that it lists isn't there.
+    static func restoreEmptyFolders(in file: URL) {
+        guard file.pathExtension.lowercased() == "mlpackage", let data = try? Data(contentsOf: file.appendingPathComponent("Manifest.json")),
+              let manifest = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let items = manifest["itemInfoEntries"] as? [String: Any] else { return }
+        for path in items.values.compactMap({ ($0 as? [String: Any])?["path"] as? String }) {
+            let item = file.appendingPathComponent("Data").appendingPathComponent(path)
+            // Files have an ending. One that's missing is a real problem.
+            guard item.pathExtension.isEmpty, !path.split(separator: "/").contains(".."), !FileManager.default.fileExists(atPath: item.path) else { continue }
+            try? FileManager.default.createDirectory(at: item, withIntermediateDirectories: true)
+        }
+    }
+
     /// A name as Swift allows it.
     static func identifier(_ text: String) -> String {
         let name = String(text.map { $0.isLetter || $0.isNumber || $0 == "_" ? $0 : "_" })

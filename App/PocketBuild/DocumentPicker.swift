@@ -10,13 +10,14 @@ struct DocumentPicker: UIViewControllerRepresentable {
     }
 
     let kind: Kind
-    let onPick: (URL) -> Void
+    let onPick: ([URL]) -> Void
 
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
         // Any file can be chosen, because some apps save zips without saying what they are. Folders can't be copied.
         let picker = kind == .zip
             ? UIDocumentPickerViewController(forOpeningContentTypes: [.zip, .archive, .data], asCopy: true)
             : UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
+        picker.allowsMultipleSelection = true
         picker.delegate = context.coordinator
         return picker
     }
@@ -25,10 +26,10 @@ struct DocumentPicker: UIViewControllerRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(onPick: onPick) }
 
     final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        private let onPick: (URL) -> Void
-        init(onPick: @escaping (URL) -> Void) { self.onPick = onPick }
+        private let onPick: ([URL]) -> Void
+        init(onPick: @escaping ([URL]) -> Void) { self.onPick = onPick }
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-            if let url = urls.first { onPick(url) }
+            if !urls.isEmpty { onPick(urls) }
         }
     }
 }

@@ -15,6 +15,9 @@ final class ProjectLibrary: ObservableObject {
     /// Zips put in PocketBuild's folder with the Files app, waiting to be imported.
     @Published private(set) var waitingZips: [URL] = []
     @Published private(set) var isImporting = false
+    /// Which one is being imported, if there are several.
+    @Published private(set) var importProgress = ""
+    private var queue: [URL] = []
 
     nonisolated static var root: URL {
         URL.documentsDirectory.appendingPathComponent("Projects", isDirectory: true)
@@ -45,15 +48,35 @@ final class ProjectLibrary: ObservableObject {
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
     }
 
-    func delete(_ project: SavedProject) throws {
-        try FileManager.default.removeItem(at: project.folder)
-        reload()
+    func delete(_ projects: [SavedProject]) throws {
+        defer { reload() }
+        for project in projects { try FileManager.default.removeItem(at: project.folder) }
+    }
+
+    /// Imports zips or folders one after another, because each can need a lot of memory. One that fails doesn't stop the others.
+    /// - Returns: what went wrong, for each that failed.
+    func add(_ sources: [URL]) async -> [String] {
+        queue += sources
+        // Other apps can share several files at once, and each of those arrives by itself.
+        guard !isImporting else { return [] }
+        isImporting = true
+        defer { isImporting = false; importProgress = ""; reload() }
+        var problems: [String] = [], done = 0
+        while !queue.isEmpty {
+            let source = queue.removeFirst(), total = done + queue.count + 1
+            importProgress = total > 1 ? "\(done + 1) of \(total)" : ""
+            do { try await add(source) } catch {
+                let reason = (error as? ImportError).map { "\($0)" } ?? error.localizedDescription
+                problems.append(total > 1 ? "\(source.lastPathComponent): \(reason)" : reason)
+            }
+            done += 1
+            reload()
+        }
+        return problems
     }
 
     /// Copies in a zip or folder. A zip can also hold Apple's SDK. Nothing is kept if it has no Xcode project.
-    func add(_ source: URL) async throws {
-        isImporting = true
-        defer { isImporting = false; reload() }
+    private func add(_ source: URL) async throws {
         try await Task.detached(priority: .userInitiated) {
             let allowed = source.startAccessingSecurityScopedResource()
             defer { if allowed { source.stopAccessingSecurityScopedResource() } }
