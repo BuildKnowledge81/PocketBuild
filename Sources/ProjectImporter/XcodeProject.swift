@@ -207,6 +207,8 @@ public struct XcodeProject {
         let location: String
         let isLocal: Bool
         var requirement: PackageRequirement = .any
+        /// The optional features to use, if the project chooses them.
+        var traits: [String]?
     }
 
     private static func requirement(_ r: Object) -> PackageRequirement {
@@ -227,10 +229,10 @@ public struct XcodeProject {
             if let url = ref["repositoryURL"]?.string {
                 let last = url.split(separator: "/").last.map(String.init) ?? url
                 return PackageReference(name: last.hasSuffix(".git") ? String(last.dropLast(4)) : last, location: url, isLocal: false,
-                                        requirement: Self.requirement(ref["requirement"]?.dict ?? [:]))
+                                        requirement: Self.requirement(ref["requirement"]?.dict ?? [:]), traits: ref["traits"]?.strings)
             }
             let path = ref["relativePath"]?.string ?? ref["path"]?.string ?? ""
-            return PackageReference(name: URL(fileURLWithPath: path).lastPathComponent, location: path, isLocal: true)
+            return PackageReference(name: URL(fileURLWithPath: path).lastPathComponent, location: path, isLocal: true, traits: ref["traits"]?.strings)
         }
     }
 

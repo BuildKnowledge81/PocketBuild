@@ -371,7 +371,7 @@ public enum ProjectImporter {
         if !plan.packageProducts.isEmpty && isProgram {
             let resolved = PackageResolver(products: plan.packageProducts, sources: project.packages.filter { !$0.isLocal }.map {
                 PackageDownload(location: $0.location, requirement: $0.requirement)
-            }, importedFolder: importedFolder)
+            }, traits: Dictionary(project.packages.map { (PackageDownload(location: $0.location).identity, $0.traits ?? ["default"]) }) { $0 + $1 }, importedFolder: importedFolder)
             plan.downloads = resolved.downloads
             plan.packageModules = resolved.modules
             if !resolved.missing.isEmpty {
@@ -379,6 +379,9 @@ public enum ProjectImporter {
             }
             if !resolved.problems.isEmpty {
                 add(.blocked, "Packages that can't be built", list(resolved.problems, limit: 3) + ".")
+            }
+            if !resolved.notes.isEmpty {
+                add(.risky, "Macros from another version", "PocketBuild comes with these: \(list(resolved.notes)). The project has another version. If building fails there, update the package in Xcode.")
             }
         }
         let phases = project.phases(of: target)

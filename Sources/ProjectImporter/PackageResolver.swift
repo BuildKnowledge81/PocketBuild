@@ -27,7 +27,7 @@ public struct PackageModule: Codable, Equatable {
 
 /// Works out which modules an app needs from the packages that came with its project.
 struct PackageResolver {
-    private struct Package { let name: String; let folder: URL; let manifest: PackageManifest }
+    private struct Package { let name: String; let folder: URL; let source: String; var manifest: PackageManifest; var traits: Set<String> = ["default"] }
 
     /// In the order they need compiling.
     private(set) var modules: [PackageModule] = []
@@ -35,6 +35,8 @@ struct PackageResolver {
     private(set) var missing: [String] = []
     /// Reasons that a package in the folder can't be used.
     private(set) var problems: [String] = []
+    /// Macros that come with PocketBuild and differ from the ones in the project.
+    private(set) var notes: [String] = []
     /// What to download to find the missing products.
     private(set) var downloads: [PackageDownload] = []
 
@@ -43,22 +45,39 @@ struct PackageResolver {
     private var visited: Set<String> = []
     private var unreadable: [String] = []
 
-    /// - Parameter sources: the packages that the project itself lists.
-    init(products: [String], sources: [PackageDownload] = [], importedFolder: URL) {
+    /// - Parameters:
+    ///   - sources: the packages that the project itself lists.
+    ///   - traits: the optional features of packages that the project itself asks for, by the package's identity.
+    init(products: [String], sources: [PackageDownload] = [], traits: [String: [String]] = [:], importedFolder: URL) {
         base = importedFolder.standardizedFileURL.resolvingSymlinksInPath().path
         guard !products.isEmpty else { return }
         for folder in Self.findPackages(in: URL(fileURLWithPath: base)) {
             guard let data = try? Data(contentsOf: folder.appendingPathComponent("Package.swift")) else { continue }
             do {
-                let manifest = try PackageManifest(source: String(decoding: data, as: UTF8.self), folder: folder)
-                packages.append(Package(name: manifest.name, folder: folder, manifest: manifest))
+                let source = String(decoding: data, as: UTF8.self), manifest = try PackageManifest(source: source, folder: folder)
+                packages.append(Package(name: manifest.name, folder: folder, source: source, manifest: manifest))
             } catch {
                 unreadable.append(folder.lastPathComponent)
             }
         }
+        chooseTraits(project: traits)
         for product in products where !addProduct(product) { for source in sources { want(source) } }
         // Only matters if something the app needs could be in there.
         if !missing.isEmpty { for name in unreadable { report("\(name): its Package.swift can't be read") } }
+    }
+
+    /// Every package gets all the features that any of its users asks for. One feature can turn on others elsewhere, so this looks again.
+    private mutating func chooseTraits(project: [String: [String]]) {
+        for _ in 0..<8 {
+            var wanted = project.mapValues { Set($0) }, changed = false
+            for source in packages.flatMap(\.manifest.packages) { wanted[PackageDownload(location: source.location).identity, default: []].formUnion(source.traits) }
+            for (i, package) in packages.enumerated() {
+                let traits = wanted[package.folder.lastPathComponent.lowercased()] ?? ["default"]
+                guard traits != package.traits, let manifest = try? PackageManifest(source: package.source, folder: package.folder, traits: traits) else { continue }
+                (packages[i].traits, packages[i].manifest, changed) = (traits, manifest, true)
+            }
+            if !changed { return }
+        }
     }
 
     private static func findPackages(in folder: URL, depth: Int = 0) -> [URL] {
@@ -95,7 +114,7 @@ struct PackageResolver {
         }
         switch target.kind {
         case .target, .executableTarget: break
-        case .macro: report("\(name) is a macro, which has to run while compiling"); return
+        case .macro: addMacro(target, in: package); return
         case .plugin: report("\(name) is a build plugin, which has to run while compiling"); return
         case .binaryTarget: addLibrary(target, in: package); return
         case .systemLibrary: addSystemLibrary(target, in: package); return
@@ -133,6 +152,18 @@ struct PackageResolver {
         if !module.swiftFiles.isEmpty && !module.clangFiles.isEmpty { report("\(package.name): \(name) mixes Swift with other languages") }
         if module.swiftFiles.isEmpty && module.clangFiles.isEmpty && module.headers == nil { report("\(package.name): \(name) has no code in it") }
         modules.append(module)
+    }
+
+    private mutating func addMacro(_ target: PackageManifest.Target, in package: Package) {
+        guard let macros = PackageMacros.ready[target.name] else {
+            report("\(package.name) has macros of its own (\(target.name)). iOS can't run those, and PocketBuild doesn't come with them")
+            return
+        }
+        var code = PackageModule(name: target.name, package: package.name)
+        if let folder = sourceFolder(of: target, in: package) { collect(target, in: folder, into: &code) }
+        if !macros.match(code.swiftFiles.map { URL(fileURLWithPath: base).appendingPathComponent($0) }) {
+            notes.append("\(target.name) is from version \(macros.version) of \(package.name)")
+        }
     }
 
     /// A description of a library that comes with iOS, such as SQLite.
@@ -187,10 +218,15 @@ struct PackageResolver {
 
     private func moduleNames(for dependency: PackageManifest.Dependency, in package: Package) -> [String] {
         if dependency.package == nil, package.manifest.targets.contains(where: { $0.name == dependency.name }) {
-            return [Self.moduleName(dependency.name)]
+            return Self.modules([dependency.name], in: package)
         }
-        let owner = packages.first { $0.manifest.products[dependency.name] != nil }
-        return (owner?.manifest.products[dependency.name] ?? []).map(Self.moduleName)
+        guard let owner = packages.first(where: { $0.manifest.products[dependency.name] != nil }) else { return [] }
+        return Self.modules(owner.manifest.products[dependency.name] ?? [], in: owner)
+    }
+
+    /// Macros run while compiling, so there's no module of them to wait for.
+    private static func modules(_ targets: [String], in package: Package) -> [String] {
+        targets.filter { name in !package.manifest.targets.contains { $0.name == name && $0.kind == .macro } }.map(moduleName)
     }
 
     private func isInside(_ url: URL, _ folder: String) -> Bool { url.path == folder || url.path.hasPrefix(folder + "/") }

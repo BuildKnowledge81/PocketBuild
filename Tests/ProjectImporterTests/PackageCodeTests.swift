@@ -133,6 +133,49 @@ final class PackageCodeTests: XCTestCase {
         XCTAssertEqual(r.modules[1].swiftFiles, ["App/DB/Sources/DB/A.swift"])
     }
 
+    /// The app, or another package, can ask for optional features of a package.
+    func testPackagesAskForFeatures() throws {
+        try write("App/Nav/Package.swift", #"""
+        let package = Package(name: "Nav", products: [.library(name: "Nav", targets: ["Nav"])], traits: ["Paths", "Dump", .default(enabledTraits: ["Dump"])],
+            dependencies: [.package(path: "../Tables", traits: [.trait(name: "Paths", condition: .when(traits: ["Paths"])), .trait(name: "Dump", condition: .when(traits: ["Off"]))])],
+            targets: [.target(name: "Nav", dependencies: [.product(name: "Tables", package: "Tables", condition: .when(traits: ["Paths"]))])])
+        """#)
+        try write("App/Tables/Package.swift", #"""
+        let package = Package(name: "Tables", products: [.library(name: "Tables", targets: ["Tables"])], traits: ["Paths", "Dump", .default(enabledTraits: ["Dump"])], targets: [.target(name: "Tables")])
+        """#)
+        try write("App/Nav/Sources/Nav/A.swift")
+        try write("App/Tables/Sources/Tables/A.swift")
+        func defines(_ traits: [String: [String]]) -> [String: [String]] {
+            Dictionary(uniqueKeysWithValues: PackageResolver(products: ["Nav"], traits: traits, importedFolder: folder).modules.map { ($0.name, $0.options.swiftDefines) })
+        }
+        XCTAssertEqual(defines([:]), ["Nav": ["Dump"]])
+        XCTAssertEqual(defines(["nav": []]), ["Nav": []])
+        XCTAssertEqual(defines(["nav": ["Paths"]]), ["Nav": ["Paths"], "Tables": ["Paths"]])
+        XCTAssertEqual(defines(["nav": ["default", "Paths", "Unknown"]]), ["Nav": ["Dump", "Paths"], "Tables": ["Paths"]])
+        XCTAssertEqual(defines(["nav": ["Paths"], "tables": ["default"]]), ["Nav": ["Paths"], "Tables": ["Dump", "Paths"]])
+    }
+
+    func testMacrosOfPackages() throws {
+        try write("App/P/Package.swift", #"""
+        let package = Package(name: "P", products: [.library(name: "Known", targets: ["Known"]), .library(name: "Own", targets: ["Own"])], dependencies: [.package(url: "https://github.com/swiftlang/swift-syntax", from: "600.0.0")], targets: [
+            .target(name: "Known", dependencies: ["PerceptionMacros"]), .target(name: "Own", dependencies: ["OwnMacros"]),
+            .macro(name: "PerceptionMacros", dependencies: [.product(name: "SwiftSyntaxMacros", package: "swift-syntax")]), .macro(name: "OwnMacros")])
+        """#)
+        for name in ["Known", "Own", "PerceptionMacros", "OwnMacros"] { try write("App/P/Sources/\(name)/A.swift") }
+        let known = PackageResolver(products: ["Known"], importedFolder: folder)
+        XCTAssertEqual(known.modules.map(\.name), ["Known"])
+        XCTAssertEqual(known.modules.first?.dependencies, [])
+        XCTAssertEqual(known.problems + known.missing, [])
+        XCTAssertEqual(known.downloads, [])
+        XCTAssertEqual(known.notes, ["PerceptionMacros is from version 2.0.12 of P"])
+        XCTAssertEqual(PackageResolver(products: ["Own"], importedFolder: folder).problems.count, 1)
+        // The code that the build script works out, for files in alphabetical order.
+        let files = ["b", "a"].map { folder.appendingPathComponent($0) }
+        try write("a", "1234")
+        try write("b", "56789")
+        XCTAssertTrue(PackageMacros(version: "1", code: 0xcbf4_3926).match(files))
+    }
+
     func testFindsRepositoriesInsidePackages() throws {
         try write("P/Package.swift", #"let package = Package(name: "P", targets: [.target(name: "web", path: ".", sources: ["web/src"], publicHeadersPath: "inc"), .testTarget(name: "T", path: "Tests")])"#)
         try write("P/.gitmodules", "[submodule \"web\"]\n\tpath = web\n\turl = https://github.com/a/web\n[submodule \"t\"]\n\tpath = Tests/data\n\turl = https://github.com/a/data\n[submodule \"x\"]\n\tpath = ../x\n\turl = https://github.com/a/x\n")

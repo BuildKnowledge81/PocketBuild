@@ -34,6 +34,8 @@ public struct PackageManifest {
         /// The oldest version allowed, or the exact version, branch or commit asked for.
         public var version: String?
         public var requirement: PackageRequirement = .any
+        /// Which optional features of the package to use. "default" stands for the ones it uses when nobody asks.
+        public var traits = ["default"]
     }
 
     public private(set) var name = ""
@@ -49,14 +51,18 @@ public struct PackageManifest {
     /// Optional features of the package that are on.
     private var traits: Set<String> = []
 
-    /// - Parameter folder: where the package is, because its code can look at its own files.
-    public init(source: String, folder: URL? = nil) throws { try self.init(source: source, folder: folder, host: ScriptHost()) }
-
-    init(source: String, folder: URL?, host: ScriptHost) throws {
-        self = try ScriptParser.withRoom { try PackageManifest(reading: source, folder: folder, host: host) }
+    /// - Parameters:
+    ///   - folder: where the package is, because its code can look at its own files.
+    ///   - traits: the optional features that its users ask for.
+    public init(source: String, folder: URL? = nil, traits: Set<String> = ["default"]) throws {
+        try self.init(source: source, folder: folder, traits: traits, host: ScriptHost())
     }
 
-    private init(reading source: String, folder: URL?, host: ScriptHost) throws {
+    init(source: String, folder: URL?, traits: Set<String> = ["default"], host: ScriptHost) throws {
+        self = try ScriptParser.withRoom { try PackageManifest(reading: source, folder: folder, wanted: traits, host: host) }
+    }
+
+    private init(reading source: String, folder: URL?, wanted: Set<String>, host: ScriptHost) throws {
         let runner = try ScriptRunner(source, folder: folder, host: host)
         guard let made = runner.packages.last else { throw ImportError("Package.swift has no Package in it" + (runner.problems.first.map { " (\($0))" } ?? "")) }
         let package = ManifestReader.arguments(made.fields)
@@ -70,17 +76,27 @@ public struct PackageManifest {
         if case .list(let modes)? = package["swiftLanguageModes"] ?? package["swiftLanguageVersions"],
            let newest = modes.compactMap(Self.languageMode).max() { language = newest }
         var features: [String: [String]] = [:]
-        for case .call(let kind, let trait) in list(package["traits"], "traits") {
+        for item in list(package["traits"], "traits") {
+            guard case .call(let kind, let trait) = item else { features[item.string ?? ""] = []; continue }
             features[kind == "default" ? "default" : trait["name"]?.string ?? ""] = strings(trait["enabledTraits"], "traits")
         }
-        var pending = features["default"] ?? []
-        while let trait = pending.popLast() { if traits.insert(trait).inserted { pending += features[trait] ?? [] } }
+        var pending = wanted.filter { features[$0] != nil }
+        while let trait = pending.popFirst() { if traits.insert(trait).inserted { pending.formUnion(features[trait] ?? []) } }
+        traits.remove("default")
         for product in list(package["products"], "products") {
             guard case .call(_, let arguments) = product, let name = arguments["name"]?.string else { continue }
             products[name] = strings(arguments["targets"], "targets of \(name)")
         }
         for item in list(package["dependencies"], "dependencies") {
-            if case .call(_, let arguments) = item, let source = Self.source(arguments) { packages.append(source) }
+            if case .call(_, let arguments) = item, var source = Self.source(arguments) {
+                if let chosen = arguments["traits"] {
+                    source.traits = list(chosen, "traits").compactMap { trait in
+                        guard case .call(_, let details) = trait else { return trait == .member("defaults") ? "default" : trait.string }
+                        return Self.applies(details["condition"], traits: traits) ? details["name"]?.string : nil
+                    }
+                }
+                packages.append(source)
+            }
         }
         for item in list(package["targets"], "targets") {
             guard case .call(let kindName, let a) = item, let kind = Target.Kind(rawValue: kindName),
