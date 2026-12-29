@@ -67,6 +67,7 @@ public struct BuildPlan: Codable {
     public var project: String
     public var target: String
     public var bundleID: String
+    /// The oldest version of iOS that this is for. If it's empty, the project leaves it to the SDK.
     public var minimumOS: String
     public var swiftVersion: String
     public var swiftFiles: [String] = []
@@ -359,7 +360,7 @@ public enum ProjectImporter {
         plan.entitlements = entitlements.map(relative)
 
         var byType: [String: [String]] = [:]
-        var imports: Set<String> = [], macros: Set<String> = [], usesShaders = false
+        var imports: Set<String> = [], macros: Set<String> = [], usesShaders = false, permissions: Set<Int> = []
         for file in project.files(of: target) where file != plist && file != entitlements {
             guard exists(file) else { missing.append(relative(file)); continue }
             let ext = file.pathExtension.lowercased(), path = relative(file)
@@ -373,8 +374,11 @@ public enum ProjectImporter {
                     usesShaders = usesShaders || text.contains("makeDefaultLibrary") && Shaders.areUsed(in: text)
                     imports.formUnion(found.imports)
                     macros.formUnion(found.macros)
+                    permissions.formUnion(found.permissions)
                 }
-            case "m", "mm", "c", "cc", "cpp", "cxx", "s": plan.clangFiles.append(path)
+            case "m", "mm", "c", "cc", "cpp", "cxx", "s":
+                plan.clangFiles.append(path)
+                if ext.hasPrefix("m"), let data = try? Data(contentsOf: file) { permissions.formUnion(SourceScanner.usedPermissions(String(decoding: data, as: UTF8.self))) }
             case "h", "hpp", "pch", "modulemap", "xcconfig", "entitlements", "docc": break
             default: plan.resources.append(path)
             }
@@ -473,6 +477,14 @@ public enum ProjectImporter {
         // Risky
         if !plan.shaders.isEmpty || plan.packageModules.contains(where: { !$0.shaders.isEmpty }) {
             add(.risky, "Metal shaders", "iOS translates these when the app starts, instead of Xcode while building. That works for most of them, so check the parts of the app with special graphics or video.")
+        }
+        // An extension uses the explanations of its app for most of these.
+        if !permissions.isEmpty, isProgram, !plan.isExtension, let info = try? IPAPackager.infoPlist(for: plan, importedFolder: importedFolder) {
+            func isThere(_ key: String) -> Bool { (info[key] as? String).map { !$0.isEmpty } ?? (info[key] != nil) }
+            let missing = SourceScanner.permissions.enumerated().filter { permissions.contains($0.offset) && !$0.element.keys.contains(where: isThere) }.map(\.element)
+            if !missing.isEmpty {
+                add(.risky, "Missing permission settings", "The app has code for \(list(missing.map(\.name), limit: 30)), but its settings don't have what iOS asks for. It may close when it uses that, also if it was built with Xcode. To fix it, add \(list(missing.map { $0.keys[0] }, limit: 30)) to the project.")
+            }
         }
         if macros.contains("#Preview") {
             add(.note, "Previews left out", "#Preview is only used inside Xcode.")

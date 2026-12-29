@@ -857,10 +857,128 @@ final class ImporterTests: XCTestCase {
         try FileManager.default.createDirectory(at: color, withIntermediateDirectories: true)
         try Data(#"{"colors":[{"idiom":"universal","color":{"components":{"red":"0","green":"0.5","blue":"1.0","alpha":"1"}}}]}"#.utf8).write(to: color.appendingPathComponent("Contents.json"))
         let assets = try AssetCatalog(catalogs: [color.deletingLastPathComponent()], icon: nil)
-        XCTAssertTrue(assets.colorLookupSource().contains(#"{ "Brand\040Blue", { 0.0, 0.5, 1.0, 1.0 }, { 0.0, 0.5, 1.0, 1.0 }, 0 },"#), assets.colorLookupSource())
+        XCTAssertTrue(assets.colorLookupSource().contains(#"{ "Brand\040Blue", { 0.0, 0.5, 1.0, 1.0 }, { 0.0, 0.5, 1.0, 1.0 }, 0, 0, 0 },"#), assets.colorLookupSource())
         XCTAssertTrue(assets.uiKitSource(extending: true).contains("nonisolated static var brandBlue: UIColor { UIColor(named: \"Brand Blue\", in: .main, compatibleWith: nil)! }"))
         XCTAssertFalse(assets.uiKitSource(extending: true, skipping: ["brandBlue"]).contains("UIColor(named"))
         XCTAssertFalse(assets.uiKitSource(extending: false).contains("UIColor(named"))
+    }
+
+    /// Since Xcode 16, a settings file can be described by a folder and its path in there.
+    func testSettingsFilesInFolders() throws {
+        func write(_ path: String, _ text: String) throws {
+            let file = folder.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: file)
+        }
+        try write("config/app/Release.xcconfig", "#include \"../All.xcconfig\"\nPRODUCT_BUNDLE_IDENTIFIER = com.example.a\n")
+        try write("config/All.xcconfig", "IPHONEOS_DEPLOYMENT_TARGET = $(RECOMMENDED_IPHONEOS_DEPLOYMENT_TARGET)\nMARKETING_VERSION = 7.4\nSWIFT_VERSION =\n")
+        try write("A.xcodeproj/project.pbxproj", """
+        // !$*UTF8*$!
+        { objects = {
+            P = { isa = PBXProject; mainGroup = G; targets = (T, ); buildConfigurationList = PL; };
+            G = { isa = PBXGroup; children = (F, ); sourceTree = "<group>"; };
+            F = { isa = PBXFileSystemSynchronizedRootGroup; path = config; sourceTree = "<group>"; };
+            T = { isa = PBXNativeTarget; name = A; productType = "com.apple.product-type.application"; buildPhases = (); buildConfigurationList = TL; };
+            PL = { isa = XCConfigurationList; buildConfigurations = (PC, ); };
+            PC = { isa = XCBuildConfiguration; name = Release; buildSettings = { }; };
+            TL = { isa = XCConfigurationList; buildConfigurations = (TC, ); };
+            TC = { isa = XCBuildConfiguration; name = Release; baseConfigurationReferenceAnchor = F; baseConfigurationReferenceRelativePath = app/Release.xcconfig;
+                buildSettings = { }; };
+        }; rootObject = P; }
+        """)
+        let project = try XcodeProject(projectFile: folder.appendingPathComponent("A.xcodeproj"))
+        let settings = project.settings(for: try XCTUnwrap(project.targets.first))
+        XCTAssertEqual(settings["PRODUCT_BUNDLE_IDENTIFIER"], "com.example.a")
+        XCTAssertEqual(settings["MARKETING_VERSION"], "7.4")
+        XCTAssertEqual(settings["IPHONEOS_DEPLOYMENT_TARGET"], "15.0")
+        XCTAssertNil(settings["SWIFT_VERSION"])
+    }
+
+    func testPermissions() throws {
+        func names(_ code: String) -> [String] { SourceScanner.usedPermissions(code).sorted().map { SourceScanner.permissions[$0].name } }
+        // A pattern with a mistake in it would never find anything.
+        for permission in SourceScanner.permissions { XCTAssertNoThrow(try NSRegularExpression(pattern: permission.use), permission.name) }
+        for (code, name) in [
+            ("engine?.inputNode.installTap(onBus: 0)", "the microphone"), ("try AVAudioRecorder(url: a)", "the microphone"), ("[[AVAudioRecorder alloc] initWithURL:a]", "the microphone"),
+            ("AVCaptureDevice.requestAccess(for: .audio) { _ in }", "the microphone"), ("AVCaptureDevice.requestAccess(for: .video)", "the camera"),
+            ("picker.sourceType = .camera", "the camera"), ("picker.sourceType = UIImagePickerControllerSourceTypeCamera;", "the camera"),
+            ("SFSpeechRecognizer.requestAuthorization { }", "speech recognition"), ("[SFSpeechRecognizer requestAuthorization:^{}]", "speech recognition"),
+            ("let a = CNContactStore()", "contacts"), ("PHPhotoLibrary.requestAuthorization(for: .readWrite)", "the photo library"),
+            ("PHPhotoLibrary.requestAuthorization(for: .addOnly)", "saving photos"), ("UIImageWriteToSavedPhotosAlbum(a, nil, nil, nil)", "saving photos"),
+            ("CBCentralManager(delegate: self, queue: nil)", "Bluetooth"), ("manager.requestWhenInUseAuthorization()", "the location"),
+            ("manager.requestAlwaysAuthorization()", "the location at any time"), ("store.requestAccess(to: .event)", "the calendar"),
+            ("store.requestFullAccessToEvents()", "the calendar"), ("store.requestWriteOnlyAccessToEvents()", "adding to the calendar"),
+            ("store.requestAccess(to: .reminder)", "reminders"), ("CMPedometer()", "motion and fitness"),
+            ("store.requestAuthorization(toShare: [], read: a)", "health data"), ("HMHomeManager()", "home devices"),
+            ("MusicAuthorization.request()", "the music library"), ("context.evaluatePolicy(.a)", "Face ID"), ("[context evaluatePolicy:a]", "Face ID"),
+            ("ATTrackingManager.requestTrackingAuthorization()", "tracking"), ("NFCNDEFReaderSession(delegate: self)", "NFC"),
+            ("INPreferences.requestSiriAuthorization { }", "Siri"), ("INFocusStatusCenter.default.requestAuthorization()", "the Focus status"),
+            ("NISession()", "nearby devices"), ("AlarmManager.shared.requestAuthorization()", "alarms"),
+            ("NWBrowser(for: a, using: b)", "finding devices on the network"), ("manager.allowsBackgroundLocationUpdates = true", "the location in the background"),
+            ("BGTaskScheduler.shared.register(forTaskWithIdentifier: a)", "tasks in the background"),
+        ] { XCTAssertEqual(names(code), [name], code) }
+        for code in ["// CNContactStore()", "\"CNContactStore()\"", "func a(_ store: CNContactStore) {}", "picker.sourceType = .photoLibrary", "MyCNContactStore()",
+                     "UNUserNotificationCenter.current().requestAuthorization(options: [])", "manager.allowsBackgroundLocationUpdates = false"] { XCTAssertEqual(names(code), [], code) }
+    }
+
+    func testColorFormats() throws {
+        let catalog = folder.appendingPathComponent("A.xcassets")
+        func write(_ path: String, _ text: String) throws {
+            let file = catalog.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: file)
+        }
+        func color(_ name: String, _ versions: [(String?, String)]) throws {
+            let list = versions.map { mode, color in
+                #"{"idiom":"universal","color":\#(color)"# + (mode.map { #","appearances":[{"appearance":"luminosity","value":"\#($0)"}]"# } ?? "") + "}"
+            }
+            try write("\(name).colorset/Contents.json", "{\"colors\":[\(list.joined(separator: ","))]}")
+        }
+        func rgb(_ r: String, _ g: String, _ b: String, _ space: String = "srgb") -> String {
+            #"{"color-space":"\#(space)","components":{"red":"\#(r)","green":"\#(g)","blue":"\#(b)","alpha":"1.000"}}"#
+        }
+        func system(_ name: String) -> String { #"{"platform":"ios","reference":"\#(name)"}"# }
+        try color("Back", [(nil, system("systemBackgroundColor"))])
+        try color("Mixed", [(nil, rgb("1.000", "0.000", "0.000")), ("dark", system("systemRedColor"))])
+        try color("Mint", [(nil, system("systemMintColor"))])
+        try color("Wide", [(nil, rgb("1.000", "0.000", "0.000", "display-p3"))])
+        try color("White", [(nil, rgb("1.000", "1.000", "1.000", "display-p3"))])
+        try color("Three", [(nil, rgb("0", "0", "0")), ("light", rgb("255", "0", "0")), ("dark", rgb("0", "0xFF", "0"))])
+        try color("separator", [(nil, rgb("0", "0", "0"))])
+        try color("Odd", [(nil, system("somethingNewColor"))])
+        try write("Empty.colorset/Contents.json", #"{"colors":[{"idiom":"universal"}]}"#)
+        try write("AccentColor.colorset/Contents.json", #"{"colors":[{"idiom":"universal"}]}"#)
+        try write("box/Contents.json", #"{"properties":{"provides-namespace":true}}"#)
+        try write("box/Words.dataset/Contents.json", #"{"data":[{"filename":"words.json","idiom":"universal"}]}"#)
+        try write("box/Words.dataset/words.json", "[1]")
+
+        let assets = try AssetCatalog(catalogs: [catalog], icon: nil)
+        XCTAssertEqual(assets.problems, ["Color Odd uses a format that isn't supported"])
+        let colors = Dictionary(uniqueKeysWithValues: assets.colors.map { ($0.name, $0) })
+        XCTAssertEqual(colors.keys.sorted(), ["Back", "Mint", "Mixed", "Three", "White", "Wide", "separator"])
+        XCTAssertEqual(colors["Back"]?.system, "systemBackground")
+        XCTAssertEqual(colors["Mixed"]?.darkSystem, "systemRed")
+        XCTAssertNil(colors["Mixed"]?.system)
+        XCTAssertNil(colors["Mint"]?.system)
+        XCTAssertNotEqual(colors["Mint"]?.light, colors["Mint"]?.dark)
+        XCTAssertEqual(colors["Three"]?.light, [1, 0, 0, 1])
+        XCTAssertEqual(colors["Three"]?.dark, [0, 1, 0, 1])
+        // The known values for the reddest red of a wide-color screen.
+        for (a, b) in Swift.zip(try XCTUnwrap(colors["Wide"]).light, [1.0930, -0.2267, -0.1501, 1.0]) { XCTAssertEqual(a, b, accuracy: 0.0005) }
+        for (a, b) in Swift.zip(try XCTUnwrap(colors["White"]).light, [1.0, 1.0, 1.0, 1.0]) { XCTAssertEqual(a, b, accuracy: 0.0001) }
+
+        let swift = assets.swiftSource(), kit = assets.uiKitSource(extending: true), c = assets.colorLookupSource()
+        XCTAssertTrue(swift.contains("\"Back\": UIColor.systemBackground,"), swift)
+        XCTAssertTrue(swift.contains(".dark ? UIColor.systemRed : UIColor(red: 1.0, green: 0.0"), swift)
+        XCTAssertTrue(c.contains("0, \"systemBackgroundColor\", 0 },"), c)
+        XCTAssertTrue(c.contains("1, 0, \"systemRedColor\" },"), c)
+        // UIKit has a separator of its own.
+        XCTAssertTrue(kit.contains("static var separator: ColorResource"))
+        XCTAssertFalse(kit.contains("static var separator: UIColor"))
+        XCTAssertFalse(swift.contains("static var separator: UIColor"))
+        for source in [swift, kit] { XCTAssertEqual(source.components(separatedBy: "final class NSDataAsset").count, 2) }
+        XCTAssertEqual(assets.files.map(\.path), ["PocketBuildData/box/Words"])
+        XCTAssertEqual(assets.files.first?.data, Data("[1]".utf8))
     }
 
     func testAssetSymbolNames() {

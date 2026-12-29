@@ -35,7 +35,7 @@ struct ProjectView: View {
                 }
                 Section("App") {
                     LabeledContent("Bundle ID", value: plan.bundleID)
-                    LabeledContent("Needs iOS", value: plan.minimumOS)
+                    LabeledContent("Needs iOS", value: plan.minimumOS.isEmpty ? "Same as the SDK" : plan.minimumOS)
                     LabeledContent("Swift files", value: "\(plan.swiftFiles.count)")
                     LabeledContent("Resources", value: "\(plan.resources.count)")
                 }

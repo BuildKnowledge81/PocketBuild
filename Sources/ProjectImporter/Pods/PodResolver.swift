@@ -146,7 +146,7 @@ struct PodResolver {
             return nil
         }
         guard let spec = try? Podspec(data, isRuby: false) else { report("\(name): its description can't be read"); return nil }
-        if !isLocked, let needed = spec.minimumOS, PodVersion(needed) > PodVersion(minimumOS.isEmpty ? "15.0" : minimumOS) {
+        if !isLocked, let needed = spec.minimumOS, PodVersion(needed) > PodVersion(minimumOS.isEmpty ? "999" : minimumOS) {
             tooNew[name, default: []].insert(version)
             return published(name)
         }

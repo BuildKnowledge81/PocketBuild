@@ -265,6 +265,20 @@ final class BuilderTests: XCTestCase {
         XCTAssertNotNil(program.range(of: Data("@executable_path/Frameworks\0".utf8)))
     }
 
+    func testProjectsWithoutMinimumOS() {
+        var plan = BuildPlan(project: "A", target: "A", bundleID: "a", minimumOS: "", swiftVersion: "6.0"), part = plan
+        part.minimumOS = "17.0"
+        plan.extensions = [part, plan]
+        func versions(_ sdk: String?, _ phone: String?) -> [String] {
+            let result = ProjectBuilder.settingMinimumOS(of: plan, sdk: sdk, phone: phone)
+            return [result.minimumOS] + result.extensions.map(\.minimumOS)
+        }
+        XCTAssertEqual(versions("26.5", "27.3"), ["26.5", "17.0", "26.5"])
+        XCTAssertEqual(versions("26.5", "26.4"), ["26.4", "17.0", "26.4"])
+        XCTAssertEqual(versions(nil, nil), ["15.0", "17.0", "15.0"])
+        XCTAssertEqual(ProjectBuilder.settingMinimumOS(of: part, sdk: "26.5", phone: "27.3").minimumOS, "17.0")
+    }
+
     /// Some packages keep private headers next to the public ones, and the main header leaves them out.
     func testPrivateHeadersOfPackages() async throws {
         let environment = ProcessInfo.processInfo.environment
@@ -311,6 +325,7 @@ final class BuilderTests: XCTestCase {
         // These stand in for the ones in Apple's SDK.
         try write("Foundation/a.swift", """
         public struct URL { public func appendingPathComponent(_ name: String) -> URL { self } }
+        public struct Data { public init(contentsOf: URL) throws {} }
         public final class Bundle: Sendable {
             public static let main = Bundle()
             public init() {}
@@ -329,6 +344,7 @@ final class BuilderTests: XCTestCase {
             public init(red: Double, green: Double, blue: Double, alpha: Double) {}
             public init(dynamicProvider: @escaping @Sendable (UITraitCollection) -> UIColor) {}
             public init?(named: String, in: Bundle?, compatibleWith: UITraitCollection?) { return nil }
+            public static var systemRed: UIColor { clear }
             public static var clear: UIColor { UIColor(red: 0, green: 0, blue: 0, alpha: 0) }
         }
         public class UIImage {
@@ -357,6 +373,9 @@ final class BuilderTests: XCTestCase {
         try write("Kit/Assets.xcassets/box/Lid.imageset/Contents.json", #"{"images":[{"filename":"a.png","idiom":"universal"}],"properties":{"template-rendering-intent":"template"}}"#)
         try write("Kit/Assets.xcassets/box/Lid.imageset/a.png", "x")
         try write("Kit/Assets.xcassets/box/Sky.colorset/Contents.json", #"{"colors":[{"idiom":"universal","color":{"components":{"red":"1.0","green":"0.0","blue":"0.0"}}}]}"#)
+        try write("Kit/Assets.xcassets/Alert.colorset/Contents.json", #"{"colors":[{"idiom":"universal","color":{"platform":"ios","reference":"systemRedColor"}}]}"#)
+        try write("Kit/Assets.xcassets/Words.dataset/Contents.json", #"{"data":[{"filename":"a.json"}]}"#)
+        try write("Kit/Assets.xcassets/Words.dataset/a.json", "[]")
         try write("Kit/Kit.swift", """
         import SwiftUI
         public struct Box {
@@ -366,13 +385,13 @@ final class BuilderTests: XCTestCase {
         }
         @available(iOS 17.0, *) func resource() -> Image { Image(.boxLid) }
         """)
-        try write("UIKitKit/Kit.swift", "import UIKit\npublic func lid() -> UIImage { .boxLid }\n")
+        try write("UIKitKit/Kit.swift", "import UIKit\npublic func lid() -> UIImage { .boxLid }\nlet words = NSDataAsset(name: \"Words\", bundle: .module)?.data\n")
         try write("User/User.swift", "import Kit\nimport SwiftUI\npublic func use() -> (Box, Image) { (Box(), Box.plain()) }\n")
 
         let builder = ProjectBuilder(engine: try BuildEngine(library: URL(fileURLWithPath: engine)), sdk: sdk,
                                      swiftResources: stdlib.appendingPathComponent("resources"), moduleCache: folder.appendingPathComponent("cache"))
         var modules: [PackageModule] = []
-        try write("MainKit/Kit.swift", "import SwiftUI\nnonisolated enum Theme { static var sky: Color { Color(\"box/Sky\") }\n static var lid: Image { Image(\"box/Lid\", bundle: .module) } }\n")
+        try write("MainKit/Kit.swift", "import SwiftUI\nnonisolated enum Theme { static var words: Data? { NSDataAsset(name: \"Words\", bundle: .module)?.data }\n static var sky: Color { Color(\"box/Sky\") }\n static var lid: Image { Image(\"box/Lid\", bundle: .module) } }\n")
         for name in ["Foundation", "UIKit", "SwiftUI", "Kit", "UIKitKit", "MainKit", "User"] {
             var module = PackageModule(name: name, package: "Kit", folder: name)
             module.swiftFiles = [try XCTUnwrap(files.contentsOfDirectory(atPath: folder.appendingPathComponent(name).path).filter { $0.hasSuffix(".swift") }.map { "\(name)/\($0)" }.first)]

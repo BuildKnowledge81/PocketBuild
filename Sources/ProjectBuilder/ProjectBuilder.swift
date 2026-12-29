@@ -64,6 +64,25 @@ public struct ProjectBuilder {
         }
     }
 
+    private static var phoneVersion: String? {
+        #if os(iOS)
+        let version = ProcessInfo.processInfo.operatingSystemVersion
+        return "\(version.majorVersion).\(version.minorVersion)"
+        #else
+        return nil
+        #endif
+    }
+
+    /// Xcode builds for the SDK's version of iOS if a project doesn't choose one. It can't be newer than the phone, or the app couldn't be installed on it.
+    static func settingMinimumOS(of plan: BuildPlan, sdk: String?, phone: String?) -> BuildPlan {
+        var version = sdk ?? "15.0"
+        if let phone, phone.compare(version, options: .numeric) == .orderedAscending { version = phone }
+        var plan = plan
+        if plan.minimumOS.isEmpty { plan.minimumOS = version }
+        for i in plan.extensions.indices where plan.extensions[i].minimumOS.isEmpty { plan.extensions[i].minimumOS = version }
+        return plan
+    }
+
     static func hasModule(_ name: String, in sdk: URL) -> Bool {
         ["usr/lib/swift/\(name).swiftmodule", "System/Library/Frameworks/\(name).framework/Modules"]
             .contains { FileManager.default.fileExists(atPath: sdk.appendingPathComponent($0).path) }
@@ -71,6 +90,7 @@ public struct ProjectBuilder {
 
     /// Builds in a scratch folder that is emptied first. Call from a thread with a large stack; see `runWithLargeStack`.
     public func build(_ plan: BuildPlan, importedFolder: URL, scratch: URL, output: URL, log: @escaping (String) -> Void) throws {
+        let plan = Self.settingMinimumOS(of: plan, sdk: PhoneSDK.version(of: sdk), phone: Self.phoneVersion)
         if let obstacle = Self.obstacle(for: plan, sdk: sdk, leavingOut: leftOutLibraries) { throw ImportError(obstacle) }
         guard let memory else {
             var builder = self
@@ -95,7 +115,7 @@ public struct ProjectBuilder {
                 .reduce(text) { $0.replacingOccurrences(of: $1, with: "") })
         }
         progress.begin(plan, url: url)
-        let minimumOS = plan.minimumOS.isEmpty ? "15.0" : plan.minimumOS
+        let minimumOS = plan.minimumOS
         let hasSwift = !plan.swiftFiles.isEmpty || (plan.packageModules.map(\.swiftFiles) + plan.frameworks.map(\.swiftFiles)).contains { !$0.isEmpty }
         if hasSwift && !engine.hasSwift { throw ImportError("This copy of PocketBuild has no Swift compiler") }
         let watcher = hasSwift ? Self.watchMemory(log) : nil

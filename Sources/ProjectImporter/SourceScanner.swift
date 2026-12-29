@@ -12,7 +12,7 @@ enum SourceScanner {
     /// Macros that PocketBuild doesn't have a library for. `Engine/Macros/build.sh` makes the others.
     static let missingMacros: Set<String> = ["#Playground"]
 
-    static func scan(_ source: String) -> (imports: Set<String>, macros: Set<String>) {
+    static func scan(_ source: String) -> (imports: Set<String>, macros: Set<String>, permissions: Set<Int>) {
         let code = strip(source)
         var imports: Set<String> = [], found: Set<String> = []
         for line in code.split(whereSeparator: { $0.isNewline || $0 == ";" }) {
@@ -37,7 +37,60 @@ enum SourceScanner {
             if macros.contains(String(word)) { found.insert(String(word)) }
             i = j
         }
-        return (imports, found)
+        return (imports, found, permissions(in: code))
+    }
+
+    /// What iOS only lets an app use when its settings explain why, and how code uses it.
+    /// Any one of the keys will do. Most of these close the app if there's none, and the others never work.
+    struct Permission: Equatable {
+        let name: String, keys: [String], use: String
+        /// - Parameters:
+        ///   - types: ones that need it as soon as they're made.
+        ///   - words: functions and properties that need it.
+        init(_ name: String, _ keys: String..., types: String = "", words: String = "") {
+            (self.name, self.keys) = (name, keys)
+            let made = types.isEmpty ? nil : #"\b(?:\#(types))(?:\s*\(|\s+(?:alloc|new)\b)"#
+            use = [made, words.isEmpty ? nil : words].compactMap { $0 }.joined(separator: "|")
+        }
+    }
+    static let permissions = [
+        Permission("the microphone", "NSMicrophoneUsageDescription", types: "AVAudioRecorder", words: #"\.inputNode\b|\brequestRecordPermission\b|\.requestAccess\s*\(\s*for:\s*\.audio\b"#),
+        Permission("the camera", "NSCameraUsageDescription", types: "DataScannerViewController|VNDocumentCameraViewController|ARWorldTrackingConfiguration|ARFaceTrackingConfiguration",
+                   words: #"\.requestAccess\s*\(\s*for:\s*\.video\b|\bsourceType\s*=\s*(?:\.camera\b|UIImagePickerControllerSourceTypeCamera\b)"#),
+        Permission("speech recognition", "NSSpeechRecognitionUsageDescription", words: #"\bSFSpeechRecognizer[.\s]+requestAuthorization\b"#),
+        Permission("contacts", "NSContactsUsageDescription", types: "CNContactStore"),
+        Permission("the photo library", "NSPhotoLibraryUsageDescription", words: #"\bPHPhotoLibrary[.\s]+requestAuthorization\b(?!\s*\(\s*for:\s*\.addOnly)"#),
+        Permission("saving photos", "NSPhotoLibraryAddUsageDescription", "NSPhotoLibraryUsageDescription", words: #"\bUIImageWriteToSavedPhotosAlbum\b|\bUISaveVideoAtPathToSavedPhotosAlbum\b|\brequestAuthorization\s*\(\s*for:\s*\.addOnly\b"#),
+        Permission("Bluetooth", "NSBluetoothAlwaysUsageDescription", types: "CBCentralManager|CBPeripheralManager"),
+        Permission("the location", "NSLocationWhenInUseUsageDescription", words: #"\brequestWhenInUseAuthorization\b"#),
+        Permission("the location at any time", "NSLocationAlwaysAndWhenInUseUsageDescription", words: #"\brequestAlwaysAuthorization\b"#),
+        Permission("the calendar", "NSCalendarsFullAccessUsageDescription", "NSCalendarsUsageDescription", words: #"\brequestFullAccessToEvents|\brequestAccess\s*\(\s*to:\s*\.event\b"#),
+        Permission("adding to the calendar", "NSCalendarsWriteOnlyAccessUsageDescription", "NSCalendarsFullAccessUsageDescription", "NSCalendarsUsageDescription", words: #"\brequestWriteOnlyAccessToEvents"#),
+        Permission("reminders", "NSRemindersFullAccessUsageDescription", "NSRemindersUsageDescription", words: #"\brequestFullAccessToReminders|\brequestAccess\s*\(\s*to:\s*\.reminder\b"#),
+        Permission("motion and fitness", "NSMotionUsageDescription", types: "CMPedometer|CMMotionActivityManager|CMHeadphoneMotionManager|CMAltimeter"),
+        Permission("health data", "NSHealthShareUsageDescription", "NSHealthUpdateUsageDescription", words: #"\brequestAuthorization(?:\s*\(\s*toShare|ToShareTypes)\b"#),
+        Permission("home devices", "NSHomeKitUsageDescription", types: "HMHomeManager"),
+        Permission("the music library", "NSAppleMusicUsageDescription", words: #"\bMPMediaLibrary[.\s]+requestAuthorization\b|\bMusicAuthorization\.request\b"#),
+        Permission("Face ID", "NSFaceIDUsageDescription", words: #"\.evaluatePolicy\b|\sevaluatePolicy:"#),
+        Permission("tracking", "NSUserTrackingUsageDescription", words: #"\brequestTrackingAuthorization"#),
+        Permission("NFC", "NFCReaderUsageDescription", types: "NFCNDEFReaderSession|NFCTagReaderSession"),
+        Permission("Siri", "NSSiriUsageDescription", words: #"\brequestSiriAuthorization\b"#),
+        Permission("the Focus status", "NSFocusStatusUsageDescription", words: #"\bINFocusStatusCenter\.default\.requestAuthorization\b"#),
+        Permission("nearby devices", "NSNearbyInteractionUsageDescription", types: "NISession"),
+        Permission("alarms", "NSAlarmKitUsageDescription", words: #"\bAlarmManager\.shared\.requestAuthorization\b"#),
+        Permission("finding devices on the network", "NSBonjourServices", types: "NWBrowser|MCNearbyServiceBrowser|MCNearbyServiceAdvertiser|MCAdvertiserAssistant"),
+        // Not something to explain, but iOS closes the app just the same.
+        Permission("the location in the background", "UIBackgroundModes", words: #"\ballowsBackgroundLocationUpdates\s*=\s*(?:true|YES)\b"#),
+        Permission("tasks in the background", "BGTaskSchedulerPermittedIdentifiers", words: #"\bBGTaskScheduler\.shared\.register\b|\bregisterForTaskWithIdentifier\b|\.backgroundTask\s*\(\s*\.appRefresh\b"#),
+    ]
+    private static let permissionPatterns = permissions.map { try? NSRegularExpression(pattern: $0.use) }
+
+    /// Which of the permissions code asks for, by their place in the list.
+    static func usedPermissions(_ source: String) -> Set<Int> { permissions(in: strip(source)) }
+
+    private static func permissions(in code: String) -> Set<Int> {
+        let all = NSRange(code.startIndex..., in: code)
+        return Set(permissionPatterns.indices.filter { permissionPatterns[$0]?.firstMatch(in: code, range: all) != nil })
     }
 
     /// Removes `#Preview { ... }`, which only Xcode uses and which needs a macro. Line numbers stay the same.

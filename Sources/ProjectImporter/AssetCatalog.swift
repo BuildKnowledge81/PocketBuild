@@ -12,9 +12,14 @@ public struct AssetCatalog {
         let name: String
         let light: [Double]
         let dark: [Double]?
+        /// The names of Apple's own colors to use instead, which follow the person's settings.
+        var system: String?, darkSystem: String?
     }
     private(set) var colors: [NamedColor] = []
     private(set) var images: [String] = []
+    /// Names of files that code asks for with `NSDataAsset`.
+    private(set) var dataNames: [String] = []
+    static let dataFolder = "PocketBuildData"
     /// An image that iOS has to treat in a special way when it's looked up by name.
     struct SpecialImage: Equatable {
         let name: String
@@ -40,7 +45,10 @@ public struct AssetCatalog {
             let appearances: [Appearance]?
         }
         struct Color: Decodable {
-            struct Value: Decodable { let components: [String: String]? }
+            struct Value: Decodable {
+                let components: [String: String]?, space: String?, reference: String?
+                enum CodingKeys: String, CodingKey { case components, space = "color-space", reference }
+            }
             let color: Value?, idiom: String?
             let appearances: [Appearance]?
         }
@@ -49,7 +57,7 @@ public struct AssetCatalog {
             enum CodingKeys: String, CodingKey { case namespace = "provides-namespace", intent = "template-rendering-intent" }
         }
         struct Symbol: Decodable { let filename: String? }
-        let images: [Image]?, colors: [Color]?, symbols: [Symbol]?
+        let images: [Image]?, colors: [Color]?, symbols: [Symbol]?, data: [Symbol]?
         let properties: Properties?
     }
 
@@ -60,6 +68,7 @@ public struct AssetCatalog {
         for catalog in catalogs { try walk(catalog, prefix: "", icon: icon, otherIcons: otherIcons) }
         colors.sort { $0.name < $1.name }
         images.sort()
+        dataNames.sort()
         special.sort { $0.name < $1.name }
     }
 
@@ -97,10 +106,22 @@ public struct AssetCatalog {
                 images.append(name)
                 special.append(SpecialImage(name: name, isTemplate: true, hasDark: false))
             case "appiconset": if base == icon { try addIcon(url, contents) } else if icon != nil, otherIcons(base) { try addIcon(url, contents, name: base) }
-            case "launchimage", "brandassets", "complicationset": break
+            case "dataset":
+                guard let file = contents?.data?.compactMap(\.filename).first, let data = try? Data(contentsOf: url.appendingPathComponent(file)) else { break }
+                files.append(("\(Self.dataFolder)/\(name)", data))
+                dataNames.append(name)
+            // These are for other devices.
+            case "launchimage", "brandassets", "complicationset", "solidimagestack", "imagestack": break
             default: problems.append("\(name) (\(url.pathExtension)) is left out")
             }
         }
+    }
+
+    /// Sorts versions for light and dark mode. Most only have a normal one and maybe a dark one, but some have a light one too.
+    private static func versions<T>(_ all: [T], _ appearances: (T) -> [Contents.Appearance]?) -> (light: [T], dark: [T]) {
+        let any = all.filter { appearances($0)?.isEmpty ?? true }, dark = all.filter { isDark(appearances($0)) }
+        let light = all.filter { appearances($0)?.count == 1 && appearances($0)?[0].value == "light" }
+        return light.isEmpty ? (any, dark) : (light, dark.isEmpty ? any : dark)
     }
 
     private static func isDark(_ appearances: [Contents.Appearance]?) -> Bool {
@@ -110,11 +131,10 @@ public struct AssetCatalog {
     private mutating func addImage(_ name: String, _ folder: URL, _ contents: Contents?) {
         let all = (contents?.images ?? []).filter { $0.filename != nil }
         guard !all.isEmpty else { return } // An empty slot, which Xcode ignores too.
-        let normal = all.filter { $0.appearances?.isEmpty ?? true }
-        let usable = normal.filter { ["universal", "iphone", nil].contains($0.idiom) }
+        func isUsable(_ image: Contents.Image) -> Bool { ["universal", "iphone", nil].contains(image.idiom) }
+        let normal = Self.versions(all, \.appearances).light, (usable, dark) = Self.versions(all.filter(isUsable), \.appearances)
         guard addFiles(name, folder, usable.isEmpty ? normal : usable) else { return }
         images.append(name)
-        let dark = all.filter { Self.isDark($0.appearances) && ["universal", "iphone", nil].contains($0.idiom) }
         let hasDark = !dark.isEmpty && addFiles(name + Self.darkSuffix, folder, dark), isTemplate = contents?.properties?.intent == "template"
         if hasDark || isTemplate { special.append(SpecialImage(name: name, isTemplate: isTemplate, hasDark: hasDark)) }
     }
@@ -152,18 +172,31 @@ public struct AssetCatalog {
                 if text.hasPrefix("0x") { return Int(text.dropFirst(2), radix: 16).map { Double($0) / 255 } }
                 return text.contains(".") ? Double(text) : Double(text).map { $0 / 255 }
             }
-            let alpha = parts["alpha"].flatMap(Double.init) ?? 1
+            let alpha = parts["alpha"].flatMap(Double.init) ?? 1, isWide = color?.color?.space == "display-p3"
             if let white = number("white") { return [white, white, white, alpha] }
             guard let r = number("red"), let g = number("green"), let b = number("blue") else { return nil }
-            return [r, g, b, alpha]
+            return isWide ? SystemColors.fromDisplayP3([r, g, b, alpha]) : [r, g, b, alpha]
+        }
+        func system(_ color: Contents.Color?) -> String? {
+            guard let name = color?.color?.reference else { return nil }
+            return name.hasSuffix("Color") ? String(name.dropLast(5)) : name
         }
         let all = (contents?.colors ?? []).filter { ["universal", "iphone", nil].contains($0.idiom) }
-        guard let light = value(all.first { $0.appearances?.isEmpty ?? true }) else {
-            // An AccentColor with nothing set is normal: it means the system's blue.
-            if name != "AccentColor" { problems.append("Color \(name) uses a format that isn't supported") }
+        let (lights, darks) = Self.versions(all, \.appearances), light = lights.first, dark = darks.first
+        // An empty color is normal, and Xcode ignores those too. An empty AccentColor means the system's blue.
+        guard light?.color != nil else { return }
+        let names = (system(light), system(dark)), values = SystemColors.values
+        if let newer = names.0.flatMap({ SystemColors.newer[$0] }) {
+            colors.append(NamedColor(name: name, light: newer.0, dark: value(dark) ?? names.1.flatMap { SystemColors.newer[$0]?.1 ?? values[$0] } ?? newer.1, darkSystem: names.1.flatMap { values[$0] == nil ? nil : $0 }))
             return
         }
-        colors.append(NamedColor(name: name, light: light, dark: value(all.first { Self.isDark($0.appearances) })))
+        guard let main = value(light) ?? names.0.flatMap({ values[$0] }) else {
+            problems.append("Color \(name) uses a format that isn't supported")
+            return
+        }
+        func known(_ name: String?) -> String? { name.flatMap { values[$0] == nil ? nil : $0 } }
+        colors.append(NamedColor(name: name, light: main, dark: value(dark) ?? names.1.flatMap { SystemColors.newer[$0]?.1 ?? values[$0] },
+                                 system: known(names.0), darkSystem: known(names.1)))
     }
 
     /// - Parameter name: the name of an icon that the app can switch to, or nil for its normal one.
@@ -204,7 +237,7 @@ public struct AssetCatalog {
 
     /// Swift code to compile into the app, standing in for the color lookups and names that Xcode provides.
     /// Its `Color("Name")` is chosen over SwiftUI's own because it's declared inside the app.
-    public var needsSwiftSource: Bool { !colors.isEmpty || !images.isEmpty }
+    public var needsSwiftSource: Bool { !colors.isEmpty || !images.isEmpty || !dataNames.isEmpty }
 
     /// Whether any app needs `colorLookupSource`, and not just one with colors for UIKit.
     public var needsLookup: Bool { !special.isEmpty }
@@ -220,7 +253,7 @@ public struct AssetCatalog {
         func quoted(_ text: String) -> String {
             "\"" + text.utf8.map { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) ? String(UnicodeScalar($0)) : "\\" + String($0, radix: 8).leftPadded(to: 3) }.joined() + "\""
         }
-        let rows = colors.map { c in "    { \(quoted(c.name)), { \(c.light.map { "\($0)" }.joined(separator: ", ")) }, { \((c.dark ?? c.light).map { "\($0)" }.joined(separator: ", ")) }, \(c.dark == nil ? 0 : 1) }," }
+        let rows = colors.map { c in "    { \(quoted(c.name)), { \(c.light.map { "\($0)" }.joined(separator: ", ")) }, { \((c.dark ?? c.light).map { "\($0)" }.joined(separator: ", ")) }, \(c.dark == nil ? 0 : 1), \(c.system.map { quoted($0 + "Color") } ?? "0"), \(c.darkSystem.map { quoted($0 + "Color") } ?? "0") }," }
         let pictures = special.map { "    { \(quoted($0.name)), \($0.isTemplate ? 1 : 0), \($0.hasDark ? 1 : 0) }," }
         return """
         // Made by PocketBuild from the asset catalog.
@@ -236,11 +269,12 @@ public struct AssetCatalog {
         #define SEND(type, ...) ((type (*)(id, SEL, ##__VA_ARGS__))objc_msgSend)
         #define NAME(text) sel_registerName(text)
 
-        static const struct { const char *name; double light[4], dark[4]; int hasDark; } colors[] = {
+        static const struct { const char *name; double light[4], dark[4]; int hasDark; const char *system, *darkSystem; } colors[] = {
         \(rows.joined(separator: "\n"))
         };
 
-        static id make(const double *c) {
+        static id make(const double *c, const char *system) {
+            if (system) return SEND(id)(objc_getClass("UIColor"), sel_registerName(system));
             return SEND(id, double, double, double, double)(objc_getClass("UIColor"), NAME("colorWithRed:green:blue:alpha:"), c[0], c[1], c[2], c[3]);
         }
         static id find(id name) {
@@ -249,9 +283,10 @@ public struct AssetCatalog {
                 const char *a = text, *b = colors[i].name;
                 while (*a && *a == *b) a++, b++;
                 if (*a != *b) continue;
-                if (!colors[i].hasDark) return make(colors[i].light);
+                if (!colors[i].hasDark) return make(colors[i].light, colors[i].system);
                 return SEND(id, id (^)(id))(objc_getClass("UIColor"), NAME("colorWithDynamicProvider:"), ^id(id traits) {
-                    return make(SEND(long)(traits, NAME("userInterfaceStyle")) == 2 ? colors[i].dark : colors[i].light);
+                    int isDark = SEND(long)(traits, NAME("userInterfaceStyle")) == 2;
+                    return make(isDark ? colors[i].dark : colors[i].light, isDark ? colors[i].darkSystem : colors[i].system);
                 });
             }
             return 0;
@@ -373,16 +408,32 @@ public struct AssetCatalog {
     /// - Parameter extending: also adds the names to UIColor and UIImage themselves.
     /// - Parameter bundle: Swift code for the bundle that the catalog is in.
     public func uiKitSource(extending: Bool, skipping used: Set<String> = [], bundle: String = ".main") -> String {
-        var lines = ["// Made by PocketBuild from the asset catalog.", "import UIKit"]
+        var lines = ["// Made by PocketBuild from the asset catalog.", "import Foundation", "import UIKit"]
         for (names, suffix, resource, type) in [(colors.map(\.name), "Color", "ColorResource", "UIColor"), (images, "Image", "ImageResource", "UIImage")] where !names.isEmpty {
             let symbols = Self.symbols(names, dropping: suffix)
             lines += ["", "@available(iOS 17.0, *)", "extension \(resource) {"]
             lines += symbols.map { "    nonisolated static var \($0.symbol): \(resource) { \(resource)(name: \(Self.literal($0.name)), bundle: \(bundle)) }" } + ["}"]
             guard extending else { continue }
             lines += ["", "extension \(type) {"]
-            lines += symbols.filter { !used.contains($0.symbol) }.map { "    nonisolated static var \($0.symbol): \(type) { \(type)(named: \(Self.literal($0.name)), in: \(bundle), compatibleWith: nil)! }" } + ["}"]
+            // UIKit's own names win, as in Xcode.
+            lines += symbols.filter { !used.contains($0.symbol) && !(suffix == "Color" && SystemColors.has($0.symbol)) }.map { "    nonisolated static var \($0.symbol): \(type) { \(type)(named: \(Self.literal($0.name)), in: \(bundle), compatibleWith: nil)! }" } + ["}"]
         }
+        if !dataNames.isEmpty { lines += ["", Self.dataSource] }
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// iOS only finds data in Apple's compiled catalogs, so this takes the place of UIKit's class in the app's own code.
+    private static var dataSource: String {
+        """
+        nonisolated final class NSDataAsset: @unchecked Sendable {
+            let name: String, data: Data, typeIdentifier = "public.data"
+            nonisolated convenience init?(name: String) { self.init(name: name, bundle: .main) }
+            nonisolated init?(name: String, bundle: Bundle) {
+                guard let file = bundle.resourceURL?.appendingPathComponent("\(dataFolder)").appendingPathComponent(name), let data = try? Data(contentsOf: file) else { return nil }
+                (self.name, self.data) = (name, data)
+            }
+        }
+        """
     }
 
     private static func literal(_ text: String) -> String {
@@ -393,12 +444,12 @@ public struct AssetCatalog {
     /// - Parameter bundle: Swift code for the bundle that the catalog is in.
     public func swiftSource(skipping used: Set<String> = [], bundle: String = ".main") -> String {
         let literal = Self.literal
-        func color(_ v: [Double]) -> String { "UIColor(red: \(v[0]), green: \(v[1]), blue: \(v[2]), alpha: \(v[3]))" }
-        var lines = ["// Made by PocketBuild from the asset catalog.", "import SwiftUI", "import UIKit"]
+        func color(_ v: [Double], _ system: String?) -> String { system.map { "UIColor.\($0)" } ?? "UIColor(red: \(v[0]), green: \(v[1]), blue: \(v[2]), alpha: \(v[3]))" }
+        var lines = ["// Made by PocketBuild from the asset catalog.", "import Foundation", "import SwiftUI", "import UIKit"]
         if !colors.isEmpty {
             lines += ["", "@available(iOS 13.0, *)", "nonisolated private let pocketBuildColors: [String: UIColor] = ["]
             for c in colors {
-                let value = c.dark.map { "UIColor { $0.userInterfaceStyle == .dark ? \(color($0)) : \(color(c.light)) }" } ?? color(c.light)
+                let value = c.dark.map { "UIColor { $0.userInterfaceStyle == .dark ? \(color($0, c.darkSystem)) : \(color(c.light, c.system)) }" } ?? color(c.light, c.system)
                 lines.append("    \(literal(c.name)): \(value),")
             }
             // `Color(uiColor:)` needs iOS 15, but it's the same without the label.
@@ -411,7 +462,7 @@ public struct AssetCatalog {
             let named = Self.symbols(colors.map(\.name), dropping: "Color").filter { !used.contains($0.symbol) }
             for (header, type) in [("extension Color", "Color"), ("extension ShapeStyle where Self == Color", "Color"), ("extension UIColor", "UIColor")] {
                 lines += ["", "@available(iOS 13.0, *)", "\(header) {"]
-                for (symbol, name) in named {
+                for (symbol, name) in named where type == "Color" || !SystemColors.has(symbol) {
                     let value = type == "Color" ? "Color(\(literal(name)))" : "pocketBuildColors[\(literal(name))]!"
                     lines.append("    nonisolated static var \(symbol): \(type) { \(value) }")
                 }
@@ -425,6 +476,7 @@ public struct AssetCatalog {
             }
             lines.append("}")
         }
+        if !dataNames.isEmpty { lines += ["", Self.dataSource] }
         // SwiftUI only looks for named images in Apple's compiled catalogs, but UIKit also finds ordinary files.
         // `colorLookupSource` takes care of tinting and dark mode.
         lines += ["", """

@@ -250,6 +250,7 @@ public struct XcodeProject {
         var result = [
             "TARGET_NAME": target.name, "PROJECT_NAME": name, "PROJECT": name, "PRODUCT_NAME": target.name,
             "SRCROOT": root.path, "PROJECT_DIR": root.path, "CONFIGURATION": "Release",
+            "RECOMMENDED_IPHONEOS_DEPLOYMENT_TARGET": "15.0",
             "SDKROOT": "iphoneos", "PLATFORM_NAME": "iphoneos",
             "EXECUTABLE_NAME": "$(PRODUCT_NAME)", "PRODUCT_MODULE_NAME": "$(PRODUCT_NAME:c99extidentifier)",
             "PRODUCT_BUNDLE_PACKAGE_TYPE": "APPL", "DEVELOPMENT_LANGUAGE": project["developmentRegion"]?.string ?? "en",
@@ -261,12 +262,18 @@ public struct XcodeProject {
             guard let config = configs.first(where: { $0["name"]?.string == "Release" })
                     ?? configs.first(where: { $0["name"]?.string == fallback }) ?? configs.first else { continue }
             // CocoaPods makes the last kind on a computer, for libraries that PocketBuild compiles itself.
-            if let base = config["baseConfigurationReference"]?.string, let file = url(for: base), !file.path.contains("/Target Support Files/") {
+            // Since Xcode 16, a file in a folder that Xcode keeps up to date is described by that folder and the path inside it.
+            let inFolder = config["baseConfigurationReferenceAnchor"]?.string.flatMap(url(for:)).flatMap { folder in
+                config["baseConfigurationReferenceRelativePath"]?.string.map { folder.appendingPathComponent($0) }
+            }
+            if let file = config["baseConfigurationReference"]?.string.flatMap(url(for:)) ?? inFolder, !file.path.contains("/Target Support Files/") {
                 apply(Self.xcconfig(file), to: &result)
             }
             let values = config["buildSettings"]?.dict ?? [:]
             apply(values.map { ($0.key, $0.value.strings.joined(separator: " ")) }.sorted { $0.0 < $1.0 }, to: &result)
         }
+        // Some settings files leave this empty.
+        if result["SWIFT_VERSION"].map({ Self.expand($0, using: result).isEmpty }) == true { result["SWIFT_VERSION"] = nil }
         return result.mapValues { Self.expand($0, using: result) }
     }
 
