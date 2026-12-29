@@ -12,17 +12,36 @@ public enum IPAPackager {
     /// - Parameters:
     ///   - extensions: the compiled programs of the plan's extensions, by target name. Ones without a program are left out.
     ///   - intents: the description of the App Intents in the app and its extensions, by target name.
+    ///   - compiler: added to the app if it's a new version of PocketBuild.
     @discardableResult
     public static func package(_ plan: BuildPlan, importedFolder: URL, executable: URL,
-                               frameworks: [URL] = [], extensions: [String: URL] = [:], intents: [String: [String: Data]] = [:], to output: URL) throws -> [String] {
-        var zip = ZipWriter(), id = ""
+                               frameworks: [URL] = [], extensions: [String: URL] = [:], intents: [String: [String: Data]] = [:],
+                               compiler: OwnCompiler? = nil, to output: URL) throws -> [String] {
+        // Written under another name first, so that a half-finished IPA never looks like a good one.
+        let files = FileManager.default, unfinished = output.appendingPathExtension("part")
+        try? files.removeItem(at: unfinished)
+        guard files.createFile(atPath: unfinished.path, contents: nil) else { throw ImportError("The IPA can't be saved") }
+        defer { try? files.removeItem(at: unfinished) }
+        let file = try FileHandle(forWritingTo: unfinished)
+        defer { try? file.close() }
+        var zip = ZipWriter(to: file), id = ""
         var skipped = try add(plan, in: "Payload/", suffix: "app", program: executable, frameworks: frameworks, intents: intents[plan.target], importedFolder: importedFolder, zip: &zip, appID: &id)
+        if let compiler, OwnCompiler.isNeeded(by: plan) {
+            let app = try infoPlist(for: plan, importedFolder: importedFolder)["CFBundleExecutable"] as? String ?? ""
+            for (path, file) in try compiler.files(for: plan) {
+                // Mapped, because the compiler is larger than what may fit in memory.
+                try zip.add("Payload/\(app).app/\(path)", Data(contentsOf: file, options: .mappedIfSafe), executable: path.hasPrefix("Frameworks/") && !path.hasSuffix(".plist"))
+            }
+        }
         for part in plan.extensions {
             guard let program = extensions[part.target], let folder = part.extensionFolder else { continue }
             let app = try infoPlist(for: plan, importedFolder: importedFolder)["CFBundleExecutable"] as? String ?? ""
             skipped += try add(part, in: "Payload/\(app).app/\(folder)/", suffix: "appex", program: program, frameworks: [], intents: intents[part.target], importedFolder: importedFolder, zip: &zip, appID: &id)
         }
-        try zip.finish().write(to: output, options: .atomic)
+        try zip.finish()
+        try file.close()
+        try? files.removeItem(at: output)
+        try files.moveItem(at: unfinished, to: output)
         return skipped
     }
 

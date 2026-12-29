@@ -13,6 +13,8 @@ public struct ProjectBuilder {
     public let swiftResources: URL
     /// Where the compiler keeps prepared modules, so later builds are faster.
     public let moduleCache: URL
+    /// What a new version of PocketBuild gets, if that's what is being built.
+    public var ownCompiler: OwnCompiler?
 
     public init(engine: BuildEngine, sdk: URL, swiftResources: URL, moduleCache: URL) {
         self.engine = engine
@@ -150,8 +152,10 @@ public struct ProjectBuilder {
         }
 
         log("Packaging\n")
+        if ownCompiler != nil, OwnCompiler.isNeeded(by: plan) { log("Copying this PocketBuild's compiler into the new version\n") }
         for skipped in try IPAPackager.package(plan, importedFolder: importedFolder, executable: program,
-                                                  frameworks: embedded, extensions: extensions, intents: intents, to: output) {
+                                                  frameworks: embedded, extensions: extensions, intents: intents,
+                                                  compiler: ownCompiler, to: output) {
             log("  Left out: \(skipped)\n")
         }
         if !leftOut.isEmpty { log("The app was built WITHOUT \(leftOut.joined(separator: ", ")). See above for why.\n") }

@@ -66,7 +66,8 @@ final class BuilderTests: XCTestCase {
         XCTAssertEqual(PhoneSDK(folder: place)?.version, "26.5")
         var project = ZipWriter()
         try project.add("App/App.xcodeproj/project.pbxproj", Data("x".utf8))
-        XCTAssertNil(try PhoneSDK.location(inZip: project.finish()))
+        let zipped = try project.finish()
+        XCTAssertNil(try PhoneSDK.location(inZip: zipped))
     }
 
     func testLanguageModes() {

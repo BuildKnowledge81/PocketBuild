@@ -92,9 +92,10 @@ final class BuildModel: ObservableObject {
             log = "Loading the compiler\n"
             // It's large, so loading it here would freeze the screen.
             let engine = try await Task.detached(priority: .userInitiated) { try Self.engine.get() }.value
-            let builder = ProjectBuilder(engine: engine, sdk: Self.sdk,
+            var builder = ProjectBuilder(engine: engine, sdk: Self.sdk,
                                          swiftResources: Bundle.main.bundleURL.appendingPathComponent("SwiftResources"),
                                          moduleCache: URL.cachesDirectory.appendingPathComponent("Modules"))
+            builder.ownCompiler = OwnCompiler(app: Bundle.main.bundleURL)
             let folder = project.folder
             let name = plan.target.replacingOccurrences(of: "/", with: "-")
             let output = URL.documentsDirectory.appendingPathComponent("\(name).ipa")
@@ -102,7 +103,7 @@ final class BuildModel: ObservableObject {
             // Appending is safe from several threads at once.
             let saved = open(unfinishedLog.path, O_WRONLY | O_APPEND)
             defer { if saved >= 0 { close(saved) } }
-            try await ProjectBuilder.runWithLargeStack { [weak self] in
+            try await ProjectBuilder.runWithLargeStack { [weak self, builder] in
                 try builder.build(plan, importedFolder: folder, scratch: scratch, output: output) { text in
                     // Saved straight away, because iOS gives no warning before closing an app.
                     _ = Array(text.utf8).withUnsafeBytes { write(saved, $0.baseAddress, $0.count) }

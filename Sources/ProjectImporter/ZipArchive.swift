@@ -100,8 +100,9 @@ public enum ZipArchive {
         (0..<8).reduce(UInt32(i)) { c, _ in c & 1 == 1 ? 0xEDB8_8320 ^ (c >> 1) : c >> 1 }
     }
 
-    static func crc32(_ bytes: [UInt8]) -> UInt32 {
+    static func crc32<Bytes: Sequence>(_ bytes: Bytes) -> UInt32 where Bytes.Element == UInt8 {
         var crc = ~UInt32(0)
+        let crcTable = crcTable
         for byte in bytes {
             let index = Int(truncatingIfNeeded: crc ^ UInt32(byte)) & 0xFF
             crc = crcTable[index] ^ (crc >> 8)

@@ -266,6 +266,38 @@ final class ImporterTests: XCTestCase {
         }
     }
 
+    func testGivesItsCompilerToANewVersion() throws {
+        try writeProject()
+        try write("Demo/Demo/Info.plist", #"<plist version="1.0"><dict/></plist>"#)
+        for path in ["Frameworks/BuildEngine.framework/BuildEngine", "Frameworks/BuildEngine.framework/_CodeSignature/CodeResources",
+                     "Frameworks/libPocketCompiler.dylib", "Frameworks/libSwiftUIMacros.dylib", "Frameworks/Tweak.dylib",
+                     "SwiftResources/a/b.h", "MiniSDK/c", "Licenses.txt", "embedded.mobileprovision", "PocketBuild"] { try write("Old.app/" + path, "old") }
+        try write("Demo/Compiler/Frameworks/libSwiftUIMacros.dylib", "new")
+        try write("Demo/Compiler/SwiftResources/a/new.h", "new")
+        var plan = try plan()
+        let old = folder.appendingPathComponent("Old.app"), file = folder.appendingPathComponent("prog"), ipa = folder.appendingPathComponent("out.ipa")
+        try program().write(to: file)
+        func files() throws -> [String: String] {
+            try IPAPackager.package(plan, importedFolder: folder, executable: file, compiler: OwnCompiler(app: old), to: ipa)
+            let out = folder.appendingPathComponent("out")
+            try? FileManager.default.removeItem(at: out)
+            try ZipArchive.extract(Data(contentsOf: ipa), to: out)
+            let app = out.appendingPathComponent("Payload/Demo.app")
+            return try Dictionary(uniqueKeysWithValues: FileManager.default.subpathsOfDirectory(atPath: app.path).compactMap { path in
+                (try? String(contentsOf: app.appendingPathComponent(path), encoding: .utf8)).map { (path, $0) }
+            }).filter { ["old", "new"].contains($0.value) }
+        }
+        XCTAssertEqual(try files(), [:]) // Other apps don't get it.
+        plan.packageModules = ["ProjectImporter", "ProjectBuilder"].map { PackageModule(name: $0, package: "PocketBuild") }
+        XCTAssertEqual(try files(), ["Frameworks/BuildEngine.framework/BuildEngine": "old", "Frameworks/libPocketCompiler.dylib": "old",
+                                     "Frameworks/libSwiftUIMacros.dylib": "new", "SwiftResources/a/b.h": "old", "SwiftResources/a/new.h": "new",
+                                     "MiniSDK/c": "old", "Licenses.txt": "old"])
+        // A new version that can't build anything is worse than none.
+        try FileManager.default.removeItem(at: old.appendingPathComponent("Frameworks/libPocketCompiler.dylib"))
+        XCTAssertThrowsError(try files())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ipa.path + ".part"))
+    }
+
     func testPackagesAnIPA() throws {
         try writeProject()
         try write("Demo/Demo/Info.plist", """
