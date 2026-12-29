@@ -394,28 +394,11 @@ public struct AssetCatalog {
             for (symbol, name) in Self.symbols(images, dropping: "Image") {
                 lines.append("    static var \(symbol): ImageResource { ImageResource(name: \(literal(name)), bundle: .main) }")
             }
-            lines.append("}")
-        }
-        if !special.isEmpty {
-            // SwiftUI finds the files by itself, but not that they should be tinted or change in dark mode.
-            func list(_ names: [String]) -> String { "[" + names.map(literal).joined(separator: ", ") + "]" }
-            lines += ["", "private let pocketBuildImages: Set<String> = \(list(special.map(\.name)))",
-                      "private let pocketBuildTemplates: Set<String> = \(list(special.filter(\.isTemplate).map(\.name)))",
-                      "private func pocketBuildImage(_ name: String, _ bundle: Bundle?) -> Image? {",
-                      "    guard bundle == nil || bundle == .main, pocketBuildImages.contains(name), let image = UIImage(named: name) else { return nil }",
-                      "    return pocketBuildTemplates.contains(name) ? Image(uiImage: image).renderingMode(.template) : Image(uiImage: image)",
-                      "}", "extension Image {",
-                      "    init(_ name: String, bundle: Bundle? = nil) {",
-                      "        self = pocketBuildImage(name, bundle) ?? Image(name, bundle: bundle, label: Text(name))",
-                      "    }",
-                      "    @available(iOS 17.0, *) init(_ resource: ImageResource) {",
-                      "        self = pocketBuildResources[resource].flatMap { pocketBuildImage($0, nil) } ?? Image(uiImage: UIImage(resource: resource))",
-                      "    }", "}",
-                      "@available(iOS 17.0, *) private let pocketBuildResources: [ImageResource: String] = [",
-                      "    " + special.map { "ImageResource(name: \(literal($0.name)), bundle: .main): \(literal($0.name))" }.joined(separator: ", "), "]",
-                      "extension Label where Title == Text, Icon == Image {",
+            // The compiler adds a file of its own with the same for Image, called PocketBuildImages.swift. That has the names that
+            // SwiftUI itself can't find, and `colorLookupSource` takes care of tinting and dark mode.
+            lines += ["}", "", "extension Label where Title == Text, Icon == Image {",
                       "    init(_ title: LocalizedStringKey, image name: String) { self.init { Text(title) } icon: { Image(name) } }",
-                      "    init<S: StringProtocol>(_ title: S, image name: String) { self.init { Text(title) } icon: { Image(name) } }",
+                      "    @_disfavoredOverload init<S: StringProtocol>(_ title: S, image name: String) { self.init { Text(title) } icon: { Image(name) } }",
                       "}"]
         }
         return lines.joined(separator: "\n") + "\n"
