@@ -15,6 +15,26 @@ public struct Issue: Codable, Equatable {
 }
 
 extension BuildPlan {
+    /// Adds a widget or another extension. The app can do without one, so it's left out if it can't be built.
+    mutating func add(extension part: BuildPlan) {
+        let toDownload = "Packages to download"
+        if let problem = part.issues.first(where: { $0.level == .blocked && !($0.title == toDownload && !part.downloads.isEmpty) }) {
+            return leaveOut("\(part.target) (\(problem.title.prefix(1).lowercased() + problem.title.dropFirst()): \(problem.detail.hasSuffix(".") ? String(problem.detail.dropLast()) : problem.detail))")
+        }
+        downloads += part.downloads.filter { !downloads.contains($0) }
+        for issue in part.issues {
+            let issue = Issue(level: issue.level, title: issue.title, detail: "In \(part.target): \(issue.detail)")
+            if !issues.contains(issue) { issues.append(issue) }
+        }
+        extensions.append(part)
+    }
+
+    mutating func leaveOut(_ name: String) {
+        let title = "Extensions left out", old = issues.firstIndex { $0.title == title }
+        let detail = old.map { issues.remove(at: $0).detail.dropLast() + ", " } ?? "The main app would be built without: "
+        issues.append(Issue(level: .note, title: title, detail: detail + name + "."))
+    }
+
     /// Adds one of the project's own frameworks.
     mutating func add(_ framework: BuildPlan) {
         // Everything goes in the app's own folder, where the app's files win.
@@ -78,6 +98,11 @@ public struct BuildPlan: Codable {
     public var intentsWithoutCode: [String] = []
     /// What to download before building.
     public var downloads: [PackageDownload] = []
+    /// Widgets and other extensions, which are small apps inside the app. Each is complete, so parts it shares with the app are in both.
+    public var extensions: [BuildPlan] = []
+    /// Set for an extension: the folder in the app where it goes.
+    public var extensionFolder: String?
+    public var isExtension: Bool { extensionFolder != nil }
     /// Libraries and frameworks that the project links itself: linker arguments, and paths of ones in the project.
     public var linkerArguments: [String] = []
     public var libraries: [String] = []
@@ -89,14 +114,14 @@ public struct BuildPlan: Codable {
 
     private enum CodingKeys: String, CodingKey {
         case project, target, bundleID, minimumOS, swiftVersion, swiftFiles, clangFiles, resources, shaders
-        case infoPlist, entitlements, imports, macros, packageProducts, packages, packageModules, frameworks, publicHeaders, pod, fileFlags, resourceBundles, intentsWithoutCode, downloads, linkerArguments, libraries, headerFolders, issues
+        case infoPlist, entitlements, imports, macros, packageProducts, packages, packageModules, frameworks, publicHeaders, pod, fileFlags, resourceBundles, intentsWithoutCode, downloads, extensions, extensionFolder, linkerArguments, libraries, headerFolders, issues
     }
 
     /// The app's asset catalogs, converted.
     public func assets(importedFolder: URL, includingIcon: Bool = true) throws -> AssetCatalog {
         let catalogs = resources.filter { $0.hasSuffix(".xcassets") }
             .map { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : importedFolder.appendingPathComponent($0) }
-        return try AssetCatalog(catalogs: catalogs, icon: includingIcon ? settings["ASSETCATALOG_COMPILER_APPICON_NAME"] : nil)
+        return try AssetCatalog(catalogs: catalogs, icon: includingIcon && !isExtension ? settings["ASSETCATALOG_COMPILER_APPICON_NAME"] : nil)
     }
 
     /// Whether anything in the app may look up a color by name through UIKit.
@@ -172,11 +197,24 @@ public enum ProjectImporter {
             return platforms.isEmpty || platforms.contains("$") ? ["iphoneos", "auto"].contains(s["SDKROOT"] ?? "") : platforms.contains("iphoneos")
         }
         guard !apps.isEmpty else { throw ImportError("\(project.name) has no iPhone app in it") }
+        // An app and its extensions often share these.
+        var made: [String: BuildPlan] = [:]
+        func complete(_ program: XcodeProject.Target) -> BuildPlan {
+            let frameworks = project.frameworks(for: program)
+            var result = plan(program, products: frameworks.flatMap(project.packageProducts(of:)), in: project, importedFolder: importedFolder)
+            addPods(to: &result, for: [program] + frameworks, project: projectFile, importedFolder: importedFolder)
+            for framework in frameworks {
+                let part = made[framework.id] ?? plan(framework, in: project, importedFolder: importedFolder)
+                made[framework.id] = part
+                result.add(part)
+            }
+            return result
+        }
         return apps.map { app in
-            let frameworks = project.frameworks(for: app)
-            var result = plan(app, products: frameworks.flatMap(project.packageProducts(of:)), in: project, importedFolder: importedFolder)
-            addPods(to: &result, for: [app] + frameworks, project: projectFile, importedFolder: importedFolder)
-            for framework in frameworks { result.add(plan(framework, in: project, importedFolder: importedFolder)) }
+            var result = complete(app)
+            let extensions = project.extensions(of: app), known = Set((extensions + project.frameworks(for: app)).map(\.id))
+            for part in extensions { result.add(extension: complete(part)) }
+            for other in project.dependencies(of: app) where !known.contains(other.id) && !other.isTest { result.leaveOut(other.name) }
             return result
         }
     }
@@ -234,6 +272,9 @@ public enum ProjectImporter {
                              minimumOS: settings["IPHONEOS_DEPLOYMENT_TARGET"] ?? "",
                              swiftVersion: settings["SWIFT_VERSION"] ?? "5.0")
         plan.settings = settings
+        plan.extensionFolder = target.extensionFolder
+        if plan.isExtension { plan.settings["PRODUCT_BUNDLE_PACKAGE_TYPE"] = "XPC!" }
+        let isProgram = target.isApp || plan.isExtension
         func add(_ level: Issue.Level, _ title: String, _ detail: String) {
             plan.issues.append(Issue(level: level, title: title, detail: detail))
         }
@@ -273,7 +314,7 @@ public enum ProjectImporter {
         plan.imports = imports.sorted()
         plan.macros = macros.sorted()
         plan.packageProducts = Set(project.packageProducts(of: target) + products).sorted()
-        if !target.isApp { plan.publicHeaders = project.publicHeaders(of: target).filter(exists).map(relative) }
+        if !isProgram { plan.publicHeaders = project.publicHeaders(of: target).filter(exists).map(relative) }
         plan.packages = project.packages.map(\.location)
 
         var interfaceProblems: [String] = [], unreadable: [String] = [], launchScreens: [String] = []
@@ -311,8 +352,8 @@ public enum ProjectImporter {
         if !missing.isEmpty {
             add(.blocked, "Missing files", "The project lists files that aren't in the zip: \(list(missing)).")
         }
-        if plan.swiftFiles.isEmpty && plan.clangFiles.isEmpty && target.isApp {
-            add(.blocked, "No code found", "This app has no Swift or Objective-C files to compile.")
+        if plan.swiftFiles.isEmpty && plan.clangFiles.isEmpty && isProgram {
+            add(.blocked, "No code found", "This \(target.isApp ? "app" : "extension") has no Swift or Objective-C files to compile.")
         }
         for (types, title, why) in [
             (["metal"], "Metal shaders", "need Apple's Metal compiler"),
@@ -327,7 +368,7 @@ public enum ProjectImporter {
         if !interfaceProblems.isEmpty {
             add(.risky, "Storyboards", "Some parts will be missing or look different: \(list(Set(interfaceProblems).sorted())).")
         }
-        if !plan.packageProducts.isEmpty && target.isApp {
+        if !plan.packageProducts.isEmpty && isProgram {
             let resolved = PackageResolver(products: plan.packageProducts, sources: project.packages.filter { !$0.isLocal }.map {
                 PackageDownload(location: $0.location, requirement: $0.requirement)
             }, importedFolder: importedFolder)
@@ -341,8 +382,6 @@ public enum ProjectImporter {
             }
         }
         let phases = project.phases(of: target)
-        let dependencies = project.dependencies(of: target)
-        let libraries = project.frameworks(for: target)
 
         // Risky
         if !plan.shaders.isEmpty || plan.packageModules.contains(where: { !$0.shaders.isEmpty }) {
@@ -403,10 +442,6 @@ public enum ProjectImporter {
         // Notes
         if !launchScreens.isEmpty {
             add(.note, "Launch screen", "The custom launch screen would be replaced with a blank one.")
-        }
-        let extras = dependencies.filter { !libraries.map(\.id).contains($0.id) && !$0.isTest }
-        if !extras.isEmpty && target.isApp {
-            add(.note, "Extensions left out", "The main app would be built without: \(list(extras.map(\.name))).")
         }
         return plan
     }

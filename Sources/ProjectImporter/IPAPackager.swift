@@ -9,32 +9,53 @@ public enum IPAPackager {
     ]
 
     /// Returns the resources that were left out because they need converting first.
+    /// - Parameters:
+    ///   - extensions: the compiled programs of the plan's extensions, by target name. Ones without a program are left out.
+    ///   - intents: the description of the App Intents in the app and its extensions, by target name.
     @discardableResult
     public static func package(_ plan: BuildPlan, importedFolder: URL, executable: URL,
-                               frameworks: [URL] = [], to output: URL) throws -> [String] {
+                               frameworks: [URL] = [], extensions: [String: URL] = [:], intents: [String: [String: Data]] = [:], to output: URL) throws -> [String] {
+        var zip = ZipWriter(), id = ""
+        var skipped = try add(plan, in: "Payload/", suffix: "app", program: executable, frameworks: frameworks, intents: intents[plan.target], importedFolder: importedFolder, zip: &zip, appID: &id)
+        for part in plan.extensions {
+            guard let program = extensions[part.target], let folder = part.extensionFolder else { continue }
+            let app = try infoPlist(for: plan, importedFolder: importedFolder)["CFBundleExecutable"] as? String ?? ""
+            skipped += try add(part, in: "Payload/\(app).app/\(folder)/", suffix: "appex", program: program, frameworks: [], intents: intents[part.target], importedFolder: importedFolder, zip: &zip, appID: &id)
+        }
+        try zip.finish().write(to: output, options: .atomic)
+        return skipped
+    }
+
+    /// - Parameter appID: the app's identifier, which an extension's own has to start with. Set when adding the app.
+    private static func add(_ plan: BuildPlan, in parent: String, suffix: String, program executable: URL, frameworks: [URL], intents: [String: Data]?,
+                            importedFolder: URL, zip: inout ZipWriter, appID: inout String) throws -> [String] {
         guard let program = try? Data(contentsOf: executable) else { throw ImportError("Can't read the compiled program") }
         try checkProgram(program)
         let assets = try plan.assets(importedFolder: importedFolder)
-        let info = try infoPlist(for: plan, importedFolder: importedFolder).merging(assets.infoPlist) { mine, _ in mine }
+        var info = try infoPlist(for: plan, importedFolder: importedFolder).merging(assets.infoPlist) { mine, _ in mine }
         guard let name = info["CFBundleExecutable"] as? String, isSafeName(name) else {
             throw ImportError("The app's program name isn't usable")
         }
         guard let id = info["CFBundleIdentifier"] as? String, !id.isEmpty else {
             throw ImportError("The app has no bundle identifier")
         }
+        // iOS refuses to install an app if this doesn't match.
+        if plan.isExtension {
+            if !id.hasPrefix(appID + ".") { info["CFBundleIdentifier"] = appID + "." + (id.split(separator: ".").last.map(String.init) ?? name) }
+        } else { appID = id }
 
         // iPhones treat names that differ only by case as different, but signing tools may not.
         var used: Set<String> = []
-        var zip = ZipWriter()
         func add(_ path: String, _ data: Data, executable: Bool = false) throws {
             guard used.insert(path.lowercased()).inserted else { throw ImportError("Two files would both be named \(path) in the app") }
-            try zip.add("Payload/\(name).app/\(path)", data, executable: executable)
+            try zip.add("\(parent)\(name).\(suffix)/\(path)", data, executable: executable)
         }
         try add(name, program, executable: true)
         try add("Info.plist", PropertyListSerialization.data(fromPropertyList: info, format: .binary, options: 0))
-        try add("PkgInfo", Data("APPL????".utf8))
+        if !plan.isExtension { try add("PkgInfo", Data("APPL????".utf8)) }
 
         for file in assets.files { try add(file.path, file.data) }
+        for (path, data) in (intents ?? [:]).sorted(by: { $0.key < $1.key }) { try add("Metadata.appintents/" + path, data) }
 
         var skipped: [String] = []
         func add(resource: String, in folder: String = "", module: String? = nil) throws {
@@ -89,7 +110,6 @@ public enum IPAPackager {
             for (bundle, resources) in framework.resourceBundles.sorted(by: { $0.key < $1.key }) { try add(bundle: bundle, resources, module: framework.moduleName) }
         }
         for framework in frameworks { try copy(framework, as: "Frameworks/\(framework.lastPathComponent)", add: { try add($0, $1) }) }
-        try zip.finish().write(to: output, options: .atomic)
         return skipped
     }
 
@@ -153,7 +173,7 @@ public enum IPAPackager {
         }
         // Without a launch screen, iOS shrinks the app, so use a blank one if the storyboard isn't there.
         let launchScreen = (info["UILaunchStoryboardName"] as? String).map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent }
-        if !plan.resources.contains(where: { ["storyboard", "xib"].contains(URL(fileURLWithPath: $0).pathExtension)
+        if !plan.isExtension, !plan.resources.contains(where: { ["storyboard", "xib"].contains(URL(fileURLWithPath: $0).pathExtension)
             && URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent == launchScreen }) {
             info["UILaunchStoryboardName"] = nil
             info["UILaunchScreen"] = info["UILaunchScreen"] ?? [String: Any]()
@@ -163,18 +183,17 @@ public enum IPAPackager {
         }
         let families = setting("TARGETED_DEVICE_FAMILY", or: "1").split(separator: ",")
             .compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }.filter { $0 == 1 || $0 == 2 }
-        let defaults: [String: Any] = [
+        var defaults: [String: Any] = [
             "CFBundleDevelopmentRegion": setting("DEVELOPMENT_LANGUAGE", or: "en"),
             "CFBundleExecutable": setting("EXECUTABLE_NAME", or: plan.target),
             "CFBundleIdentifier": plan.bundleID,
             "CFBundleInfoDictionaryVersion": "6.0",
             "CFBundleName": setting("PRODUCT_NAME", or: plan.target),
-            "CFBundlePackageType": "APPL",
+            "CFBundlePackageType": plan.isExtension ? "XPC!" : "APPL",
             "CFBundleShortVersionString": setting("MARKETING_VERSION", or: "1.0"),
             "CFBundleVersion": setting("CURRENT_PROJECT_VERSION", or: "1"),
-            "LSRequiresIPhoneOS": true,
-            "UIRequiredDeviceCapabilities": ["arm64"],
         ]
+        if !plan.isExtension { defaults.merge(["LSRequiresIPhoneOS": true, "UIRequiredDeviceCapabilities": ["arm64"]]) { $1 } }
         for (key, value) in defaults where info[key] == nil || info[key] as? String == "" { info[key] = value }
         // Xcode always sets these itself.
         info["CFBundleSupportedPlatforms"] = ["iPhoneOS"]

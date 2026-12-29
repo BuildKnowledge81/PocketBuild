@@ -26,7 +26,7 @@ struct ProjectView: View {
                     LabeledContent("Resources", value: "\(plan.resources.count)")
                 }
                 if !plan.issues.isEmpty {
-                    Section("Things to know") { ForEach(plan.issues, id: \.title) { IssueRow(issue: $0) } }
+                    Section("Things to know") { ForEach(Array(plan.issues.enumerated()), id: \.offset) { IssueRow(issue: $0.element) } }
                 }
             }
             Section {

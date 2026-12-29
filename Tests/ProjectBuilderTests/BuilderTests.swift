@@ -316,6 +316,117 @@ final class BuilderTests: XCTestCase {
         XCTAssertEqual(ProjectBuilder.words(#"a "b c" d\ e ''"#), ["a", "b c", "d e", ""])
     }
 
+    /// An app and an extension that both use a framework, and one that doesn't compile.
+    func testBuildsExtensions() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let engine = environment["BUILD_ENGINE"], environment["SWIFT_FRONTEND"] != nil, let library = environment["SWIFT_LIBRARY"] else {
+            throw XCTSkip("The Swift compiler isn't set up")
+        }
+        let folder = self.folder!, files = FileManager.default, stdlib = URL(fileURLWithPath: library)
+        try files.removeItem(at: folder.appendingPathComponent("Hello"))
+        try files.copyItem(at: repo.appendingPathComponent("Examples/HelloSwift"), to: folder.appendingPathComponent("Hello"))
+        func write(_ path: String, _ text: String) throws {
+            let file = folder.appendingPathComponent(path)
+            try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: file)
+        }
+        let projectFile = "Hello/HelloSwift.xcodeproj/project.pbxproj"
+        var project = try String(contentsOf: folder.appendingPathComponent(projectFile), encoding: .utf8)
+        func target(_ name: String, _ type: String, _ dependencies: String, _ settings: String) -> String {
+            """
+            \(name) = { isa = PBXNativeTarget; name = \(name); productType = "com.apple.product-type.\(type)"; buildConfigurationList = \(name)L;
+                fileSystemSynchronizedGroups = (\(name)F, ); dependencies = (\(dependencies)); };
+            \(name)F = { isa = PBXFileSystemSynchronizedRootGroup; path = \(name); sourceTree = "<group>"; };
+            \(name)D = { isa = PBXTargetDependency; target = \(name); };
+            \(name)L = { isa = XCConfigurationList; buildConfigurations = (\(name)C, ); };
+            \(name)C = { isa = XCBuildConfiguration; name = Release; buildSettings = { SWIFT_VERSION = 5.0; GENERATE_INFOPLIST_FILE = YES; \(settings) }; };
+
+            """
+        }
+        for (old, new) in [
+            ("dependencies = ();", "dependencies = (CoreD, GoodD, BadD, KitD, );"),
+            ("targets = (", "targets = (Core, AppIntents, Good, Bad, Kit, "),
+            ("children = (A00000000000000000000003, ", "children = (A00000000000000000000003, CoreF, AppIntentsF, GoodF, BadF, KitF, "),
+            ("objects = {", "objects = { " + target("Core", "framework", "", "") + target("AppIntents", "framework", "", "") + target("Good", "app-extension", "CoreD, AppIntentsD, ", "PRODUCT_BUNDLE_IDENTIFIER = other.good; IPHONEOS_DEPLOYMENT_TARGET = 26.0;")
+                + target("Bad", "app-extension", "CoreD, ", "PRODUCT_BUNDLE_IDENTIFIER = other.bad;")
+                + target("Kit", "extensionkit-extension", "", "PRODUCT_BUNDLE_IDENTIFIER = com.pocketbuild.helloswift.kit;")),
+        ] {
+            XCTAssertEqual(project.components(separatedBy: old).count, 2, old)
+            project = project.replacingOccurrences(of: old, with: new)
+        }
+        try write(projectFile, project)
+        try write("Hello/Core/Core.swift", "public func shared() -> Int { 3 }\n")
+        try write("Hello/Good/Good.swift", """
+        import Core
+        // @main is only a comment here
+        @main struct Good { static func main() { _ = shared() } }
+        @available(iOSApplicationExtension 27, *) func later() {}
+        func now() { if #available(iOSApplicationExtension 27, *) { later() } }
+        """)
+        // Stands in for the one in Apple's SDK.
+        try write("Hello/AppIntents/AppIntents.swift", """
+        public protocol IntentResult {}
+        public struct Done: IntentResult { public init() {} }
+        public protocol AppIntent { associatedtype PerformResult: IntentResult; static var title: String { get }; func perform() -> PerformResult }
+        """)
+        try write("Hello/Good/Ping.swift", """
+        import AppIntents
+        struct Ping: AppIntent {
+            static let title: String = "Ping it"
+            func perform() -> some IntentResult { Done() }
+        }
+        """)
+        try write("Hello/Good/words.txt", "Only in the extension")
+        try write("Hello/Bad/Bad.swift", "let number: Int = \"text\"\n")
+        try write("Hello/Kit/Kit.swift", "// The @main in a comment doesn't count\npublic func nothing() {}\n")
+        let message = try String(contentsOf: folder.appendingPathComponent("Hello/HelloSwift/Message.swift"), encoding: .utf8)
+        try write("Hello/HelloSwift/Message.swift", "import Core\n" + message.replacingOccurrences(of: "buffer[i] = 0", with: "buffer[i] = CChar(shared())"))
+
+        let sdk = folder.appendingPathComponent("SDK"), foundation = sdk.appendingPathComponent("System/Library/Frameworks/Foundation.framework/Foundation.tbd")
+        try files.copyItem(at: miniSDK, to: sdk)
+        try files.copyItem(at: stdlib.appendingPathComponent("lib"), to: sdk.appendingPathComponent("usr/lib/swift"))
+        let stub = try String(contentsOf: foundation, encoding: .utf8)
+        try Data(stub.replacingOccurrences(of: "symbols: [", with: "symbols: [ _NSExtensionMain,").utf8).write(to: foundation)
+        let builder = ProjectBuilder(engine: try BuildEngine(library: URL(fileURLWithPath: engine)), sdk: sdk,
+                                     swiftResources: stdlib.appendingPathComponent("resources"), moduleCache: folder.appendingPathComponent("cache"))
+        let plan = try plan(), output = folder.appendingPathComponent("app.ipa")
+        var log = ""
+        try await ProjectBuilder.runWithLargeStack { [folder] in
+            try builder.build(plan, importedFolder: folder, scratch: folder.appendingPathComponent("build"), output: output) { log += $0 }
+        }
+        XCTAssertEqual(log.components(separatedBy: "Framework Core").count, 2, log)
+        XCTAssertTrue(log.contains("Bad/Bad.swift:1:19: error"), log)
+        XCTAssertTrue(log.contains("The app was built WITHOUT Bad."), log)
+        let app = folder.appendingPathComponent("app")
+        try ZipArchive.extract(Data(contentsOf: output), to: app)
+        let place = app.appendingPathComponent("Payload/HelloSwift.app")
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: place.appendingPathComponent("PlugIns").path), ["Good.appex"])
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: place.appendingPathComponent("PlugIns/Good.appex").path).sorted(), ["Good", "Info.plist", "Metadata.appintents", "words.txt"])
+        let actions = try JSONSerialization.jsonObject(with: Data(contentsOf: place.appendingPathComponent("PlugIns/Good.appex/Metadata.appintents/extract.actionsdata"))) as? [String: Any]
+        let ping = try XCTUnwrap((actions?["actions"] as? [String: [String: Any]])?["Ping"], log)
+        XCTAssertEqual(ping["mangledTypeName"] as? String, "4Good4PingV")
+        XCTAssertEqual((ping["title"] as? [String: Any])?["key"] as? String, "Ping it")
+        XCTAssertFalse(files.fileExists(atPath: place.appendingPathComponent("Metadata.appintents").path))
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: place.appendingPathComponent("Extensions").path), ["Kit.appex"])
+        let info = try PropertyListSerialization.propertyList(from: Data(contentsOf: place.appendingPathComponent("PlugIns/Good.appex/Info.plist")), format: nil) as? [String: Any]
+        XCTAssertEqual(info?["CFBundleIdentifier"] as? String, "com.pocketbuild.helloswift.good")
+        XCTAssertEqual(info?["MinimumOSVersion"] as? String, "26.0")
+        let program = try Data(contentsOf: place.appendingPathComponent("PlugIns/Good.appex/Good"))
+        XCTAssertNotNil(program.range(of: Data("_main\0".utf8)))
+        XCTAssertNotNil(program.range(of: Data("_NSExtensionMain\0".utf8)))
+    }
+
+    func testSharedFolders() throws {
+        XCTAssertTrue(AppGroups.areUsed(in: "UserDefaults(suiteName: name)"))
+        guard let engine = ProcessInfo.processInfo.environment["BUILD_ENGINE"] else { throw XCTSkip("The compiler isn't set up") }
+        let source = folder.appendingPathComponent("groups.c")
+        try Data(AppGroups.source.utf8).write(to: source)
+        let builder = ProjectBuilder(engine: try BuildEngine(library: URL(fileURLWithPath: engine)), sdk: miniSDK, swiftResources: folder, moduleCache: folder)
+        var log = ""
+        XCTAssertTrue(builder.engine.clang(builder.clangArguments(source, minimumOS: "15.0", object: folder.appendingPathComponent("groups.o").path, arc: false,
+                                                                  extra: ["-Wall", "-Werror"])) { log += $0 }, log)
+    }
+
     /// An app that uses a package with every kind of code, a library that's already compiled, and a bridging header.
     func testBuildsPackages() async throws {
         let environment = ProcessInfo.processInfo.environment

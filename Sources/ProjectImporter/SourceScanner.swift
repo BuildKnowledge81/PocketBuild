@@ -67,7 +67,19 @@ enum SourceScanner {
                 end = after
                 skipBlanks()
             }
-            guard end < code.count, code[end] == UInt8(ascii: "{"), let after = close(end, UInt8(ascii: "{"), UInt8(ascii: "}")) else { i += 1; continue }
+            guard end < code.count, code[end] == UInt8(ascii: "{"), var after = close(end, UInt8(ascii: "{"), UInt8(ascii: "}")) else { i += 1; continue }
+            // A widget's preview goes on with "timeline: { ... }".
+            while true {
+                end = after
+                skipBlanks()
+                let label = end
+                while end < code.count, isWord(code[end]) { end += 1 }
+                guard end > label, end < code.count, code[end] == UInt8(ascii: ":") else { break }
+                end += 1
+                skipBlanks()
+                guard end < code.count, code[end] == UInt8(ascii: "{"), let next = close(end, UInt8(ascii: "{"), UInt8(ascii: "}")) else { break }
+                after = next
+            }
             // An @available line just before it would otherwise apply to whatever comes next.
             var start = i
             while let line = attributeLine(before: start, in: code) { start = line }

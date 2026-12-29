@@ -210,9 +210,10 @@ final class ImporterTests: XCTestCase {
               R = { isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/a/Kit.git"; };
               SH = { isa = PBXShellScriptBuildPhase; name = Lint; };
               LP = { isa = XCSwiftPackageProductDependency; productName = LocalKit; };
-              D = { isa = PBXTargetDependency; target = W; };
+              D = { isa = PBXTargetDependency; target = WA; };
+              WA = { isa = PBXNativeTarget; name = Watch; productType = "com.apple.product-type.application.watchapp2"; buildConfigurationList = PL; };
               """,
-            project: "packageReferences = (R);", target: "dependencies = (D); packageProductDependencies = (LP);", phases: "SH")
+            project: "packageReferences = (R); targets = (T, W, WA);", target: "dependencies = (D); packageProductDependencies = (LP);", phases: "SH")
         try write("Demo/Demo/Main.storyboard")
         try write("Demo/Demo/LaunchScreen.storyboard")
         try write("Demo/Demo/Assets.xcassets/Contents.json")
@@ -428,6 +429,94 @@ final class ImporterTests: XCTestCase {
         XCTAssertEqual(plan.swiftFiles.count, 4)
         XCTAssertTrue(Set(["#Predicate", "#Expression", "@Model", "@ModelActor", "@Query", "@Animatable"]).isSubset(of: plan.macros))
         XCTAssertEqual(plan.issues.map(\.title), ["Previews left out"])
+    }
+
+    func testWidgets() throws {
+        let example = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Examples/WidgetApp").standardizedFileURL
+        let plan = try XCTUnwrap(ProjectImporter.plans(for: example.appendingPathComponent("WidgetApp.xcodeproj"), importedFolder: example).first)
+        XCTAssertEqual(plan.worst, .note)
+        XCTAssertEqual(plan.extensions.map(\.target), ["Widgets", "ChoiceWidget", "ShareNote"])
+        XCTAssertEqual(plan.extensions.map(\.extensionFolder), ["PlugIns", "PlugIns", "PlugIns"])
+        XCTAssertEqual(plan.extensions[0].frameworks.map(\.target), ["Core"])
+        let info = try IPAPackager.infoPlist(for: plan.extensions[2], importedFolder: example)
+        XCTAssertEqual((info["NSExtension"] as? [String: Any])?["NSExtensionPrincipalClass"] as? String, "ShareNote.ShareController")
+        XCTAssertEqual(info["CFBundlePackageType"] as? String, "XPC!")
+        XCTAssertNil(info["UILaunchScreen"])
+        let widgets = try String(contentsOf: example.appendingPathComponent("Widgets/Widgets.swift"), encoding: .utf8)
+        let prepared = try XCTUnwrap(BuildPlan.prepared(widgets))
+        XCTAssertFalse(prepared.contains("#Preview") || prepared.contains("timeline: {") || prepared.contains("count: 3"))
+        XCTAssertEqual(prepared.filter { $0 == "\n" }.count, widgets.filter { $0 == "\n" }.count)
+
+        // An extension that can't be built doesn't stop the app.
+        var app = plan, broken = plan.extensions[0]
+        app.extensions = []
+        broken.issues.append(Issue(level: .blocked, title: "Missing files", detail: "The project lists files that aren't in the zip: A.swift."))
+        app.add(extension: broken)
+        app.leaveOut("Watch")
+        XCTAssertTrue(app.extensions.isEmpty)
+        XCTAssertEqual(app.issues.last, Issue(level: .note, title: "Extensions left out", detail:
+            "The main app would be built without: Widgets (missing files: The project lists files that aren't in the zip: A.swift), Watch."))
+        XCTAssertEqual(app.worst, .note)
+    }
+
+    /// Compares the description of App Intents with what Xcode makes from the same code.
+    func testAppIntentsMetadata() throws {
+        let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("AppIntents")
+        let files = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+        func read(_ name: String) throws -> Any { try JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent(name))) }
+        func text(_ value: Any) throws -> String {
+            String(decoding: try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .fragmentsAllowed]), as: UTF8.self)
+        }
+        /// Puts lists that have no order in the same one.
+        func sorted(_ value: Any, _ key: String = "") throws -> Any {
+            if let object = value as? [String: Any] { return try Dictionary(uniqueKeysWithValues: object.map { ($0.key, try sorted($0.value, $0.key)) }) }
+            guard let list = value as? [Any] else { return value }
+            let new = try list.map { try sorted($0) }
+            if key == "resolvableInputTypes" { return try new.sorted { try text($0) < text($1) } }
+            if key == "typeSpecificMetadata" {
+                return stride(from: 0, to: new.count, by: 2).map { [new[$0], new[$0 + 1]] }.sorted { ($0[0] as! String) < ($1[0] as! String) }.flatMap { $0 }
+            }
+            return new
+        }
+        func compare(_ ours: Any, _ xcode: Any, _ place: String) throws {
+            if let ours = ours as? [String: Any], let xcode = xcode as? [String: Any] {
+                XCTAssertEqual(ours.keys.sorted(), xcode.keys.sorted(), place)
+                for (key, value) in ours { if let other = xcode[key] { try compare(value, other, place + "/" + key) } }
+            } else if let ours = ours as? [Any], let xcode = xcode as? [Any], ours.count == xcode.count {
+                for (i, pair) in Swift.zip(ours, xcode).enumerated() { try compare(pair.0, pair.1, place + "/\(i)") }
+            } else { XCTAssertEqual(try text(ours), try text(xcode), place) }
+        }
+        var count = 0
+        for file in files where file.hasSuffix(".actionsdata.json") {
+            let name = file.replacingOccurrences(of: ".actionsdata.json", with: ""), source = String(name.prefix { $0 != "." })
+            let values = files.filter { $0.hasPrefix(source + ".swiftconst") || $0.hasPrefix(source + "+") }
+            let made = try IntentsMetadata(values: values.map { try Data(contentsOf: folder.appendingPathComponent($0)) }, minimumOS: String(name.dropFirst(source.count + 1)))
+            var ours = try XCTUnwrap(sorted(made.content) as? [String: Any]), xcode = try XCTUnwrap(sorted(read(file)) as? [String: Any])
+            if source == "Unsupported" {
+                XCTAssertEqual(made.problems.count, 8, made.problems.joined(separator: "\n"))
+                XCTAssertEqual((ours["actions"] as? [String: Any])?.keys.sorted(), ["Known", "Plays", "WithSummary"])
+                for key in ["Known", "Plays"] { try compare((ours["actions"] as! [String: Any])[key]!, (xcode["actions"] as! [String: Any])[key]!, key) }
+                continue
+            }
+            XCTAssertEqual(made.problems, [], name)
+            ours["generator"] = nil
+            xcode["generator"] = nil
+            try compare(ours, xcode, name)
+            count += 1
+        }
+        XCTAssertGreaterThan(count, 15)
+        XCTAssertTrue(try IntentsMetadata(values: [Data("[]".utf8)], minimumOS: "17.0").files.isEmpty)
+    }
+
+    func testAppShortcutsMetadata() throws {
+        let intent = #"{"typeName":"A.Ping","mangledTypeName":"1A4PingV","conformances":["AppIntents.AppIntent"],"associatedTypeAliases":[{"typeAliasName":"PerformResult","substitutedTypeName":"some AppIntents.IntentResult","opaqueTypeProtocolRequirements":["AppIntents.IntentResult"]}],"properties":[{"label":"title","isStatic":"true","valueKind":"RawLiteral","value":"Ping"}]}"#
+        let provider = #"{"typeName":"A.All","mangledTypeName":"1A3AllV","conformances":["AppIntents.AppShortcutsProvider"],"properties":[{"label":"appShortcuts","isStatic":"true","valueKind":"Builder","value":{"members":[{"kind":"buildExpression","element":{"valueKind":"InitCall","value":{"type":"AppIntents.AppShortcut","arguments":[{"label":"intent","type":"A.Ping","valueKind":"InitCall","value":{"type":"A.Ping","arguments":[]}},{"label":"phrases","valueKind":"Array","value":[{"valueKind":"InterpolatedStringLiteral","value":{"segments":[{"valueKind":"RawLiteral","value":"Ping with "},{"valueKind":"Enum","value":{"name":"applicationName"}}]}}]}]}}}]}}]}"#
+        let made = try IntentsMetadata(values: [Data("[\(provider)]".utf8), Data("[\(intent)]".utf8)], minimumOS: "17.0")
+        XCTAssertEqual(made.problems, [])
+        XCTAssertEqual(made.content["autoShortcutProviderMangledName"] as? String, "1A3AllV")
+        let shortcut = try XCTUnwrap((made.content["autoShortcuts"] as? [[String: Any]])?.first)
+        XCTAssertEqual(shortcut["actionIdentifier"] as? String, "Ping")
+        XCTAssertEqual((shortcut["phraseTemplates"] as? [[String: Any]])?.first?["key"] as? String, "Ping with ${applicationName}")
     }
 
     func testIntents() throws {

@@ -48,6 +48,11 @@ public struct XcodeProject {
         var type: String { object["productType"]?.string ?? "" }
         var isApp: Bool { type == "com.apple.product-type.application" }
         var isTest: Bool { type.contains("testing") }
+        /// The folder in the app where an extension goes, or nil if this isn't an extension that PocketBuild can build.
+        var extensionFolder: String? {
+            ["com.apple.product-type.app-extension": "PlugIns", "com.apple.product-type.app-extension.messages": "PlugIns",
+             "com.apple.product-type.extensionkit-extension": "Extensions"][type]
+        }
     }
 
     var targets: [Target] {
@@ -57,6 +62,19 @@ public struct XcodeProject {
     func dependencies(of target: Target) -> [Target] {
         let ids = (target.object["dependencies"]?.strings ?? []).compactMap { objects[$0]?["target"]?.string }
         return targets.filter { ids.contains($0.id) }
+    }
+
+    /// Widgets and other small programs that go inside an app.
+    func extensions(of app: Target) -> [Target] {
+        // Most are listed as a dependency, but copying one into the app is enough.
+        let copied = phases(of: app).filter { $0["isa"]?.string == "PBXCopyFilesBuildPhase" }
+            .flatMap { $0["files"]?.strings ?? [] }.compactMap { objects[$0]?["fileRef"]?.string }
+        let listed = Set(dependencies(of: app).map(\.id))
+        return targets.filter { target in
+            guard target.extensionFolder != nil, listed.contains(target.id) || target.object["productReference"]?.string.map(copied.contains) == true else { return false }
+            let platforms = settings(for: target)["SUPPORTED_PLATFORMS"] ?? ""
+            return platforms.isEmpty || platforms.contains("$") || platforms.contains("iphoneos")
+        }
     }
 
     /// The project's own frameworks and libraries that a target needs, in the order they have to be built.

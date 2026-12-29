@@ -77,42 +77,103 @@ public struct ProjectBuilder {
         let watcher = hasSwift ? Self.watchMemory(log) : nil
         defer { watcher?.cancel() }
 
-        var products = Products()
-        for path in plan.libraries { try products.add(PrebuiltLibrary(url(path))) }
-        for (number, module) in plan.packageModules.enumerated() {
-            log("Package \(module.name) (\(number + 1) of \(plan.packageModules.count))\n")
-            try build(module, number: number, minimumOS: minimumOS, url: url, scratch: scratch, products: &products, log: tidy)
+        // An extension uses the same packages and frameworks as the app, so each is compiled once: the object files, by name.
+        var products = Products(), made: [String: [String]] = [:]
+        func objects(for program: BuildPlan) -> [String] {
+            (program.packageModules.map { "Package " + $0.name } + program.frameworks.map { "Framework " + $0.target }).flatMap { made[$0] ?? [] }
+        }
+        func make(_ name: String, _ work: (Int) throws -> Void) throws {
+            guard made[name] == nil else { return }
+            let before = products.objects.count
+            try work(made.count)
+            made[name] = Array(products.objects[before...])
         }
 
         // The app's code for Siri can be in a different part of the project than the file that describes it.
         let hasIntents = plan.resources.contains { $0.hasSuffix(".intentdefinition") }
         let intentCode = !hasIntents ? [] : ([plan] + plan.frameworks).flatMap(\.swiftFiles).compactMap { try? String(contentsOf: url($0), encoding: .utf8) }.filter { $0.contains("Intent") }
-        for (number, framework) in plan.frameworks.enumerated() {
-            log("Framework \(framework.target) (\(number + 1) of \(plan.frameworks.count))\n")
-            try compile(framework, isFramework: true, intentCode: intentCode, minimumOS: minimumOS, importedFolder: importedFolder,
-                        scratch: scratch.appendingPathComponent("Framework \(number)"), modules: scratch.appendingPathComponent("Modules"),
-                        products: &products, log: log, tidy: tidy)
+        let modules = scratch.appendingPathComponent("Modules")
+        func makeParts(of program: BuildPlan, minimumOS: String) throws {
+            for path in program.libraries { try products.add(PrebuiltLibrary(url(path))) }
+            for (number, module) in program.packageModules.enumerated() {
+                try make("Package " + module.name) { id in
+                    log("Package \(module.name) (\(number + 1) of \(program.packageModules.count))\n")
+                    try build(module, number: id, minimumOS: minimumOS, url: url, scratch: scratch, products: &products, log: tidy)
+                }
+            }
+            for (number, framework) in program.frameworks.enumerated() {
+                try make("Framework " + framework.target) { id in
+                    log("Framework \(framework.target) (\(number + 1) of \(program.frameworks.count))\n")
+                    try compile(framework, isFramework: true, intentCode: intentCode, minimumOS: minimumOS, importedFolder: importedFolder,
+                                scratch: scratch.appendingPathComponent("Framework \(id)"), modules: modules, products: &products, log: log, tidy: tidy)
+                }
+            }
         }
-        try compile(plan, isFramework: false, intentCode: intentCode, minimumOS: minimumOS, importedFolder: importedFolder, scratch: scratch,
-                    modules: scratch.appendingPathComponent("Modules"), products: &products, log: log, tidy: tidy)
+        /// Describes the App Intents in a program's own code and in the packages and frameworks that are part of it.
+        func describeIntents(_ products: Products, minimumOS: String) throws -> [String: Data] {
+            let values = try products.objects.map(Self.intentValues).filter { files.fileExists(atPath: $0) }.map { try Data(contentsOf: URL(fileURLWithPath: $0)) }
+            guard !values.isEmpty else { return [:] }
+            let metadata = try IntentsMetadata(values: values, minimumOS: minimumOS)
+            for problem in metadata.problems { log("  Shortcuts and Siri won't know \(problem)\n") }
+            return metadata.files
+        }
 
-        log("Linking\n")
+        try makeParts(of: plan, minimumOS: minimumOS)
+        var own = products
+        try compile(plan, isFramework: false, intentCode: intentCode, minimumOS: minimumOS, importedFolder: importedFolder, scratch: scratch,
+                    modules: modules, products: &own, log: log, tidy: tidy)
         let program = scratch.appendingPathComponent("program")
+        try link(plan, own, minimumOS: minimumOS, to: program, log: log, tidy: tidy)
+
+        var intents = [plan.target: try describeIntents(own, minimumOS: minimumOS)]
+        var extensions: [String: URL] = [:], embedded = own.embedded, leftOut: [String] = []
+        for (number, part) in plan.extensions.enumerated() {
+            log("Extension \(part.target) (\(number + 1) of \(plan.extensions.count))\n")
+            do {
+                if let obstacle = Self.obstacle(for: part, sdk: sdk) { throw ImportError(obstacle) }
+                // It can't be for an older iOS than the app, whose compiled frameworks it uses.
+                let least = part.minimumOS.compare(minimumOS, options: .numeric) == .orderedDescending ? part.minimumOS : minimumOS
+                let folder = scratch.appendingPathComponent("Extension \(number)"), program = folder.appendingPathComponent("program")
+                try makeParts(of: part, minimumOS: least)
+                var own = products
+                own.objects = objects(for: part)
+                try compile(part, isFramework: false, intentCode: intentCode, minimumOS: least, importedFolder: importedFolder, scratch: folder,
+                            modules: modules, products: &own, log: log, tidy: tidy)
+                try link(part, own, minimumOS: least, to: program, log: log, tidy: tidy)
+                intents[part.target] = try describeIntents(own, minimumOS: least)
+                extensions[part.target] = program
+                embedded += own.embedded.filter { !embedded.contains($0) }
+            } catch {
+                log("\(error)\n")
+                leftOut.append(part.target)
+            }
+        }
+
+        log("Packaging\n")
+        for skipped in try IPAPackager.package(plan, importedFolder: importedFolder, executable: program,
+                                                  frameworks: embedded, extensions: extensions, intents: intents, to: output) {
+            log("  Left out: \(skipped)\n")
+        }
+        if !leftOut.isEmpty { log("The app was built WITHOUT \(leftOut.joined(separator: ", ")). See above for why.\n") }
+        log(String(format: "Done in %.1f seconds\n", Date().timeIntervalSince(start)))
+    }
+
+    /// Joins everything that was compiled for the app or an extension into a program.
+    private func link(_ plan: BuildPlan, _ products: Products, minimumOS: String, to program: URL, log: (String) -> Void, tidy: @escaping (String) -> Void) throws {
+        log("Linking\n")
         var arguments = [
             "-arch", "arm64", "-platform_version", "ios", minimumOS, PhoneSDK.version(of: sdk) ?? "17.0", "-headerpad", "0x1000", "-dead_strip",
             "-syslibroot", sdk.path, "-o", program.path,
         ] + products.objects + ["-L" + sdk.appendingPathComponent("usr/lib/swift").path, "-lSystem", "-lobjc"]
         arguments += products.linkerArguments + plan.linkerArguments
         for part in [plan] + plan.frameworks { arguments += Self.linkerFlags(part.settings["OTHER_LDFLAGS"] ?? "") }
-        if !products.embedded.isEmpty { arguments += ["-rpath", "@executable_path/Frameworks"] }
-        guard engine.link(arguments, log: tidy) else { throw ImportError("The program couldn't be linked") }
-
-        log("Packaging\n")
-        for skipped in try IPAPackager.package(plan, importedFolder: importedFolder, executable: program,
-                                                  frameworks: products.embedded, to: output) {
-            log("  Left out: \(skipped)\n")
+        if !products.embedded.isEmpty { arguments += ["-rpath", plan.isExtension ? "@executable_path/../../Frameworks" : "@executable_path/Frameworks"] }
+        if plan.isExtension {
+            // iOS starts an extension in its own way, and that then looks for the main function by name if there is one.
+            arguments += ["-e", "_NSExtensionMain", "-framework", "Foundation", "-dead_strip_dylibs"]
+            if products.hasMain { arguments += ["-u", "_main"] }
         }
-        log(String(format: "Done in %.1f seconds\n", Date().timeIntervalSince(start)))
+        guard engine.link(arguments, log: tidy) else { throw ImportError("The program couldn't be linked") }
     }
 
     /// Compiles the app's own code, or one of the project's frameworks.
@@ -188,6 +249,12 @@ public struct ProjectBuilder {
                 extra += ["-emit-objc-header-path", headers.appendingPathComponent(URL(fileURLWithPath: name).lastPathComponent).path]
                 search += ["-I", headers.path]
             }
+            if plan.isExtension { extra.append("-application-extension") }
+            let texts = sources.compactMap { try? String(contentsOfFile: $0, encoding: .utf8) }
+            if texts.contains(where: { $0.contains("AppIntents") }) { extra += try intentArguments(object: object) }
+            if !isFramework {
+                products.hasMain = sources.contains { $0.hasSuffix("/main.swift") } || texts.contains { $0.contains(#/(?m)^[ \t]*@main\b/#) }
+            }
             let arguments = swiftArguments(module: moduleName, language: Self.languageMode(plan.swiftVersion),
                                            files: sources, minimumOS: minimumOS, object: object, extra: extra)
             guard engine.swift(arguments, log: tidy) else { throw ImportError(isFramework ? "The framework \(plan.target) didn't compile" : "The Swift code didn't compile") }
@@ -208,11 +275,22 @@ public struct ProjectBuilder {
             }
         }
 
+        // The names of shared folders belong to whoever wrote the app, so someone else's signature has a different one.
+        if !isFramework, usesAppGroups(plan, importedFolder: importedFolder) {
+            let source = scratch.appendingPathComponent("PocketBuildGroups.c"), object = scratch.appendingPathComponent("groups.o").path
+            try Data(AppGroups.source.utf8).write(to: source)
+            guard engine.clang(clangArguments(source, minimumOS: minimumOS, object: object, arc: false, extra: []), log: tidy) else {
+                throw ImportError("The code for shared folders didn't compile")
+            }
+            products.objects.append(object)
+        }
+
         // A framework's own files read its headers directly, so that they see the one that describes its Swift code.
         if isFramework { search += ["-fmodule-name=" + moduleName, "-Wno-incomplete-umbrella"] }
         if let prefix = settings["GCC_PREFIX_HEADER"], !prefix.isEmpty {
             search += ["-include", prefix.hasPrefix("/") ? prefix : root.appendingPathComponent(prefix).path]
         }
+        if plan.isExtension { search.append("-fapplication-extension") }
         for (number, file) in plan.clangFiles.enumerated() {
             log("Compiling \(url(file).lastPathComponent) (\(number + 1) of \(plan.clangFiles.count))\n")
             // Files in different folders can share a name.
@@ -223,6 +301,14 @@ public struct ProjectBuilder {
             guard engine.clang(arguments, log: tidy) else { throw ImportError("\(url(file).lastPathComponent) didn't compile") }
             products.objects.append(object)
             products.hasCPlusPlus = products.hasCPlusPlus || Self.isCPlusPlus(url(file))
+        }
+    }
+
+    /// Whether an app shares files or settings with its extensions.
+    private func usesAppGroups(_ plan: BuildPlan, importedFolder: URL) -> Bool {
+        ([plan] + plan.frameworks).flatMap { $0.swiftFiles + $0.clangFiles }.contains { path in
+            guard let data = try? Data(contentsOf: path.hasPrefix("/") ? URL(fileURLWithPath: path) : importedFolder.appendingPathComponent(path)) else { return false }
+            return AppGroups.areUsed(in: String(decoding: data, as: UTF8.self))
         }
     }
 
@@ -322,6 +408,15 @@ public struct ProjectBuilder {
             arguments.append(module == "_Concurrency" ? "-disable-implicit-concurrency-module-import" : "-disable-implicit-string-processing-module-import")
         }
         return arguments + extra + files + ["-o", object]
+    }
+
+    /// Where the compiler writes what it knows about App Intents, next to the object file.
+    static func intentValues(object: String) -> String { object + ".values.json" }
+
+    func intentArguments(object: String) throws -> [String] {
+        let protocols = object + ".protocols.json"
+        try JSONSerialization.data(withJSONObject: IntentsMetadata.protocols).write(to: URL(fileURLWithPath: protocols))
+        return ["-emit-const-values-path", Self.intentValues(object: object), "-const-gather-protocols-file", protocols]
     }
 
     /// The compiler takes 4, 4.2, 5 or 6, but projects say "5.0" or even "5.9".

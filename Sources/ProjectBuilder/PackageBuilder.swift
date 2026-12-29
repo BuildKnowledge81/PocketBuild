@@ -5,6 +5,8 @@ import ProjectImporter
 struct Products {
     var objects: [String] = []
     var hasCPlusPlus = false
+    /// Whether there's a main function. Every app has one, but not every extension.
+    var hasMain = false
     /// Frameworks that go inside the app.
     var embedded: [URL] = []
     var libraryFolders: [String] = []
@@ -70,9 +72,10 @@ extension ProjectBuilder {
         products.addSwift(folder: modules)
 
         guard module.swiftFiles.isEmpty else {
-            var sources = module.swiftFiles.map { url($0).path }
+            var sources = module.swiftFiles.map { url($0).path }, hasIntents = false
             for (index, path) in module.swiftFiles.enumerated() {
                 guard let data = try? Data(contentsOf: url(path)) else { throw ImportError("Can't read \(path)") }
+                if data.range(of: Data("AppIntents".utf8)) != nil { hasIntents = true }
                 guard let text = BuildPlan.prepared(String(decoding: data, as: UTF8.self), hasShaders: !module.shaders.isEmpty) else { continue }
                 let copy = folder.appendingPathComponent("\(index)/\(url(path).lastPathComponent)")
                 try files.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -99,6 +102,7 @@ extension ProjectBuilder {
                 "-emit-module-path", modules.appendingPathComponent(module.name + ".swiftmodule").path,
                 "-package-name", module.package.lowercased(), "-D", "SWIFT_PACKAGE", "-suppress-warnings",
             ]
+            if hasIntents { extra += try intentArguments(object: object) }
             for name in options.swiftDefines { extra += ["-D", name] }
             for name in options.upcomingFeatures { extra += ["-enable-upcoming-feature", name] }
             for name in options.experimentalFeatures { extra += ["-enable-experimental-feature", name] }
