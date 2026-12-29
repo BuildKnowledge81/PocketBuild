@@ -89,8 +89,7 @@ struct TimerWidget: Widget {
     }
 
     private func remaining(_ state: TimerActivity.ContentState) -> some View {
-        Store.ran("Activity")
-        return Text(timerInterval: Date.now...max(state.end, .now), countsDown: true).monospacedDigit().frame(maxWidth: 60)
+        Text(timerInterval: Date.now...max(state.end, .now), countsDown: true).monospacedDigit().frame(maxWidth: 60)
     }
 }
 

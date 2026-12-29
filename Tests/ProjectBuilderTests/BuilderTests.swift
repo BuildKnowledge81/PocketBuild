@@ -368,6 +368,9 @@ final class BuilderTests: XCTestCase {
         public protocol IntentResult {}
         public struct Done: IntentResult { public init() {} }
         public protocol AppIntent { associatedtype PerformResult: IntentResult; static var title: String { get }; func perform() -> PerformResult }
+        extension Never: IntentResult {}
+        public protocol WidgetConfigurationIntent: AppIntent { associatedtype NeverResult where NeverResult == Never }
+        extension WidgetConfigurationIntent { public func perform() -> NeverResult { fatalError() } }
         """)
         try write("Hello/Good/Ping.swift", """
         import AppIntents
@@ -375,6 +378,7 @@ final class BuilderTests: XCTestCase {
             static let title: String = "Ping it"
             func perform() -> some IntentResult { Done() }
         }
+        struct Choice: WidgetConfigurationIntent { static let title: String = "Choose" }
         """)
         try write("Hello/Good/words.txt", "Only in the extension")
         try write("Hello/Bad/Bad.swift", "let number: Int = \"text\"\n")
@@ -404,6 +408,8 @@ final class BuilderTests: XCTestCase {
         XCTAssertEqual(try files.contentsOfDirectory(atPath: place.appendingPathComponent("PlugIns/Good.appex").path).sorted(), ["Good", "Info.plist", "Metadata.appintents", "words.txt"])
         let actions = try JSONSerialization.jsonObject(with: Data(contentsOf: place.appendingPathComponent("PlugIns/Good.appex/Metadata.appintents/extract.actionsdata"))) as? [String: Any]
         let ping = try XCTUnwrap((actions?["actions"] as? [String: [String: Any]])?["Ping"], log)
+        let choice = try XCTUnwrap((actions?["actions"] as? [String: [String: Any]])?["Choice"], log)
+        XCTAssertEqual(choice["systemProtocols"] as? [String], ["com.apple.link.systemProtocol.WidgetConfiguration"])
         XCTAssertEqual(ping["mangledTypeName"] as? String, "4Good4PingV")
         XCTAssertEqual((ping["title"] as? [String: Any])?["key"] as? String, "Ping it")
         XCTAssertFalse(files.fileExists(atPath: place.appendingPathComponent("Metadata.appintents").path))

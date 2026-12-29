@@ -55,7 +55,7 @@ struct ContentView: View {
             ("Counter widget read the shared folder", Store.lastRun(of: "Counter with greeting") != nil),
             ("Button in the widget", Store.lastRun(of: "Button") != nil),
             ("Choice widget ran", Store.lastRun(of: "Choice") != nil),
-            ("Live Activity was drawn", Store.lastRun(of: "Activity") != nil),
+            ("Live Activity started", Store.lastRun(of: "Activity") != nil),
             ("Share extension saved a note", Store.note != nil),
         ]
     }
@@ -65,6 +65,8 @@ struct ContentView: View {
             let state = TimerActivity.ContentState(end: .now + 120)
             _ = try Activity.request(attributes: TimerActivity(title: "Tea"), content: ActivityContent(state: state, staleDate: state.end))
             problem = nil
+            Store.ran("Activity")
+            refresh()
         } catch { problem = "\(error)" }
     }
 }

@@ -597,9 +597,9 @@ extension CodeType {
             "title": try title.localized(), "typeSpecificMetadata": nothing, "visibilityMetadata": ["assistantOnly": false, "isDiscoverable": isDiscoverable],
         ]
         try addText("description", to: &out)
+        // The choices of a widget have nothing to run.
+        if has("WidgetConfigurationIntent") || has("ControlConfigurationIntent") { return out }
         guard let result = associated("PerformResult") else {
-            // The choices of a widget have nothing to run.
-            if has("WidgetConfigurationIntent") || has("ControlConfigurationIntent") { return out }
             throw Problem("the compiler doesn't say what perform() returns")
         }
         let resultName = result["substitutedTypeName"] as? String ?? ""

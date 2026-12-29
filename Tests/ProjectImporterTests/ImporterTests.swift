@@ -441,6 +441,7 @@ final class ImporterTests: XCTestCase {
         let info = try IPAPackager.infoPlist(for: plan.extensions[2], importedFolder: example)
         XCTAssertEqual((info["NSExtension"] as? [String: Any])?["NSExtensionPrincipalClass"] as? String, "ShareNote.ShareController")
         XCTAssertEqual(info["CFBundlePackageType"] as? String, "XPC!")
+        XCTAssertEqual(info["CFBundleDisplayName"] as? String, "Save Note")
         XCTAssertNil(info["UILaunchScreen"])
         let widgets = try String(contentsOf: example.appendingPathComponent("Widgets/Widgets.swift"), encoding: .utf8)
         let prepared = try XCTUnwrap(BuildPlan.prepared(widgets))
