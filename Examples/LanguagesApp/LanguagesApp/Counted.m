@@ -24,7 +24,9 @@ static NSInteger living = 0;
 + (BOOL)weakReferencesWork {
     Counted *object = [[Counted alloc] init];
     __weak Counted *reference = object;
-    BOOL before = reference != nil && living == 1;
+    BOOL before;
+    // Reading a weak reference keeps the object until the pool ends.
+    @autoreleasepool { before = reference != nil && living == 1; }
     [object release];
     return before && reference == nil && living == 0;
 }
