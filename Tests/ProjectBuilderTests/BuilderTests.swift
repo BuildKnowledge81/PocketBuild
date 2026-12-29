@@ -480,24 +480,27 @@ final class BuilderTests: XCTestCase {
         // swift-tools-version:5.9
         import PackageDescription
         let package = Package(name: "Kit", products: [.library(name: "Kit", targets: ["Kit"])], targets: [
-            .target(name: "Kit", dependencies: ["c-math", "Objects", "Ready"], swiftSettings: [.define("ON_PHONE", .when(platforms: [.iOS])), .define("ON_LINUX", .when(platforms: [.linux]))]),
+            .target(name: "Kit", dependencies: ["c-math", "Objects", "Ready", "CZ"], swiftSettings: [.define("ON_PHONE", .when(platforms: [.iOS])), .define("ON_LINUX", .when(platforms: [.linux]))]),
             .target(name: "c-math", cSettings: [.define("EXTRA", to: "2"), .headerSearchPath("private")]),
             .target(name: "Objects", dependencies: ["c-math"]),
-            .binaryTarget(name: "Ready", path: "Ready.xcframework"),
+            .binaryTarget(name: "Ready", path: "Ready.xcframework"), .systemLibrary(name: "CZ"),
         ])
         """)
         try write("Hello/Kit/Sources/Kit/Kit.swift", """
         import c_math
         import Objects
         import Ready
+        import CZ
         #if !ON_PHONE || ON_LINUX || !SWIFT_PACKAGE
         #error("Wrong settings")
         #endif
         public struct Kit {
             public init() {}
-            public func total() -> Int32 { math_add(1, 2) + objects_count() + ready_number() }
+            public func total() -> Int32 { math_add(1, 2) + objects_count() + ready_number() + z_number() }
         }
         """)
+        try write("Hello/Kit/Sources/CZ/module.modulemap", "module CZ [system] {\n    header \"shim.h\"\n    link \"zed\"\n    export *\n}\n")
+        try write("Hello/Kit/Sources/CZ/shim.h", "int z_number(void);\n")
         try write("Hello/Kit/Sources/c-math/include/math_add.h", "#pragma once\n#ifdef __cplusplus\nextern \"C\"\n#endif\nint math_add(int a, int b);\n")
         try write("Hello/Kit/Sources/c-math/private/secret.h", "#define SECRET 1\n")
         try write("Hello/Kit/Sources/c-math/add.cpp", "#include \"math_add.h\"\n#include \"secret.h\"\ntemplate <class T> T sum(T a, T b) { return a + b * EXTRA * SECRET; }\nint math_add(int a, int b) { return sum(a, b); }\n")
@@ -520,7 +523,7 @@ final class BuilderTests: XCTestCase {
         try files.copyItem(at: miniSDK, to: sdk)
         try files.copyItem(at: stdlib.appendingPathComponent("lib"), to: sdk.appendingPathComponent("usr/lib/swift"))
         // Enough for the linker to make a program that never runs.
-        for (name, symbols) in [("libc++", "___gxx_personality_v0"), ("libobjc", "__objc_empty_cache, _objc_msgSend, ___objc_personality_v0, _sel_registerName, _objc_getClass, _objc_registerClassPair, _class_addMethod, _objc_allocateClassPair")] {
+        for (name, symbols) in [("libzed", "_z_number"), ("libc++", "___gxx_personality_v0"), ("libobjc", "__objc_empty_cache, _objc_msgSend, ___objc_personality_v0, _sel_registerName, _objc_getClass, _objc_registerClassPair, _class_addMethod, _objc_allocateClassPair")] {
             let file = sdk.appendingPathComponent("usr/lib/\(name).tbd")
             try? files.removeItem(at: file)
             try Data("--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-ios ]\ninstall-name: '/usr/lib/\(name).dylib'\nexports:\n  - targets: [ arm64-ios ]\n    symbols: [ \(symbols) ]\n...\n".utf8).write(to: file)

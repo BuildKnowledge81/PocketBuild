@@ -57,10 +57,10 @@ final class BuildModel: ObservableObject {
         isBuilding = true
         defer { isBuilding = false }
         (log, ipa, progress) = ("", nil, "")
-        let folder = project.folder, number = selected
+        let folder = project.folder, number = selected, token = GitHubToken.saved
         do {
             try await Task.detached(priority: .userInitiated) { [weak self] in
-                try await PackageDownloader.run(importedFolder: folder, log: { text in Task { @MainActor in self?.log += text } },
+                try await PackageDownloader.run(importedFolder: folder, token: token, log: { text in Task { @MainActor in self?.log += text } },
                                                 progress: { text in Task { @MainActor in self?.progress = text } }) {
                     guard let file = ProjectImporter.findProjects(in: folder).first else { throw ImportError("The Xcode project is missing") }
                     let plans = try ProjectImporter.plans(for: file, importedFolder: folder)

@@ -368,6 +368,9 @@ public enum ProjectImporter {
         if !interfaceProblems.isEmpty {
             add(.risky, "Storyboards", "Some parts will be missing or look different: \(list(Set(interfaceProblems).sorted())).")
         }
+        // Xcode writes these down as things to finish before the app.
+        var plugins = (target.object["dependencies"]?.strings ?? []).compactMap { project.objects[$0]?["productRef"]?.string }
+            .compactMap { project.objects[$0]?["productName"]?.string }.filter { $0.hasPrefix("plugin:") }.map { String($0.dropFirst(7)) }
         if !plan.packageProducts.isEmpty && isProgram {
             let resolved = PackageResolver(products: plan.packageProducts, sources: project.packages.filter { !$0.isLocal }.map {
                 PackageDownload(location: $0.location, requirement: $0.requirement)
@@ -380,9 +383,13 @@ public enum ProjectImporter {
             if !resolved.problems.isEmpty {
                 add(.blocked, "Packages that can't be built", list(resolved.problems, limit: 3) + ".")
             }
+            plugins += resolved.plugins
             if !resolved.notes.isEmpty {
                 add(.risky, "Macros from another version", "PocketBuild comes with these: \(list(resolved.notes)). The project has another version. If building fails there, update the package in Xcode.")
             }
+        }
+        if !plugins.isEmpty {
+            add(.risky, "Build plugins", "iOS can't run these, so they'd be skipped: \(list(Set(plugins).sorted())). If one of them writes code, add that code to the project first.")
         }
         let phases = project.phases(of: target)
 

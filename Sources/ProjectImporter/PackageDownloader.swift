@@ -93,8 +93,11 @@ public struct PackageDownloader {
     let pins: [String: String]
     let log: (String) -> Void
     let progress: (String) -> Void
+    /// The person's own GitHub token, for packages that only they can see.
+    let token: String?
 
-    public init(importedFolder: URL, log: @escaping (String) -> Void, progress: @escaping (String) -> Void = { _ in }) {
+    public init(importedFolder: URL, token: String? = nil, log: @escaping (String) -> Void, progress: @escaping (String) -> Void = { _ in }) {
+        self.token = token.flatMap { $0.isEmpty ? nil : $0 }
         folder = importedFolder.appendingPathComponent(Self.folderName)
         pins = Self.pins(in: importedFolder)
         self.log = log
@@ -103,9 +106,9 @@ public struct PackageDownloader {
 
     /// Downloads everything `find` asks for, then looks again, because packages can need other packages.
     /// `progress` gets a short text about the current download, about twice a second.
-    public static func run(importedFolder: URL, log: @escaping (String) -> Void, progress: @escaping (String) -> Void = { _ in },
+    public static func run(importedFolder: URL, token: String? = nil, log: @escaping (String) -> Void, progress: @escaping (String) -> Void = { _ in },
                            find: () throws -> [PackageDownload]) async throws {
-        let downloader = PackageDownloader(importedFolder: importedFolder, log: log, progress: progress)
+        let downloader = PackageDownloader(importedFolder: importedFolder, token: token, log: log, progress: progress)
         var done: Set<String> = []
         for _ in 0..<60 {
             let wanted = try find().filter { !done.contains($0.key) }
@@ -156,17 +159,18 @@ public struct PackageDownloader {
         guard commit.count <= 64, !commit.isEmpty, commit.allSatisfy({ $0.isHexDigit }) else { throw ImportError("\(id) has an unusual version, \(commit)") }
         log("Downloading \(id) (\(version))\n")
         let target = package.folder.map { folder.deletingLastPathComponent().appendingPathComponent($0) } ?? folder.appendingPathComponent(id)
-        try await fetch(repository.zip(commit), to: target, name: id)
+        try await fetch(repository, commit, to: target, name: id)
         for part in Self.missingParts(of: target) {
             // The list of files says which version of the other repository belongs here.
             guard let address = repository.details(commit, part.path), let other = Repository(part.location) else {
                 throw ImportError("\(id) needs \(part.location), which can only be downloaded from GitHub")
             }
-            let (data, _) = try await URLSession.shared.data(from: address)
+            // GitHub answers more questions an hour for people it knows.
+            let (data, _) = try await URLSession.shared.data(for: Self.request(address, token: token))
             guard let version = Self.partVersion(in: data) else { throw ImportError("\(id) needs \(part.location), but GitHub didn't say which version") }
             let name = PackageDownload(location: part.location).identity
             log("Downloading \(name) (\(version.prefix(7))), a part of \(id)\n")
-            try await fetch(other.zip(version), to: target.appendingPathComponent(part.path), name: name)
+            try await fetch(other, version, to: target.appendingPathComponent(part.path), name: name)
         }
     }
 
@@ -203,9 +207,13 @@ public struct PackageDownloader {
 
     /// Finds the newest version that fits, by asking for the list that git itself uses.
     private func choose(_ package: PackageDownload, from repository: Repository) async throws -> (commit: String, version: String) {
-        let (data, response) = try await URLSession.shared.data(from: repository.versions)
+        var (data, response) = try await URLSession.shared.data(from: repository.versions)
+        if (response as? HTTPURLResponse)?.statusCode != 200, token != nil, repository.privateZip != nil {
+            (data, response) = try await URLSession.shared.data(for: Self.request(repository.versions, token: token))
+        }
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-            throw ImportError("\(package.location) can't be reached. It may be private, or it may have moved.")
+            guard repository.privateZip != nil else { throw ImportError("\(package.location) can't be reached. It may be private, or it may have moved.") }
+            throw Self.hidden(package.identity, hasToken: token != nil)
         }
         let found = Self.references(in: data)
         if case .branch(let name) = package.requirement {
@@ -267,13 +275,45 @@ public struct PackageDownloader {
         try await fetch(url, to: target, name: url.lastPathComponent, checksum: package.checksum, dropFirstFolder: false)
     }
 
+    private func fetch(_ repository: Repository, _ commit: String, to target: URL, name: String) async throws {
+        do { try await fetch(repository.zip(commit), to: target, name: name) } catch let error as MissingFile {
+            guard let zip = repository.privateZip?(commit) else { throw error }
+            guard token != nil else { throw Self.hidden(name, hasToken: false) }
+            do { try await fetch(zip, to: target, name: name) } catch is MissingFile { throw Self.hidden(name, hasToken: true) }
+        }
+    }
+
+    struct MissingFile: Error, CustomStringConvertible, LocalizedError {
+        let name: String
+        var description: String { "\(name) couldn't be downloaded" }
+        var errorDescription: String? { description }
+    }
+
+    /// GitHub doesn't say whether a package is private or doesn't exist.
+    static func hidden(_ name: String, hasToken: Bool) -> ImportError {
+        ImportError(hasToken ? "\(name) couldn't be found with your GitHub token. Check that the token hasn't expired and can read that repository"
+            : "\(name) couldn't be found. If it's private, tap + on the first screen, then Private Packages")
+    }
+
+    /// The token only goes to GitHub itself, never to other sites that a project mentions.
+    static func request(_ url: URL, token: String?) -> URLRequest {
+        var request = URLRequest(url: url)
+        guard let token, url.scheme == "https", url.user == nil, url.port == nil else { return request }
+        switch url.host {
+        case "github.com": request.setValue("Basic " + Data("x-access-token:\(token)".utf8).base64EncodedString(), forHTTPHeaderField: "Authorization")
+        case "api.github.com": request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        default: break
+        }
+        return request
+    }
+
     private func fetch(_ url: URL, to target: URL, name: String, checksum: String? = nil, dropFirstFolder: Bool = true) async throws {
         let files = FileManager.default
         let file = files.temporaryDirectory.appendingPathComponent("PocketBuild-\(UUID().uuidString).zip")
         defer { try? files.removeItem(at: file) }
         let response = try await receive(url, as: file, name: name)
         progress("\(name): unpacking")
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw ImportError("\(name) couldn't be downloaded") }
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw MissingFile(name: name) }
         let data = try Data(contentsOf: file, options: .mappedIfSafe)
         #if canImport(CryptoKit)
         if let checksum, SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() != checksum.lowercased() {
@@ -302,7 +342,7 @@ public struct PackageDownloader {
                 progress("\(name): " + Self.describe(received: received, expected: expected))
             }
             let session = URLSession(configuration: .default, delegate: receiver, delegateQueue: nil)
-            session.downloadTask(with: url).resume()
+            session.downloadTask(with: Self.request(url, token: token)).resume()
             session.finishTasksAndInvalidate()
         }
     }
@@ -357,6 +397,8 @@ public struct PackageDownloader {
     struct Repository {
         let versions: URL
         let zip: (String) -> URL
+        /// The same for repositories that need a token.
+        private(set) var privateZip: ((String) -> URL)?
         /// Where to ask about one file or folder.
         private(set) var details: (_ commit: String, _ path: String) -> URL? = { _, _ in nil }
 
@@ -376,6 +418,7 @@ public struct PackageDownloader {
             case "github.com", "www.github.com":
                 guard path.count == 2 else { return nil }
                 zip = { URL(string: "https://codeload.github.com")!.appendingPathComponent("\(path[0])/\(path[1])/zip/\($0)") }
+                privateZip = { URL(string: "https://api.github.com")!.appendingPathComponent("repos/\(path[0])/\(path[1])/zipball/\($0)") }
                 details = { commit, file in
                     var address = URLComponents(string: "https://api.github.com")
                     address?.path = "/repos/\(path[0])/\(path[1])/contents/\(file)"

@@ -5,6 +5,7 @@ struct ProjectListView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var picking: DocumentPicker.Kind?
     @State private var problem: String?
+    @State private var showsPrivatePackages = false
 
     var body: some View {
         NavigationStack {
@@ -58,12 +59,15 @@ struct ProjectListView: View {
                     Button("Import Folder", systemImage: "folder") { picking = .folder }
                     Button("Add C Example", systemImage: "sparkles") { addExample("HelloPhone") }
                     Button("Add Swift Example", systemImage: "swift") { addExample("HelloSwift") }
+                    Divider()
+                    Button("Private Packages", systemImage: "key") { showsPrivatePackages = true }
                 }
                 .disabled(library.isImporting)
             }
             .sheet(item: $picking) { kind in
                 DocumentPicker(kind: kind) { add($0) }.ignoresSafeArea()
             }
+            .sheet(isPresented: $showsPrivatePackages) { PrivatePackagesView() }
             // A zip shared to PocketBuild from another app.
             .onOpenURL { add($0) }
             .onChange(of: scenePhase) { _, phase in if phase == .active { library.reload() } }

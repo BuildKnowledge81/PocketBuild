@@ -37,6 +37,8 @@ struct PackageResolver {
     private(set) var problems: [String] = []
     /// Macros that come with PocketBuild and differ from the ones in the project.
     private(set) var notes: [String] = []
+    /// Programs that packages run while building, which iOS can't.
+    private(set) var plugins: [String] = []
     /// What to download to find the missing products.
     private(set) var downloads: [PackageDownload] = []
 
@@ -120,6 +122,7 @@ struct PackageResolver {
         case .systemLibrary: addSystemLibrary(target, in: package); return
         case .testTarget: report("\(name) is a kind of package that isn't supported yet"); return
         }
+        for plugin in target.plugins where !plugins.contains(plugin) { plugins.append(plugin) }
         for part in package.manifest.notUnderstood where part.hasSuffix(" of \(name)") && !part.contains("Settings of ") || part == "changes to targets" {
             report("\(package.name): can't fully read the \(part)")
         }

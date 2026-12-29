@@ -176,6 +176,28 @@ final class PackageCodeTests: XCTestCase {
         XCTAssertTrue(PackageMacros(version: "1", code: 0xcbf4_3926).match(files))
     }
 
+    func testTokenOnlyGoesToGitHub() throws {
+        func header(_ url: String, _ token: String? = "secret") -> String? { PackageDownloader.request(URL(string: url)!, token: token).value(forHTTPHeaderField: "Authorization") }
+        let kit = try XCTUnwrap(PackageDownloader.Repository("git@github.com:me/Kit.git")), sha = String(repeating: "a", count: 40)
+        XCTAssertEqual(kit.privateZip?(sha).absoluteString, "https://api.github.com/repos/me/Kit/zipball/\(sha)")
+        XCTAssertEqual(header(kit.privateZip!(sha).absoluteString), "Bearer secret")
+        XCTAssertEqual(header(kit.versions.absoluteString), "Basic " + Data("x-access-token:secret".utf8).base64EncodedString())
+        for other in ["https://gitlab.com/a/b", "https://github.com.evil.com/a", "http://github.com/a", "https://evil.com/github.com", "https://codeload.github.com/a", "https://github.com:444/a", "https://a@github.com/b"] {
+            XCTAssertNil(header(other), other)
+        }
+        XCTAssertNil(header("https://api.github.com/a", nil))
+        XCTAssertNil(PackageDownloader.Repository("https://gitlab.com/x/kit")?.privateZip)
+        XCTAssertTrue("\(PackageDownloader.hidden("kit", hasToken: false))".contains("Private Packages"))
+    }
+
+    func testPluginsAreMentioned() throws {
+        try write("App/P/Package.swift", #"let package = Package(name: "P", products: [.library(name: "P", targets: ["P"])], targets: [.target(name: "P", plugins: [.plugin(name: "Lint", package: "lint"), "Own"]), .plugin(name: "Own", capability: .buildTool())])"#)
+        try write("App/P/Sources/P/A.swift")
+        let r = PackageResolver(products: ["P"], importedFolder: folder)
+        XCTAssertEqual(r.plugins, ["Lint", "Own"])
+        XCTAssertEqual(r.problems, [])
+    }
+
     func testFindsRepositoriesInsidePackages() throws {
         try write("P/Package.swift", #"let package = Package(name: "P", targets: [.target(name: "web", path: ".", sources: ["web/src"], publicHeadersPath: "inc"), .testTarget(name: "T", path: "Tests")])"#)
         try write("P/.gitmodules", "[submodule \"web\"]\n\tpath = web\n\turl = https://github.com/a/web\n[submodule \"t\"]\n\tpath = Tests/data\n\turl = https://github.com/a/data\n[submodule \"x\"]\n\tpath = ../x\n\turl = https://github.com/a/x\n")

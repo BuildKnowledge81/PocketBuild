@@ -11,6 +11,8 @@ public struct PackageManifest {
         public var exclude: [String]
         public var resources: [String]
         public var dependencies: [Dependency]
+        /// Programs that run before this target is compiled.
+        public var plugins: [String] = []
         /// Resources that keep their folders, from `.copy`. These are in `resources` too.
         public var copies: [String] = []
         /// Where a C module's public headers are.
@@ -118,6 +120,7 @@ public struct PackageManifest {
             target.copies = copies
             target.headers = a["publicHeadersPath"]?.string
             target.url = a["url"]?.string
+            target.plugins = list(a["plugins"], "plugins of \(name)").compactMap { if case .call(_, let plugin) = $0 { plugin["name"]?.string ?? plugin.unnamed.first?.string } else { $0.string } }
             target.checksum = a["checksum"]?.string
             for key in ["swiftSettings", "cSettings", "cxxSettings", "linkerSettings"] {
                 for setting in list(a[key], "\(key) of \(name)") {
