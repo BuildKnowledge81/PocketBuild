@@ -226,6 +226,46 @@ final class PackageCodeTests: XCTestCase {
         XCTAssertTrue("\(PackageDownloader.hidden("kit", hasToken: false))".contains("Private Packages"))
     }
 
+    /// Some packages look for a copy of another package next to them, before they ask for a download.
+    func testPackagesThatLookAroundThem() throws {
+        try write("App/P/Package.swift", #"""
+        let package = Package(name: "P", products: [.library(name: "P", targets: ["P"])], targets: [.target(name: "P")])
+        var kitPath = FileManager.default.currentDirectoryPath + "/Kit"
+        if !FileManager.default.fileExists(atPath: kitPath) {
+            kitPath = FileManager.default.currentDirectoryPath + "/../Kit"
+        }
+
+        if !FileManager.default.fileExists(atPath: kitPath), let url = URL(string: #file) {
+            let path = url.deletingLastPathComponent().path
+            if !path.contains("/checkouts/") {
+                kitPath = path + "/../Kit"
+            }
+        }
+
+        if FileManager.default.fileExists(atPath: kitPath + "/Package.swift") {
+            package.dependencies += [
+                .package(path: kitPath),
+            ]
+        } else {
+            package.dependencies += [
+                .package(url: "https://github.com/a/Kit.git", from: "6.1.3"),
+            ]
+        }
+        """#)
+        try write("App/P/Sources/P/A.swift")
+        let place = folder.appendingPathComponent("App/P")
+        let manifest = try PackageManifest(source: String(contentsOf: place.appendingPathComponent("Package.swift"), encoding: .utf8), folder: place)
+        XCTAssertEqual(manifest.problems, [])
+        XCTAssertEqual(manifest.notUnderstood, [])
+        XCTAssertEqual(manifest.packages.map(\.location), ["https://github.com/a/Kit.git"])
+        // Code that can't be followed is no reason to refuse the package.
+        try write("App/P/Package.swift", #"let package = Package(name: "P", products: [.library(name: "P", targets: ["P"])], targets: [.target(name: "P")])"# + "\nsomething.odd(package)\n")
+        let r = PackageResolver(products: ["P"], importedFolder: folder)
+        XCTAssertEqual(r.problems, [])
+        XCTAssertEqual(r.uncertain, ["P"])
+        XCTAssertEqual(r.modules.map(\.name), ["P"])
+    }
+
     func testPluginsAreMentioned() throws {
         try write("App/P/Package.swift", #"let package = Package(name: "P", products: [.library(name: "P", targets: ["P"])], targets: [.target(name: "P", plugins: [.plugin(name: "Lint", package: "lint"), "Own"]), .plugin(name: "Own", capability: .buildTool())])"#)
         try write("App/P/Sources/P/A.swift")

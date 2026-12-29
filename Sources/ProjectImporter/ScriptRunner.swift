@@ -785,6 +785,8 @@ final class ScriptRunner {
         case .tuple(let parts):
             if let found = parts.first(where: { $0.0 == name }) ?? Int(name).flatMap({ parts.indices.contains($0) ? parts[$0] : nil }) { return found.1 }
             if parts.count == 2, let i = ["key": 0, "value": 1, "offset": 0, "element": 1][name] { return parts[i].1 }
+        // Xcode runs this code in a folder of its own choice. Files next to the package are never found, as when it was downloaded.
+        case .builtin("FileManager") where name == "currentDirectoryPath": return .text(folder?.path ?? "/")
         case .builtin("ProcessInfo"): return name == "environment" ? .table([]) : .unknown("ProcessInfo.\(name)")
         default: break
         }

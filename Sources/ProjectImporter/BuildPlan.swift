@@ -426,6 +426,9 @@ public enum ProjectImporter {
             if !resolved.problems.isEmpty {
                 add(.blocked, "Packages that can't be built", list(resolved.problems, limit: 3) + ".")
             }
+            if !resolved.uncertain.isEmpty {
+                add(.risky, "Packages with unusual code", "PocketBuild couldn't follow everything in the Package.swift of \(list(resolved.uncertain.sorted())). It may still build fine.")
+            }
             plugins += resolved.plugins
             if !resolved.notes.isEmpty {
                 add(.risky, "Macros from another version", "PocketBuild comes with these: \(list(resolved.notes)). The project has another version. If building fails there, update the package in Xcode.")

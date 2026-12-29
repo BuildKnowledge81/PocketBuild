@@ -43,6 +43,8 @@ struct PackageResolver {
     private(set) var notes: [String] = []
     /// Programs that packages run while building, which iOS can't.
     private(set) var plugins: [String] = []
+    /// Packages with code that couldn't be followed, which may not matter.
+    private(set) var uncertain: [String] = []
     /// What to download to find the missing products.
     private(set) var downloads: [PackageDownload] = []
 
@@ -126,8 +128,9 @@ struct PackageResolver {
         case .systemLibrary: addSystemLibrary(target, in: package); return
         case .testTarget: report("\(name) is a kind of package that isn't supported yet"); return
         }
+        if package.manifest.notUnderstood.contains("changes to targets"), !uncertain.contains(package.name) { uncertain.append(package.name) }
         for plugin in target.plugins where !plugins.contains(plugin) { plugins.append(plugin) }
-        for part in package.manifest.notUnderstood where part.hasSuffix(" of \(name)") && !part.contains("Settings of ") || part == "changes to targets" {
+        for part in package.manifest.notUnderstood where part.hasSuffix(" of \(name)") && !part.contains("Settings of ") {
             report("\(package.name): can't fully read the \(part)")
         }
         for dependency in target.dependencies {
