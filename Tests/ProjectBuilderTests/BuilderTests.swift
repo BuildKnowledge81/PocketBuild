@@ -311,6 +311,25 @@ final class BuilderTests: XCTestCase {
         XCTAssertEqual(ProjectBuilder.withoutSystemMessages(noise), "")
     }
 
+    func testSwiftSettings() {
+        XCTAssertEqual(ProjectBuilder.swiftSettings([:], language: "5"), [])
+        XCTAssertEqual(ProjectBuilder.swiftSettings(["SWIFT_APPROACHABLE_CONCURRENCY": "YES", "SWIFT_DEFAULT_ACTOR_ISOLATION": "MainActor", "SWIFT_UPCOMING_FEATURE_INFER_ISOLATED_CONFORMANCES": "NO",
+                                                     "SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY": "YES", "SWIFT_UPCOMING_FEATURE_EXISTENTIAL_ANY": "NO", "SWIFT_UPCOMING_FEATURE_IMPORT_OBJC_FORWARD_DECLS": "YES"], language: "6"),
+                       ["-enable-upcoming-feature", "NonisolatedNonsendingByDefault", "-enable-upcoming-feature", "MemberImportVisibility", "-default-isolation", "MainActor"])
+        XCTAssertEqual(ProjectBuilder.swiftSettings(["SWIFT_APPROACHABLE_CONCURRENCY": "YES"], language: "5").count, 10)
+        XCTAssertEqual(ProjectBuilder.swiftSettings(["OTHER_SWIFT_FLAGS": "-Xfrontend -enable-experimental-feature -Xfrontend Extern -DX"], language: "5"), ["-enable-experimental-feature", "Extern"])
+    }
+
+    func testMinimumOfPackages() {
+        func least(_ own: String?, _ app: String, _ needs: [String] = []) -> String {
+            var module = PackageModule(name: "A", package: "a")
+            (module.minimumOS, module.dependencies) = (own, needs)
+            return ProjectBuilder.minimumOS(of: module, app: app, made: ["New": "16.0"])
+        }
+        XCTAssertEqual([least(nil, "17.0"), least("13.0", "17.0"), least("16.4", "17.0"), least("18.0", "17.0"), least("13.0", "14.0"), least("13.0", "17.0", ["New", "Other"])],
+                       ["15.0", "15.0", "16.4", "17.0", "14.0", "16.0"])
+    }
+
     func testLinkerFlags() {
         XCTAssertEqual(ProjectBuilder.linkerFlags("-framework UIKit -ObjC -lz -Xlinker x -weak_framework MapKit -framework"),
                        ["-framework", "UIKit", "-ObjC", "-lz", "-weak_framework", "MapKit"])
@@ -479,7 +498,7 @@ final class BuilderTests: XCTestCase {
         try write("Hello/Kit/Package.swift", """
         // swift-tools-version:5.9
         import PackageDescription
-        let package = Package(name: "Kit", products: [.library(name: "Kit", targets: ["Kit"])], targets: [
+        let package = Package(name: "Kit", platforms: [.iOS(.v13)], products: [.library(name: "Kit", targets: ["Kit"])], targets: [
             .target(name: "Kit", dependencies: ["c-math", "Objects", "Ready", "CZ"], swiftSettings: [.define("ON_PHONE", .when(platforms: [.iOS])), .define("ON_LINUX", .when(platforms: [.linux]))]),
             .target(name: "c-math", cSettings: [.define("EXTRA", to: "2"), .headerSearchPath("private")]),
             .target(name: "Objects", dependencies: ["c-math"]),
@@ -494,6 +513,10 @@ final class BuilderTests: XCTestCase {
         #if !ON_PHONE || ON_LINUX || !SWIFT_PACKAGE
         #error("Wrong settings")
         #endif
+        // Fine for a package that supports older versions, even in an app that doesn't.
+        @available(iOS, introduced: 13, obsoleted: 17) public struct Old<T> { let value: T }
+        @available(iOS, introduced: 13, obsoleted: 17) extension Old: Equatable where T: Equatable {}
+        extension Old { func again() -> Old { self } }
         public struct Kit {
             public init() {}
             public func total() -> Int32 { math_add(1, 2) + objects_count() + ready_number() + z_number() }

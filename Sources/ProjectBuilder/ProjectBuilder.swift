@@ -80,7 +80,7 @@ public struct ProjectBuilder {
         defer { watcher?.cancel() }
 
         // An extension uses the same packages and frameworks as the app, so each is compiled once: the object files, by name.
-        var products = Products(), made: [String: [String]] = [:]
+        var products = Products(), made: [String: [String]] = [:], packageMinimums: [String: String] = [:]
         func objects(for program: BuildPlan) -> [String] {
             (program.packageModules.map { "Package " + $0.name } + program.frameworks.map { "Framework " + $0.target }).flatMap { made[$0] ?? [] }
         }
@@ -100,7 +100,9 @@ public struct ProjectBuilder {
             for (number, module) in program.packageModules.enumerated() {
                 try make("Package " + module.name) { id in
                     log("Package \(module.name) (\(number + 1) of \(program.packageModules.count))\n")
-                    try build(module, number: id, minimumOS: minimumOS, url: url, scratch: scratch, products: &products, log: tidy)
+                    let least = Self.minimumOS(of: module, app: minimumOS, made: packageMinimums)
+                    packageMinimums[module.name] = least
+                    try build(module, number: id, minimumOS: least, url: url, scratch: scratch, products: &products, log: tidy)
                 }
             }
             for (number, framework) in program.frameworks.enumerated() {
@@ -243,6 +245,7 @@ public struct ProjectBuilder {
                 extra += (search + defines).flatMap { ["-Xcc", $0] }
             }
             for name in Self.words(settings["SWIFT_ACTIVE_COMPILATION_CONDITIONS"] ?? "") { extra += ["-D", name] }
+            extra += Self.swiftSettings(settings, language: Self.languageMode(plan.swiftVersion))
             let flags = Self.words(settings["OTHER_SWIFT_FLAGS"] ?? "")
             for (flag, name) in zip(flags, flags.dropFirst()) where flag == "-D" { extra += ["-D", name] }
             for flag in flags where flag.hasPrefix("-D") && flag.count > 2 { extra += ["-D", String(flag.dropFirst(2))] }

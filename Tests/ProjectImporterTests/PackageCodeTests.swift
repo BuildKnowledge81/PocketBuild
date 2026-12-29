@@ -190,6 +190,20 @@ final class PackageCodeTests: XCTestCase {
         XCTAssertNil(BuildPlan.prepared("#if compiler(>=6.4)"))
     }
 
+    func testPackageSettings() throws {
+        func manifest(_ platforms: String) throws -> PackageManifest {
+            try PackageManifest(source: #"""
+            let package = Package(name: "A", platforms: [\#(platforms)], targets: [.target(name: "A", swiftSettings: [.defaultIsolation(MainActor.self), .unsafeFlags(["-Xfrontend", "-enable-experimental-feature", "-Xfrontend", "Extern"])]),
+                .target(name: "B", swiftSettings: [.defaultIsolation(nil)])])
+            """#)
+        }
+        XCTAssertEqual(try ["", ".macOS(.v13)", ".macOS(.v13), .iOS(.v16)", ".iOS(.v13_4)", #".iOS("17.2")"#, #".iOS("x; y")"#].map { try manifest($0).minimumOS }, [nil, nil, "16.0", "13.4", "17.2", nil])
+        let made = try manifest("")
+        XCTAssertEqual(made.targets.map(\.options.isOnMainActor), [true, false])
+        XCTAssertEqual(made.targets[0].options.experimentalFeatures, ["Extern"])
+        XCTAssertEqual(made.notUnderstood, [])
+    }
+
     func testTokenOnlyGoesToGitHub() throws {
         func header(_ url: String, _ token: String? = "secret") -> String? { PackageDownloader.request(URL(string: url)!, token: token).value(forHTTPHeaderField: "Authorization") }
         let kit = try XCTUnwrap(PackageDownloader.Repository("git@github.com:me/Kit.git")), sha = String(repeating: "a", count: 40)

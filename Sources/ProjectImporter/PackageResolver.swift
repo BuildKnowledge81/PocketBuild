@@ -17,6 +17,8 @@ public struct PackageModule: Codable, Equatable {
     /// The folder that `options.headerFolders` are inside.
     public var folder = ""
     public var language = "5"
+    /// The oldest iOS that the package says it works on.
+    public var minimumOS: String?
     public var options = CompileOptions()
     /// The folder in the app that holds this module's resources.
     public var bundle = ""
@@ -145,6 +147,7 @@ struct PackageResolver {
         module.dependencies = target.dependencies.flatMap { moduleNames(for: $0, in: package) }
         module.folder = relative(folder)
         module.language = target.options.language ?? package.manifest.language
+        module.minimumOS = package.manifest.minimumOS
         module.options = target.options
         module.bundle = "\(package.name)_\(name).bundle"
         collect(target, in: folder, into: &module)

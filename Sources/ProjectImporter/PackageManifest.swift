@@ -43,6 +43,8 @@ public struct PackageManifest {
     public private(set) var name = ""
     /// The Swift version to compile as.
     public private(set) var language = "5"
+    /// The oldest iOS it works on, if it says so.
+    public private(set) var minimumOS: String?
     public private(set) var products: [String: [String]] = [:]
     public private(set) var targets: [Target] = []
     public private(set) var packages: [Source] = []
@@ -77,6 +79,14 @@ public struct PackageManifest {
         }
         if case .list(let modes)? = package["swiftLanguageModes"] ?? package["swiftLanguageVersions"],
            let newest = modes.compactMap(Self.languageMode).max() { language = newest }
+        for case .call("iOS", let platform) in list(package["platforms"], "platforms") {
+            switch platform.unnamed.first {
+            case .member(let name)?: minimumOS = name.dropFirst().split(separator: "_").joined(separator: ".") + (name.contains("_") ? "" : ".0")
+            case .text(let version)?: minimumOS = version
+            default: break
+            }
+            if minimumOS?.allSatisfy({ $0.isASCII && $0.isNumber || $0 == "." }) == false { minimumOS = nil }
+        }
         var features: [String: [String]] = [:]
         for item in list(package["traits"], "traits") {
             guard case .call(let kind, let trait) = item else { features[item.string ?? ""] = []; continue }
@@ -232,13 +242,32 @@ public struct CompileOptions: Codable, Equatable {
     public var libraries: [String] = []
     /// Whether Swift code uses C++ directly.
     public var usesCPlusPlus = false
+    /// Whether code belongs to the main actor unless it says otherwise.
+    public var isOnMainActor = false
 
     public init() {}
+
+    public init(swiftFlags: [String]) { addSwiftFlags(swiftFlags) }
+
+    /// Finds the features in options for the compiler.
+    private mutating func addSwiftFlags(_ flags: [String]) {
+        let flags = flags.filter { $0 != "-Xfrontend" }
+        for (flag, value) in zip(flags, flags.dropFirst()) {
+            switch flag {
+            case "-enable-upcoming-feature": upcomingFeatures.append(value)
+            case "-enable-experimental-feature": experimentalFeatures.append(value)
+            case "-default-isolation": isOnMainActor = value == "MainActor"
+            default: break
+            }
+        }
+    }
 
     mutating func add(_ kind: String, _ a: ManifestReader.Arguments, from list: String, traits: Set<String>) {
         let condition = a.all.map(\.value).first { if case .call("when", _) = $0 { return true } else { return false } }
         guard PackageManifest.applies(condition, traits: traits), let first = a.unnamed.first else { return }
         if kind == "swiftLanguageMode" || kind == "swiftLanguageVersion" { language = PackageManifest.languageMode(first) }
+        if kind == "defaultIsolation" { isOnMainActor = first == .member("MainActor") }
+        if kind == "unsafeFlags", list == "swiftSettings", case .list(let flags) = first { addSwiftFlags(flags.compactMap(\.string)) }
         if kind == "interoperabilityMode" { usesCPlusPlus = first == .member("Cxx") }
         guard let value = first.string else { return }
         switch kind {
@@ -277,6 +306,7 @@ enum ManifestReader {
         case .text(let s): return .text(s)
         case .number(let n): return .text("\(n)")
         case .list(let items): return .list(items.map(self.value))
+        case .type(let name): return .member(name)
         case .member(let name, _, let values): return values.isEmpty ? .member(name) : .call(name, arguments(values))
         case .object(let object): return .call(object.kind, arguments(object.fields))
         case .range(.text(let a), .text(let b), let isClosed): return .range(a, b, isClosed)

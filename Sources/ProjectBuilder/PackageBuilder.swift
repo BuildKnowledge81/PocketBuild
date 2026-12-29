@@ -107,6 +107,7 @@ extension ProjectBuilder {
             for name in options.swiftDefines { extra += ["-D", name] }
             for name in options.upcomingFeatures { extra += ["-enable-upcoming-feature", name] }
             for name in options.experimentalFeatures { extra += ["-enable-experimental-feature", name] }
+            if options.isOnMainActor { extra += ["-default-isolation", "MainActor"] }
             if options.usesCPlusPlus { extra.append("-cxx-interoperability-mode=default") }
             let arguments = swiftArguments(module: module.name, language: Self.languageMode(module.language), files: sources,
                                            minimumOS: minimumOS, object: object, extra: extra)
