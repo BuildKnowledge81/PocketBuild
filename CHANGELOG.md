@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.25.1 (30 December 2026)
+- Swift packages get their translations and screens, also when they don't list them. That fixes "type 'Bundle' has no member 'module'"
+
 ## 0.25.0 (30 December 2026)
 - Builds projects that only have a project.yml, which other people turn into an Xcode project with XcodeGen
 - That also works for parts of a project that only have a project.yml

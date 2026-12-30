@@ -205,10 +205,15 @@ final class XcodeGenTests: XCTestCase {
             "project.yml": "name: A\npackages: {One: {path: One}}\ntargets:\n  A:\n    type: application\n    platform: iOS\n    sources: Code\n    settings: {PRODUCT_BUNDLE_IDENTIFIER: a.b}\n    dependencies: [{package: One}]\n",
             "Code/A.swift": "import One",
             "One/Package.swift": "// swift-tools-version: 5.9\nimport PackageDescription\nlet package = Package(name: \"One\", products: [.library(name: \"One\", targets: [\"One\"])], targets: [.target(name: \"One\"), .testTarget(name: \"OneTests\", dependencies: [\"One\"])])",
-            "One/Sources/Folder/One.swift": "", "One/Tests/T.swift": "",
+            "One/Sources/Folder/One.swift": "", "One/Tests/T.swift": "", "One/Sources/Folder/en.lproj/Localizable.strings": "\"a\" = \"b\";", "One/Sources/Screen.xib": "", "One/Sources/notes.json": "",
         ])
         let plan = try XCTUnwrap(ProjectImporter.plans(for: ProjectImporter.findProjects(in: folder)[0], importedFolder: folder).first)
         XCTAssertEqual(plan.packageModules.map(\.name), ["One"])
         XCTAssertEqual(plan.packageModules.first?.swiftFiles, ["One/Sources/Folder/One.swift"])
+        // Translations and screens don't have to be listed, but other files do. Older packages had to list everything.
+        XCTAssertEqual(plan.packageModules.first?.resources, ["One/Sources/Folder/en.lproj/Localizable.strings", "One/Sources/Screen.xib"])
+        let manifest = folder.appendingPathComponent("One/Package.swift")
+        try Data(String(contentsOf: manifest, encoding: .utf8).replacingOccurrences(of: "5.9", with: "5.2").utf8).write(to: manifest)
+        XCTAssertEqual(try ProjectImporter.plans(for: ProjectImporter.findProjects(in: folder)[0], importedFolder: folder).first?.packageModules.first?.resources, [])
     }
 }

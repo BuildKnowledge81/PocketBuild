@@ -194,7 +194,7 @@ struct PackageResolver {
         module.minimumOS = package.manifest.minimumOS
         module.options = target.options
         module.bundle = "\(package.name)_\(name).bundle"
-        collect(target, in: folder, into: &module)
+        collect(target, in: folder, of: package, into: &module)
         if module.swiftFiles.isEmpty {
             let headers = folder.appendingPathComponent(target.headers ?? "include").standardizedFileURL.resolvingSymlinksInPath()
             if isInside(headers, base), FileManager.default.fileExists(atPath: headers.path) { module.headers = relative(headers) }
@@ -213,7 +213,7 @@ struct PackageResolver {
             return addOwnMacro(target, in: package)
         }
         var code = PackageModule(name: target.name, package: package.name)
-        if let folder = sourceFolder(of: target, in: package) { collect(target, in: folder, into: &code) }
+        if let folder = sourceFolder(of: target, in: package) { collect(target, in: folder, of: package, into: &code) }
         if !macros.match(code.swiftFiles.map { URL(fileURLWithPath: base).appendingPathComponent($0) }) {
             notes.append("\(target.name) is from version \(macros.version) of \(package.name)")
         }
@@ -317,10 +317,14 @@ struct PackageResolver {
         return nil
     }
 
-    private func collect(_ target: PackageManifest.Target, in folder: URL, into module: inout PackageModule) {
+    private func collect(_ target: PackageManifest.Target, in folder: URL, of package: Package, into module: inout PackageModule) {
         func paths(_ names: [String]) -> [String] { names.map { folder.appendingPathComponent($0).standardizedFileURL.path } }
         let excluded = paths(target.exclude), sources = paths(target.sources), resources = paths(target.resources), copies = paths(target.copies)
         func matches(_ url: URL, _ list: [String]) -> Bool { list.contains { isInside(url, $0) } }
+        /// Translations and screens belong to a package without being listed, since Swift 5.3.
+        func isKnown(_ url: URL, _ ending: String) -> Bool {
+            !package.manifest.toolsVersion.lexicographicallyPrecedes([5, 3]) && (["storyboard", "xib", "nib"].contains(ending) || url.deletingLastPathComponent().pathExtension.lowercased() == "lproj")
+        }
 
         var pending = [folder]
         while let current = pending.popLast() {
@@ -340,6 +344,7 @@ struct PackageResolver {
                 let isCopy = copies.contains(url.path)
                 // The files in a processed folder are placed one by one, but some folders are really a single item.
                 if isCopy || ["xcassets", "xcstrings", "xcdatamodeld", "mlmodel", "mlpackage"].contains(ext)
+                    || type == .typeRegular && isKnown(url, ext)
                     || matches(url, resources) && (type == .typeRegular || ["bundle", "xcdatamodeld", "xcdatamodel", "scnassets", "mlmodelc"].contains(ext)) {
                     module.resources.append(path)
                     if isCopy, MachineModel.types.contains(ext) { module.copiedModels.append(path) }
