@@ -56,7 +56,7 @@ do {
     guard let project = ProjectImporter.findProjects(in: folder).first else { throw ImportError("No .xcodeproj found in there") }
     if downloading {
         try await PackageDownloader.run(importedFolder: folder, log: { print($0, terminator: "") }, progress: { print("  \($0)") }) {
-            try ProjectImporter.plans(for: project, importedFolder: folder)[0].downloads
+            try ProjectImporter.plans(for: project, importedFolder: folder).flatMap(\.downloads)
         }
     }
     let plans = try ProjectImporter.plans(for: project, importedFolder: folder)

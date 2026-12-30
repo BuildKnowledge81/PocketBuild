@@ -1193,6 +1193,26 @@ final class ImporterTests: XCTestCase {
             .filter { PackageDownloader.isUseful("Kit-1/L.xcframework/" + $0) }
         XCTAssertEqual(kept, ["Info.plist", "ios-arm64/x.a", "ios-arm64_armv7/x.a"])
 
+        // Older versions of PocketBuild only kept what's for iPhones, so an Apple TV app needs those packages again.
+        let half = PackageDownload(location: "https://github.com/a/Half", requirement: .exact("1.0.0"))
+        try write("PocketBuild Packages/half/Package.swift", """
+        let package = Package(name: "Half", products: [.library(name: "Half", targets: ["Half"])], targets: [.binaryTarget(name: "Half", path: "Half.xcframework")])
+        """)
+        try write("PocketBuild Packages/half/Half.xcframework/ios-arm64/x.a", "")
+        try write("PocketBuild Packages/half/Half.xcframework/Info.plist", String(decoding: PropertyListSerialization.data(fromPropertyList: ["AvailableLibraries": [
+            ["LibraryIdentifier": "ios-arm64", "SupportedPlatform": "ios"], ["LibraryIdentifier": "tvos-arm64", "SupportedPlatform": "tvos"],
+        ]], format: .xml, options: 0), as: UTF8.self))
+        XCTAssertEqual(PackageResolver(products: ["Half"], sources: [half], importedFolder: folder).downloads, [])
+        Platform.$current.withValue(.appleTV) {
+            let resolver = PackageResolver(products: ["Half"], sources: [half], importedFolder: folder)
+            XCTAssertEqual(resolver.downloads, [half])
+            XCTAssertEqual(resolver.missing, ["Half"])
+        }
+        try write("PocketBuild Packages/half/Half.xcframework/tvos-arm64/x.a", "")
+        Platform.$current.withValue(.appleTV) {
+            XCTAssertEqual(PackageResolver(products: ["Half"], sources: [half], importedFolder: folder).downloads, [])
+        }
+
         // A project's own packages are asked for first, and then what they need.
         let net = PackageDownload(location: "https://github.com/a/Net.git", requirement: .exact("1.0.0"))
         XCTAssertEqual(PackageResolver(products: ["Net"], sources: [net], importedFolder: folder).downloads, [net])

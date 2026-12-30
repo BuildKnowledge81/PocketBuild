@@ -51,6 +51,7 @@ struct PackageResolver {
     private(set) var downloads: [PackageDownload] = []
 
     private let base: String
+    private let sources: [PackageDownload]
     private var packages: [Package] = []
     private var visited: Set<String> = []
     private var unreadable: [String] = []
@@ -62,6 +63,7 @@ struct PackageResolver {
     ///   - traits: the optional features of packages that the project itself asks for, by the package's identity.
     init(products: [String], sources: [PackageDownload] = [], traits: [String: [String]] = [:], importedFolder: URL) {
         base = importedFolder.standardizedFileURL.resolvingSymlinksInPath().path
+        self.sources = sources
         guard !products.isEmpty else { return }
         for folder in Self.findPackages(in: URL(fileURLWithPath: base)) {
             guard let data = try? Data(contentsOf: folder.appendingPathComponent("Package.swift")) else { continue }
@@ -101,6 +103,25 @@ struct PackageResolver {
             found += findPackages(in: folder.appendingPathComponent(name), depth: depth + 1)
         }
         return found
+    }
+
+    /// Whether only the versions of a library for other devices were kept when it was downloaded.
+    private func isIncomplete(_ library: URL) -> Bool {
+        guard library.path.contains("/\(PackageDownloader.folderName)/"), let data = try? Data(contentsOf: library.appendingPathComponent("Info.plist")),
+              let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let version = (info["AvailableLibraries"] as? [[String: Any]])?.first(where: {
+                  $0["SupportedPlatform"] as? String == Platform.current.shortName && $0["SupportedPlatformVariant"] == nil
+              })?["LibraryIdentifier"] as? String, PackageDownloader.isSafeName(version) else { return false }
+        return !FileManager.default.fileExists(atPath: library.appendingPathComponent(version).path)
+    }
+
+    /// Asks for a whole package again. Returns false if nothing says where it came from.
+    private mutating func wantAgain(_ package: Package) -> Bool {
+        let all = sources + packages.flatMap(\.manifest.packages).filter { !$0.isLocal }.map { PackageDownload(location: $0.location, requirement: $0.requirement) }
+        guard let source = all.first(where: { package.folder.path.hasSuffix("/\(PackageDownloader.folderName)/\($0.identity)") }) else { return false }
+        if !downloads.contains(where: { $0.libraryFolder == nil && $0.identity == source.identity }) { downloads.append(source) }
+        if !missing.contains(package.name) { missing.append(package.name) }
+        return true
     }
 
     private mutating func want(_ download: PackageDownload) {
@@ -237,7 +258,7 @@ struct PackageResolver {
             let place = "Downloaded \(target.name)", files = FileManager.default
             let found = files.enumerator(atPath: package.folder.appendingPathComponent(place).path)?
                 .first { ($0 as? String)?.hasSuffix(".xcframework") == true } as? String
-            guard let found else {
+            guard let found, !isIncomplete(package.folder.appendingPathComponent(place + "/" + found)) else {
                 want(PackageDownload(location: url, libraryFolder: relative(package.folder.appendingPathComponent(place)), checksum: target.checksum))
                 if !missing.contains(target.name) { missing.append(target.name) }
                 return
@@ -249,6 +270,7 @@ struct PackageResolver {
             report("\(package.name): the library \(target.name) is missing or zipped")
             return
         }
+        if isIncomplete(folder), wantAgain(package) { return }
         var module = PackageModule(name: Self.moduleName(target.name), package: package.name)
         module.library = relative(folder)
         modules.append(module)
