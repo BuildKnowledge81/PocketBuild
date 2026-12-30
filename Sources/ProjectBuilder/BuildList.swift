@@ -90,7 +90,8 @@ public struct BuildList: Codable, Equatable, Sendable {
     /// Reads what was saved. A build that was still running then can't be running anymore.
     public init(saved data: Data?) {
         guard let data, let saved = try? JSONDecoder().decode(BuildList.self, from: data) else { return }
-        apps = saved.apps
+        // The ones that worked are under IPAs.
+        apps = saved.apps.filter { $0.state != .done }
         for index in apps.indices where apps[index].state == .working { (apps[index].state, apps[index].note) = (.failed, "PocketBuild closed during this build") }
     }
 }

@@ -38,9 +38,9 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(list.begin(), { var app = second; app = list.apps.first { $0.id == second.id }!; return app }())
         // Closing PocketBuild ends the build, and the others keep waiting.
         list = BuildList(saved: try JSONEncoder().encode(list))
-        XCTAssertEqual(names(), ["A done", "A TV failed", "B waiting", "A waiting"])
+        XCTAssertEqual(names(), ["A TV failed", "B waiting", "A waiting"])
         list.retry(second.id)
-        XCTAssertEqual(names(), ["A done", "B waiting", "A waiting", "A TV waiting"])
+        XCTAssertEqual(names(), ["B waiting", "A waiting", "A TV waiting"])
         list.removeFinished()
         list.cancelled(list.apps[0].id)
         XCTAssertEqual(names(), ["A waiting", "A TV waiting"])

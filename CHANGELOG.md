@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.22.1 (30 December 2026)
+- Queue only appears at the bottom of the screen when something is in it
+
 ## 0.22.0 (30 December 2026)
 - Queue: build several apps one after another. Hold Build on a project to add it, for iPhone, Apple TV or both
 - See which projects have a newer version on GitHub, and update all of them at once

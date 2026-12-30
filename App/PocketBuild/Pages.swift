@@ -14,7 +14,7 @@ final class Navigator: ObservableObject {
     func open(_ project: SavedProject) { (path, page) = ([project], .projects) }
 }
 
-/// The four pages, with a menu at the bottom.
+/// The pages, with a menu at the bottom. The queue is only there when something is in it.
 struct RootView: View {
     @StateObject private var navigator = Navigator()
     @ObservedObject private var queue = BuildQueue.shared
@@ -22,7 +22,10 @@ struct RootView: View {
     var body: some View {
         TabView(selection: $navigator.page) {
             ProjectListView().tabItem { Label("Projects", systemImage: "hammer") }.tag(Navigator.Page.projects)
-            QueueView().tabItem { Label("Queue", systemImage: "list.number") }.tag(Navigator.Page.queue).badge(queue.list.open)
+            // It stays while someone is looking at it, so that removing the last app doesn't take them somewhere else.
+            if !queue.list.apps.isEmpty || navigator.page == .queue {
+                QueueView().tabItem { Label("Queue", systemImage: "list.number") }.tag(Navigator.Page.queue).badge(queue.list.open)
+            }
             IPAListView().tabItem { Label("IPAs", systemImage: "shippingbox") }.tag(Navigator.Page.ipas)
             SettingsView().tabItem { Label("Settings", systemImage: "gearshape") }.tag(Navigator.Page.settings)
         }
@@ -71,7 +74,7 @@ private struct KeyboardCloser: UIViewRepresentable {
     func updateUIView(_ view: Watcher, context: Context) {}
 }
 
-/// One of the four pages: a header that stays in place, with a list below it. As a part of the list's edge, the header made
+/// One of the main pages: a header that stays in place, with a list below it. As a part of the list's edge, the header made
 /// the list jump when it was pulled down.
 struct Page<Header: View, Content: View>: View {
     @ViewBuilder let header: () -> Header
