@@ -27,7 +27,7 @@ public struct XcodeProject {
             throw ImportError("\(projectFile.lastPathComponent) is not a valid Xcode project")
         }
         self.project = project
-        objects = all.compactMapValues(\.dict)
+        objects = Self.onlyForThisPlatform(all.compactMapValues(\.dict))
         name = projectFile.deletingPathExtension().lastPathComponent
         let base = projectFile.deletingLastPathComponent()
         let dir = project["projectDirPath"]?.string ?? ""
@@ -38,6 +38,18 @@ public struct XcodeProject {
         }
         self.parents = parents
     }
+
+    /// Leaves out files, packages and targets that the project only uses on other devices, such as an iPhone.
+    private static func onlyForThisPlatform(_ all: [String: Object]) -> [String: Object] {
+        let parts = all.filter { ["PBXBuildFile", "PBXTargetDependency"].contains($0.value["isa"]?.string) }
+        let others = parts.filter { !applies(($0.value["platformFilters"]?.strings ?? []) + ($0.value["platformFilter"]?.string.map { [$0] } ?? [])) }
+        guard !others.isEmpty else { return all }
+        let used = Set(parts.filter { others[$0.key] == nil }.compactMap { $0.value["productRef"]?.string })
+        let products = others.values.compactMap { $0["productRef"]?.string }.filter { !used.contains($0) }
+        return all.filter { others[$0.key] == nil && !products.contains($0.key) }
+    }
+
+    private static func applies(_ filters: [String]) -> Bool { filters.isEmpty || filters.contains(Platform.current.shortName) }
 
     // MARK: Targets
 
@@ -172,10 +184,12 @@ public struct XcodeProject {
         let owned = Set(target.object["fileSystemSynchronizedGroups"]?.strings ?? [])
         for (id, group) in objects where group["isa"]?.string == "PBXFileSystemSynchronizedRootGroup" {
             guard let folder = url(for: id) else { continue }
-            let exceptions = (group["exceptions"]?.strings ?? [])
+            let sets = (group["exceptions"]?.strings ?? [])
                 .compactMap { objects[$0] }
                 .filter { $0["isa"]?.string == "PBXFileSystemSynchronizedBuildFileExceptionSet" && $0["target"]?.string == target.id }
-                .flatMap { $0["membershipExceptions"]?.strings ?? [] }
+            let elsewhere = sets.flatMap { $0["platformFiltersByRelativePath"]?.dict ?? [:] }.filter { !Self.applies($0.value.strings) }
+                .map { folder.appendingPathComponent($0.key).standardizedFileURL.path }
+            let exceptions = sets.flatMap { $0["membershipExceptions"]?.strings ?? [] }
                 .map { folder.appendingPathComponent($0).standardizedFileURL.path }
             func excepted(_ file: URL) -> Bool {
                 exceptions.contains { file.path == $0 || file.path.hasPrefix($0 + "/") }
@@ -183,11 +197,27 @@ public struct XcodeProject {
             // Exceptions remove files from the owning target, and add them to any other target.
             let isOwner = owned.contains(id)
             if isOwner || !exceptions.isEmpty {
-                result += Self.walk(folder).filter { excepted($0) != isOwner }
+                result += Self.walk(folder).filter { file in
+                    excepted(file) != isOwner && !elsewhere.contains { file.path == $0 || file.path.hasPrefix($0 + "/") }
+                }
             }
+        }
+        let excluded = patterns("EXCLUDED_SOURCE_FILE_NAMES", of: target)
+        if !excluded.isEmpty {
+            let included = patterns("INCLUDED_SOURCE_FILE_NAMES", of: target)
+            result.removeAll { file in excluded.contains { Self.matches(file, $0) } && !included.contains { Self.matches(file, $0) } }
         }
         var seen: Set<String> = []
         return result.filter { seen.insert($0.path).inserted }.sorted { $0.path < $1.path }
+    }
+
+    private func patterns(_ setting: String, of target: Target) -> [String] {
+        (settings(for: target)[setting] ?? "").split(whereSeparator: \.isWhitespace).map { $0.trimmingCharacters(in: ["\""]) }.filter { !$0.isEmpty }
+    }
+
+    /// Whether a file's name, or the end of its path, fits a pattern such as `Phone*.swift`.
+    static func matches(_ file: URL, _ pattern: String) -> Bool {
+        fnmatch(pattern, file.lastPathComponent, 0) == 0 || pattern.contains("/") && fnmatch(pattern.hasPrefix("/") ? pattern : "*/" + pattern, file.path, 0) == 0
     }
 
     static func walk(_ folder: URL) -> [URL] {

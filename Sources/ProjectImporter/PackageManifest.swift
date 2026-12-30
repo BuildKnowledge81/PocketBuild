@@ -156,6 +156,40 @@ public struct PackageManifest {
         return ["4", "5", "6"].first { text.hasPrefix($0) }
     }
 
+    /// Reads a folder's `Package.swift`, or the one that's there for newer versions of Swift, such as `Package@swift-6.0.swift`.
+    static func read(_ folder: URL) throws -> (source: String, manifest: PackageManifest) {
+        func text(_ name: String) throws -> String { String(decoding: try Data(contentsOf: folder.appendingPathComponent(name)), as: UTF8.self) }
+        let source = try text("Package.swift")
+        if let name = special(for: try FileManager.default.contentsOfDirectory(atPath: folder.path), toolsVersion: { (try? text($0)).map(toolsVersion) ?? [] }),
+           let other = try? text(name), let manifest = try? PackageManifest(source: other, folder: folder) { return (other, manifest) }
+        return (source, try PackageManifest(source: source, folder: folder))
+    }
+
+    /// The version of Swift that PocketBuild has.
+    private static let swift = [6, 4]
+
+    /// Chooses between a package's files like Xcode does: one for exactly this version of Swift, or else the newest one that's not
+    /// too new, if it's meant for a newer version than the ordinary file.
+    static func special(for names: [String], toolsVersion: (String) -> [Int]) -> String? {
+        let found = names.compactMap { name -> (name: String, version: [Int])? in
+            guard name.hasPrefix("Package@swift-"), name.hasSuffix(".swift") else { return nil }
+            let numbers = name.dropFirst(14).dropLast(6).split(separator: ".").map { Int($0) }
+            guard (1...3).contains(numbers.count), !numbers.contains(nil) else { return nil }
+            return (name, numbers.compactMap { $0 })
+        }.filter { !full(swift).lexicographicallyPrecedes(full($0.version)) }
+        guard let best = found.max(by: { full($0.version).lexicographicallyPrecedes(full($1.version)) }) else { return nil }
+        if full(best.version) == full(swift) || best.version == [swift[0]] { return best.name }
+        return full(toolsVersion("Package.swift")).lexicographicallyPrecedes(full(toolsVersion(best.name))) ? best.name : nil
+    }
+
+    private static func full(_ version: [Int]) -> [Int] { version + Array(repeating: 0, count: max(0, 3 - version.count)) }
+
+    /// The numbers in its first line, such as `// swift-tools-version:5.9`.
+    static func toolsVersion(_ source: String) -> [Int] {
+        guard let match = source.prefix(400).firstMatch(of: #/(?i)swift-tools-version\s*:\s*([0-9.]+)/#) else { return [] }
+        return match.1.split(separator: ".").compactMap { Int($0) }
+    }
+
     /// Whether a condition such as `.when(platforms: [.iOS], configuration: .release)` is true for the app.
     fileprivate static func applies(_ condition: ManifestReader.Value?, traits: Set<String>) -> Bool {
         guard case .call("when", let c)? = condition else { return true }

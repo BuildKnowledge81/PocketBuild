@@ -549,6 +549,62 @@ final class ImporterTests: XCTestCase {
         }
     }
 
+    func testChoosesPackageFileForNewerSwift() {
+        func choose(_ names: [String], _ versions: [String: [Int]] = [:]) -> String? { PackageManifest.special(for: names, toolsVersion: { versions[$0] ?? [] }) }
+        let old = "Package@swift-5.7.swift", new = "Package@swift-6.0.swift", next = "Package@swift-6.5.swift"
+        XCTAssertNil(choose(["Package.swift", next]))
+        XCTAssertEqual(choose(["Package.swift", old], ["Package.swift": [5, 5], old: [5, 7]]), old)
+        XCTAssertEqual(choose(["Package.swift", old, new, next], ["Package.swift": [5, 5], old: [5, 7], new: [6, 0]]), new)
+        // Often the ordinary file is the newest, and the others are for people with an older Swift.
+        XCTAssertNil(choose(["Package.swift", old], ["Package.swift": [6, 0], old: [5, 7]]))
+        XCTAssertEqual(choose(["Package.swift", "Package@swift-6.4.swift"], ["Package.swift": [6, 4]]), "Package@swift-6.4.swift")
+        XCTAssertEqual(PackageManifest.toolsVersion("// swift-tools-version: 5.10\nimport X"), [5, 10])
+    }
+
+    func testMatchesExcludedFiles() {
+        let file = URL(fileURLWithPath: "/a/Phone/PhoneView.swift")
+        for pattern in ["Phone*.swift", "PhoneView.swift", "Phone/*", "/a/Phone/*"] { XCTAssertTrue(XcodeProject.matches(file, pattern), pattern) }
+        for pattern in ["TV*", "View.swift", "TV/*"] { XCTAssertFalse(XcodeProject.matches(file, pattern), pattern) }
+    }
+
+    func testLeavesOutWhatIsForOtherDevices() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let project = folder.appendingPathComponent("A.xcodeproj")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        for name in ["Both", "Phone", "TV"] { try Data().write(to: folder.appendingPathComponent(name + ".swift")) }
+        try Data("""
+        { objects = {
+            P = { isa = PBXProject; mainGroup = G; targets = (T); };
+            G = { isa = PBXGroup; children = (F1, F2, F3); sourceTree = "<group>"; };
+            F1 = { isa = PBXFileReference; path = Both.swift; sourceTree = "<group>"; };
+            F2 = { isa = PBXFileReference; path = Phone.swift; sourceTree = "<group>"; };
+            F3 = { isa = PBXFileReference; path = TV.swift; sourceTree = "<group>"; };
+            T = { isa = PBXNativeTarget; name = App; productType = "com.apple.product-type.application"; buildPhases = (S, L); packageProductDependencies = (K1, K2); };
+            S = { isa = PBXSourcesBuildPhase; files = (B1, B2, B3); };
+            B1 = { isa = PBXBuildFile; fileRef = F1; };
+            B2 = { isa = PBXBuildFile; fileRef = F2; platformFilter = ios; };
+            B3 = { isa = PBXBuildFile; fileRef = F3; platformFilters = (tvos, xros); };
+            L = { isa = PBXFrameworksBuildPhase; files = (B4, B5); };
+            B4 = { isa = PBXBuildFile; productRef = K1; platformFilter = ios; };
+            B5 = { isa = PBXBuildFile; productRef = K2; };
+            K1 = { isa = XCSwiftPackageProductDependency; productName = Web; };
+            K2 = { isa = XCSwiftPackageProductDependency; productName = Kit; };
+        }; rootObject = P; }
+        """.utf8).write(to: project.appendingPathComponent("project.pbxproj"))
+        func read(_ platform: Platform) throws -> ([String], [String]) {
+            try Platform.$current.withValue(platform) {
+                let project = try XcodeProject(projectFile: project), app = project.targets[0]
+                return (project.files(of: app).map(\.lastPathComponent), project.packageProducts(of: app))
+            }
+        }
+        let phone = try read(.iPhone), tv = try read(.appleTV)
+        XCTAssertEqual(phone.0, ["Both.swift", "Phone.swift"])
+        XCTAssertEqual(phone.1, ["Kit", "Web"])
+        XCTAssertEqual(tv.0, ["Both.swift", "TV.swift"])
+        XCTAssertEqual(tv.1, ["Kit"])
+    }
+
     func testMakesAppleTVIcons() throws {
         let example = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Examples/TVIcon/TVIcon/Assets.xcassets")
         let icon = "App Icon & Top Shelf Image"

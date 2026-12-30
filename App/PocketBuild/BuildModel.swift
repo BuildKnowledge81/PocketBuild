@@ -25,7 +25,9 @@ final class BuildModel: ObservableObject {
     @Published private(set) var source: ProjectSource?
     @Published private(set) var update = Update.unknown
     /// The newest version on GitHub, once it's known.
-    @Published private(set) var newest: String?
+    @Published private var newestOther: String?
+    /// The same code always has the same version as here, also after choosing another one of its apps.
+    var newest: String? { update == .current ? currentVersion : newestOther }
     @Published private(set) var updateProblem: String?
 
     let project: SavedProject
@@ -180,7 +182,7 @@ final class BuildModel: ObservableObject {
             if new.commit != source.commit, let plan, let file = projectFiles.first {
                 number = await RepositoryImporter.appVersion(of: new, project: ProjectImporter.relativePath(of: file, in: project.folder), target: plan.target, token: ProjectKey.saved(for: project.name))
             }
-            newest = new.commit == source.commit ? currentVersion : Self.describe(number, commit: new.commit)
+            newestOther = Self.describe(number, commit: new.commit)
             update = new.commit == source.commit ? .current : .available(new.commit)
         } catch {
             update = .unknown

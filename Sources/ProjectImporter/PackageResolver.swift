@@ -66,9 +66,8 @@ struct PackageResolver {
         self.sources = sources
         guard !products.isEmpty else { return }
         for folder in Self.findPackages(in: URL(fileURLWithPath: base)) {
-            guard let data = try? Data(contentsOf: folder.appendingPathComponent("Package.swift")) else { continue }
             do {
-                let source = String(decoding: data, as: UTF8.self), manifest = try PackageManifest(source: source, folder: folder)
+                let (source, manifest) = try PackageManifest.read(folder)
                 packages.append(Package(name: manifest.name, folder: folder, source: source, manifest: manifest))
             } catch {
                 unreadable.append(folder.lastPathComponent)

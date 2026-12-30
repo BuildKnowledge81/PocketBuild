@@ -191,8 +191,7 @@ public struct PackageDownloader {
     /// Other repositories inside a package, which its zip doesn't have, that its code needs.
     static func missingParts(of folder: URL) -> [(path: String, location: String)] {
         let parts = parts(of: folder)
-        guard !parts.isEmpty, let source = try? String(contentsOf: folder.appendingPathComponent("Package.swift"), encoding: .utf8),
-              let manifest = try? PackageManifest(source: source, folder: folder) else { return [] }
+        guard !parts.isEmpty, let manifest = try? PackageManifest.read(folder).manifest else { return [] }
         func standard(_ path: String) -> String { URL(fileURLWithPath: "/" + path).standardizedFileURL.path }
         let used = manifest.targets.filter { ![.testTarget, .plugin].contains($0.kind) }.flatMap { target -> [String] in
             let folder = target.path ?? "Sources/\(target.name)"

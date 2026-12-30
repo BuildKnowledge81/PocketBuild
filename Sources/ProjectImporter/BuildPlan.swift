@@ -481,7 +481,7 @@ public enum ProjectImporter {
                 add(.note, "Macros of packages", "PocketBuild makes these itself: \(list(resolved.macros.map(\.name))). That's only needed once, also for other projects that use them.")
             }
             if !resolved.missing.isEmpty {
-                add(.blocked, "Packages to download", "Not included in the project: \(list(resolved.missing)).")
+                add(.blocked, "Packages to download", resolved.downloads.isEmpty ? "The packages are here, but none of them has \(list(resolved.missing))." : "Not included in the project: \(list(resolved.missing)).")
             }
             if !resolved.problems.isEmpty {
                 add(.blocked, "Packages that can't be built", list(resolved.problems, limit: 3) + ".")
