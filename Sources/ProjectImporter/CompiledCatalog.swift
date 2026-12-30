@@ -51,21 +51,21 @@ struct LayeredImage {
 /// files, but Apple TVs only accept app icons in this format. It isn't documented, so this follows what Xcode 26.5 makes of
 /// Examples/TVIcon: a "BOM" file with a list of names, and for each version of a picture a description followed by its pixels.
 struct CompiledCatalog {
-    private struct Entry { let key: [UInt16], data: Data }
+    private struct Entry { let scale: Int, idiom: UInt16, isDark: Bool, id: UInt16, part: UInt16, data: Data }
     private var entries: [Entry] = []
     private var identifiers: [String: UInt16] = [:]
-    private var idioms: [UInt16: UInt32] = [:]
-    let system: String
+    private var colors: Set<String> = []
+    let system: String, platform: Platform
 
     /// - Parameter system: the oldest version of the system that the app is for.
-    init(system: String) { self.system = system }
+    init(system: String, platform: Platform = .appleTV) { (self.system, self.platform) = (system, platform) }
 
     var isEmpty: Bool { entries.isEmpty }
     func has(_ name: String) -> Bool { identifiers[name] != nil }
     /// More would need an index with several pages.
     var isFull: Bool { entries.count > 480 }
 
-    private enum Part { static let picture: UInt16 = 0xb5, flat: UInt16 = 0xd0, glow: UInt16 = 0xd1 }
+    private enum Part { static let picture: UInt16 = 0xb5, flat: UInt16 = 0xd0, glow: UInt16 = 0xd1, color: UInt16 = 0xd9 }
     private enum Idiom { static let any: UInt16 = 0, tv: UInt16 = 3 }
 
     private mutating func identifier(_ name: String) -> UInt16 {
@@ -77,9 +77,29 @@ struct CompiledCatalog {
     }
 
     private mutating func add(_ name: String, scale: Int, idiom: UInt16, part: UInt16, _ data: Data) {
-        let id = identifier(name)
-        idioms[id, default: 0] |= 1 << UInt32(idiom)
-        entries.append(Entry(key: [UInt16(scale), idiom, 0, id, 0x55, part, 0], data: data))
+        entries.append(Entry(scale: scale, idiom: idiom, isDark: false, id: identifier(name), part: part, data: data))
+    }
+
+    // MARK: Colors
+
+    mutating func add(_ color: AssetCatalog.NamedColor) {
+        guard !has(color.name) else { return }
+        colors.insert(color.name)
+        let id = identifier(color.name)
+        for (parts, isDark) in [(color.light, false), (color.dark, true)] {
+            guard let parts else { continue }
+            // Colors that ordinary screens can't show are described in the numbers for screens that can.
+            let isWide = parts.contains { !(0...1).contains($0) }, values = isWide ? SystemColors.toDisplayP3(parts) : parts
+            var contents = Data("RLOC".utf8) + Data(little: 1, isWide ? 3 : 1, UInt32(values.count))
+            for value in values {
+                let bits = Double(Float(value)).bitPattern
+                contents += Data(little: UInt32(truncatingIfNeeded: bits), UInt32(bits >> 32))
+            }
+            let details = Self.detail(0x3ec, Data(count: 8)) + Self.detail(0x3ee, Data(little: 1))
+            entries.append(Entry(scale: 1, idiom: Idiom.any, isDark: isDark, id: id, part: Part.color,
+                                 data: Self.rendition(name: color.name, flags: 0, width: 0, height: 0, scale: 0, pixels: "\0\0\0\0", space: 0, layout: 1009,
+                                                      details: details, contents: contents)))
+        }
     }
 
     // MARK: Pictures
@@ -190,26 +210,54 @@ struct CompiledCatalog {
 
     var data: Data {
         var store = Store()
-        let entries = entries.map { (key: Data(little: $0.key), data: $0.data) }.sorted { $0.key.lexicographicallyPrecedes($1.key) }
+        // What tells versions of a picture or color apart. Xcode lists light or dark for Apple TVs only if something has a dark version.
+        enum Kind: UInt32 { case element = 1, part = 2, appearance = 7, state = 10, scale = 12, language = 13, idiom = 15, model = 16, identifier = 17 }
+        let hasDark = self.entries.contains(where: \.isDark)
+        let kinds: [Kind] = platform == .appleTV ? (hasDark ? [.appearance] : []) + [.scale, .idiom, .model, .identifier, .element, .part, .state]
+            : [.appearance, .language, .scale, .idiom, .model, .identifier, .element, .part]
+        func key(_ entry: Entry) -> [UInt16] {
+            kinds.map { kind in
+                switch kind {
+                case .appearance: entry.isDark ? 1 : 0
+                case .scale: UInt16(entry.scale)
+                case .idiom: entry.idiom
+                case .identifier: entry.id
+                case .element: 0x55
+                case .part: entry.part
+                case .language, .model, .state: 0
+                }
+            }
+        }
+        let entries = entries.map { (key: Data(little: key($0)), data: $0.data) }.sorted { $0.key.lexicographicallyPrecedes($1.key) }
         let names = identifiers.sorted { $0.key.utf8.lexicographicallyPrecedes($1.key.utf8) }
 
         var header = Data("RATC".utf8) + Data(little: 975, 17, 0, UInt32(entries.count))
         header += Data("@(#)PROGRAM:CoreUI  PROJECT:CoreUI-975\n".utf8).padded(to: 128) + Data("PocketBuild".utf8).padded(to: 256)
         header += Data(count: 20) + Data(little: 2, 1, 2)
         store.add("CARHEADER", header)
-        store.addTree("RENDITIONS", keys: entries.map(\.key), values: entries.map(\.data), keySize: 14)
+        store.addTree("RENDITIONS", keys: entries.map(\.key), values: entries.map(\.data), keySize: kinds.count * 2)
         store.addTree("FACETKEYS", keys: names.map { Data($0.key.utf8) }, values: names.map {
-            Data(little: [0, 0, 3, 1, 0x55, 2, Part.picture, 17, $0.value] as [UInt16])
+            Data(little: [0, 0, 3, 1, 0x55, 2, colors.contains($0.key) ? Part.color : Part.picture, 17, $0.value] as [UInt16])
         })
-        store.addTree("APPEARANCEKEYS", keys: [Data("UIAppearanceAny".utf8)], values: [Data(count: 2)], keySize: 15)
-        // What tells versions of a picture apart: scale, kind of device, model, identifier, element, part and state.
-        store.add("KEYFORMAT", Data("tmfk".utf8) + Data(little: 0, 7, 12, 15, 16, 17, 1, 2, 10))
-        store.add("EXTENDED_METADATA", Data("META".utf8) + Data(count: 256) + Data(system.utf8).padded(to: 256) + Data("atv".utf8).padded(to: 256) + Data("PocketBuild".utf8).padded(to: 256))
+        if hasDark {
+            store.addTree("APPEARANCEKEYS", keys: [Data("UIAppearanceAny".utf8), Data("UIAppearanceDark".utf8)], values: [Data(count: 2), Data([1, 0])])
+        } else {
+            store.addTree("APPEARANCEKEYS", keys: [Data("UIAppearanceAny".utf8)], values: [Data(count: 2)], keySize: 15)
+        }
+        store.add("KEYFORMAT", Data("tmfk".utf8) + Data(little: 0, UInt32(kinds.count)) + kinds.map { Data(little: $0.rawValue) }.joined())
+        store.add("EXTENDED_METADATA", Data("META".utf8) + Data(count: 256) + Data(system.utf8).padded(to: 256) + Data((platform == .appleTV ? "atv" : "ios").utf8).padded(to: 256) + Data("PocketBuild".utf8).padded(to: 256))
         // Which versions there may be of each, as bits.
         let ids = identifiers.values.sorted()
         store.addTree("BITMAPKEYS", numbers: ids.map(UInt32.init), values: ids.map { id in
-            let scales = entries.filter { $0.key[6] == UInt8(id & 255) && $0.key[7] == UInt8(id >> 8) }.reduce(UInt32(0)) { $0 | 1 << UInt32($1.key[0]) }
-            return Data(little: 1, 0, 32, 7, scales, idioms[id] ?? 0, 1, .max, .max, .max, 1)
+            let own = self.entries.filter { $0.id == id }
+            return Data(little: 1, 0, UInt32(kinds.count * 4 + 4), UInt32(kinds.count)) + kinds.map { kind in
+                switch kind {
+                case .scale: Data(little: own.reduce(0) { $0 | 1 << UInt32($1.scale) })
+                case .idiom: Data(little: own.reduce(0) { $0 | 1 << UInt32($1.idiom) })
+                case .language, .model, .state: Data(little: 1)
+                case .appearance, .identifier, .element, .part: Data(little: .max)
+                }
+            }.joined()
         })
         return store.data
     }

@@ -21,7 +21,7 @@ struct ImageApp: App {
                     row("Symbol: a pink pocket") { Image("pocket").foregroundStyle(.pink) }
                     row("The same drop, found by its Swift name, in green") { Image(.drop).foregroundStyle(.green) }
                 }
-                Section("App icon") {
+                Section("App icon. These are purple in light mode and pink in dark mode") {
                     Button("Change to the night icon") { change("Night") }
                     Button("Change back") { change(nil) }
                     if !message.isEmpty { Text(message) }

@@ -663,6 +663,85 @@ final class ImporterTests: XCTestCase {
         XCTAssertNil(assets.infoPlist["CFBundleIcons"])
     }
 
+    /// iOS finds the color for buttons by itself, so it has to be in Apple's format.
+    func testAccentColor() throws {
+        let catalog = folder.appendingPathComponent("Assets.xcassets"), set = catalog.appendingPathComponent("AccentColor.colorset")
+        try FileManager.default.createDirectory(at: set, withIntermediateDirectories: true)
+        func write(_ colors: String) throws { try Data("{\"colors\": [\(colors)]}".utf8).write(to: set.appendingPathComponent("Contents.json")) }
+        func color(_ space: String, _ r: String, _ g: String, _ b: String, more: String = "") -> String {
+            #"{"idiom": "universal", \#(more) "color": {"color-space": "\#(space)", "components": {"red": "\#(r)", "green": "\#(g)", "blue": "\#(b)", "alpha": "1.000"}}}"#
+        }
+        func make() throws -> (car: Data?, info: [String: Any]) {
+            var assets = try AssetCatalog(catalogs: [catalog], icon: nil)
+            assets.ownColors = ["NSAccentColorName": "AccentColor", "NSWidgetBackgroundColorName": "Missing"]
+            XCTAssertEqual(assets.draw(with: .system), [])
+            return (assets.files.first { $0.path == "Assets.car" }?.data, assets.infoPlist)
+        }
+        // What Xcode 26.5 makes of the same color.
+        func xcode(_ space: String, _ numbers: String) -> Data {
+            let hex = "1c000000010000000000000030000000ec030000080000000000000000000000ee0300000400000001000000524c4f4301000000" + space + "00000004000000" + numbers
+            return Data(stride(from: 0, to: hex.count, by: 2).map { i in
+                let start = hex.index(hex.startIndex, offsetBy: i)
+                return UInt8(hex[start..<hex.index(start, offsetBy: 2)], radix: 16)!
+            })
+        }
+        let green = xcode("01", "00000040b6f3e13f000000c0c876ea3f000000406210e43f000000000000f03f")
+        let dark = #""appearances": [{"appearance": "luminosity", "value": "dark"}],"#
+        for platform in [Platform.iPhone, .appleTV] {
+            try Platform.$current.withValue(platform) {
+                try write(color("srgb", "0.561", "0.827", "0.627"))
+                var made = try make()
+                XCTAssertEqual(made.info["NSAccentColorName"] as? String, "AccentColor")
+                XCTAssertNil(made.info["NSWidgetBackgroundColorName"])
+                XCTAssertNotNil(made.car?.range(of: green))
+                XCTAssertNil(made.car?.range(of: Data("UIAppearanceDark".utf8)))
+                try write(color("srgb", "0.561", "0.827", "0.627") + "," + color("display-p3", "1.000", "0.000", "0.000", more: dark))
+                made = try make()
+                XCTAssertNotNil(made.car?.range(of: green))
+                XCTAssertNotNil(made.car?.range(of: Data("UIAppearanceDark".utf8)))
+                XCTAssertNotNil(made.car?.range(of: Data("RLOC".utf8) + [1, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0]))
+                if let place = ProcessInfo.processInfo.environment["COLOR_OUTPUT"] { try made.car?.write(to: URL(fileURLWithPath: place + "/\(platform).car")) }
+                // Every new project has an empty one, which means the system's own color.
+                try write(#"{"idiom": "universal"}"#)
+                made = try make()
+                XCTAssertNil(made.car)
+                XCTAssertNil(made.info["NSAccentColorName"])
+            }
+        }
+    }
+
+    /// The whole way, from the project's settings to the finished app.
+    func testExamplesHaveAccentColors() throws {
+        let examples = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Examples")
+        for (name, platform) in [("ImageApp", Platform.iPhone), ("TVCheck", .appleTV)] {
+            let root = examples.appendingPathComponent(name)
+            let project = try XCTUnwrap(ProjectImporter.findProjects(in: root).first { $0.lastPathComponent == name + ".xcodeproj" })
+            let plan = try XCTUnwrap(ProjectImporter.plans(for: project, importedFolder: root).first)
+            try Platform.$current.withValue(platform) {
+                var assets = try plan.assets(importedFolder: root)
+                _ = plan.draw(&assets, importedFolder: root, with: .system)
+                XCTAssertEqual(assets.infoPlist["NSAccentColorName"] as? String, "AccentColor", name)
+                XCTAssertEqual(assets.files.filter { $0.path == "Assets.car" }.count, 1, name)
+            }
+        }
+    }
+
+    func testCompressesIPAs() throws {
+        let text = Data(String(repeating: "PocketBuild ", count: 40).utf8), old = ZipWriter.compress
+        defer { ZipWriter.compress = old }
+        // What zlib makes of it.
+        ZipWriter.compress = { $0 == text ? Data(base64Encoded: "C8hPzk4tcSrNzElRCBhlDzs2AA==") : $0 + [0] }
+        var zip = ZipWriter()
+        try zip.add("a.txt", text)
+        try zip.add("b.txt", text + [1])
+        let data = try zip.finish(), place = folder.appendingPathComponent("unzipped")
+        XCTAssertLessThan(data.count, text.count * 2)
+        try ZipArchive.extract(data, to: place)
+        XCTAssertEqual(try Data(contentsOf: place.appendingPathComponent("a.txt")), text)
+        XCTAssertEqual(try Data(contentsOf: place.appendingPathComponent("b.txt")), text + [1])
+        if let place = ProcessInfo.processInfo.environment["COLOR_OUTPUT"] { try data.write(to: URL(fileURLWithPath: place + "/made.zip")) }
+    }
+
     func testStoryboardProblemsAreExplained() throws {
         func convert(_ text: String) throws -> CompiledInterface {
             let file = folder.appendingPathComponent("Main.storyboard")

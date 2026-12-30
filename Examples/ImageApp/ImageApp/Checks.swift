@@ -11,6 +11,7 @@ enum Checks {
             ("Images are found by their Swift names", swiftNames()),
             ("Dark mode has its own image", dark()),
             ("The app has its icons", icons()),
+            ("Buttons have the app's own color", accent(.light, [0.6, 0.2, 0.8]) && accent(.dark, [1, 0.6, 0.8])),
         ]
     }
 
@@ -35,6 +36,12 @@ enum Checks {
         guard let flag = image(.dark) else { return false }
         let left = color(of: flag, x: 0.25, y: 0.5)
         return left[2] > 200 && left[0] < 50
+    }
+
+    private static func accent(_ style: UIUserInterfaceStyle, _ expected: [CGFloat]) -> Bool {
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0
+        UIColor(Color.accentColor).resolvedColor(with: UITraitCollection(userInterfaceStyle: style)).getRed(&red, green: &green, blue: &blue, alpha: nil)
+        return zip([red, green, blue], expected).allSatisfy { abs($0 - $1) < 0.02 }
     }
 
     private static func icons() -> Bool {

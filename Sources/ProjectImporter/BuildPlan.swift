@@ -129,6 +129,9 @@ public struct BuildPlan: Codable {
         let icon = includingIcon && !isExtension ? settings["ASSETCATALOG_COMPILER_APPICON_NAME"] : nil
         var assets = try AssetCatalog(catalogs: catalogs, icon: icon, otherIcons: hasIcon)
         assets.system = minimumOS
+        for (setting, key) in [("GLOBAL_ACCENT", "NSAccentColorName"), ("WIDGET_BACKGROUND", "NSWidgetBackgroundColorName")] {
+            if let name = settings["ASSETCATALOG_COMPILER_\(setting)_COLOR_NAME"], !name.isEmpty { assets.ownColors[key] = name }
+        }
         return assets
     }
 

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Writes a zip without compression, which is all an IPA needs.
+/// Writes a zip. On an iPhone, its files are compressed.
 struct ZipWriter {
     /// What's written so far, unless it goes straight into a file.
     private var body = Data()
@@ -8,6 +8,15 @@ struct ZipWriter {
     private var length = 0
     private var index = Data()
     private var count = 0
+
+    /// Compresses data the way zips do, if that's possible here.
+    nonisolated(unsafe) static var compress: (Data) -> Data? = { data in
+        #if canImport(Darwin)
+        return autoreleasepool { (try? (data as NSData).compressed(using: .zlib)).map { $0 as Data } }
+        #else
+        return nil
+        #endif
+    }
 
     /// - Parameter file: where to write. An app can be too large to put together in memory.
     init(to file: FileHandle? = nil) { self.file = file }
@@ -23,16 +32,18 @@ struct ZipWriter {
         }
         let path = Array(name.utf8)
         let checksum = Int(contents.withUnsafeBytes { ZipArchive.crc32($0) })
+        // Pictures and sounds usually don't get any smaller.
+        let packed = contents.count < 100 ? nil : Self.compress(contents).flatMap { $0.count < contents.count / 20 * 19 ? $0 : nil }
         // Flags: names are UTF-8. Date: 1 January 1980, so the same input always gives the same file.
-        let common = Self.fields([(0x0800, 2), (0, 2), (0, 2), (0x21, 2), (checksum, 4),
-                                  (contents.count, 4), (contents.count, 4), (path.count, 2), (0, 2)])
+        let common = Self.fields([(0x0800, 2), (packed == nil ? 0 : 8, 2), (0, 2), (0x21, 2), (checksum, 4),
+                                  (packed?.count ?? contents.count, 4), (contents.count, 4), (path.count, 2), (0, 2)])
         let mode = executable ? 0o100755 : 0o100644
         index.append(Self.fields([(0x0201_4b50, 4), (3 << 8 | 20, 2), (20, 2)]))
         index.append(common)
         index.append(Self.fields([(0, 6), (mode << 16, 4), (length, 4)]))
         index.append(contentsOf: path)
         try write(Self.fields([(0x0403_4b50, 4), (20, 2)]) + common + Data(path))
-        try write(contents)
+        try write(packed ?? contents)
         count += 1
     }
 

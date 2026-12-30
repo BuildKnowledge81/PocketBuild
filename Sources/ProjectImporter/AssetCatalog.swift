@@ -44,6 +44,8 @@ public struct AssetCatalog {
     private(set) var layeredIcon: String?
     /// The oldest version of the system that the app is for.
     var system = "13.0"
+    /// The colors that iOS looks up by itself, by the Info.plist entry that has their name: the one for buttons and the one behind widgets.
+    var ownColors: [String: String] = [:]
 
     private struct Contents: Decodable {
         struct Appearance: Decodable { let appearance: String?; let value: String? }
@@ -97,8 +99,9 @@ public struct AssetCatalog {
 
     /// - Returns: what couldn't be used.
     private mutating func addCompiled(with pictures: Pictures) -> [String] {
-        guard !layered.isEmpty || !shelves.isEmpty else { return [] }
-        var catalog = CompiledCatalog(system: system), failed: [String] = [], made: Set<String> = []
+        let own = ownColors.compactMap { key, name in colors.first { $0.name == name }.map { (key: key, color: $0) } }.sorted { $0.key < $1.key }
+        guard !layered.isEmpty || !shelves.isEmpty || !own.isEmpty else { return [] }
+        var catalog = CompiledCatalog(system: system, platform: Platform.current), failed: [String] = [], made: Set<String> = []
         func bitmap(_ file: URL) -> Bitmap? {
             guard let data = try? Data(contentsOf: file) else { return nil }
             return pictures.pixels(data) ?? (try? PNGImage(data)).map(Bitmap.init)
@@ -128,6 +131,10 @@ public struct AssetCatalog {
                 catalog.add(shelf.name, file: version.file.lastPathComponent, scale: version.scale, picture)
                 made.insert(shelf.name)
             }
+        }
+        for (key, color) in own {
+            catalog.add(color)
+            infoPlist[key] = color.name
         }
         if let layeredIcon, made.contains(layeredIcon) { infoPlist["CFBundleIcons"] = ["CFBundlePrimaryIcon": layeredIcon] }
         if let top = infoPlist["TVTopShelfImage"] as? [String: String] { 

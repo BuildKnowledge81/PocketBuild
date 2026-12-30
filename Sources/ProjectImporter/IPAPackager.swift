@@ -129,7 +129,7 @@ public enum IPAPackager {
         if !plan.shaders.isEmpty { try add(Shaders.fileName, shaders(plan.shaders)) }
         func add(bundle: String, _ resources: [String], module: String) throws {
             let info = ["CFBundleIdentifier": bundle.dropLast(7).map { $0.isASCII && ($0.isLetter || $0.isNumber) ? String($0) : "-" }.joined() + ".resources",
-                        "CFBundlePackageType": "BNDL", "CFBundleInfoDictionaryVersion": "6.0"]
+                        "CFBundlePackageType": "BNDL", "CFBundleInfoDictionaryVersion": "6.0", "CFBundleName": String(bundle.dropLast(7))]
             try add(bundle + "/Info.plist", PropertyListSerialization.data(fromPropertyList: info, format: .binary, options: 0))
             let catalogs = resources.filter { $0.hasSuffix(".xcassets") }.map { importedFolder.file($0) }
             var assets = try AssetCatalog(catalogs: catalogs, icon: nil)

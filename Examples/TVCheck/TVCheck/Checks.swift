@@ -21,7 +21,8 @@ enum Checks {
         ("Package settings for Apple TV", isForTV),
         ("Checking the tvOS version", { if #available(tvOS 17, *) { true } else { false } }()),
         ("Images", UIImage(named: "Poster") != nil),
-        ("Colors", color()),
+        ("Colors", isColor("Brand", [1, 0.5, 0])),
+        ("The app's own color for buttons", isColor(nil, [0.6, 0.2, 0.8])),
         ("Text in another language", spanish() == "Hola"),
         ("Saving and reading", saving()),
         ("Observation", observation()),
@@ -29,10 +30,11 @@ enum Checks {
         ("Info.plist", Bundle.main.object(forInfoDictionaryKey: "UIDeviceFamily") as? [Int] == [3]),
     ]
 
-    private static func color() -> Bool {
+    /// - Parameter name: nil for the one that tvOS finds by itself.
+    private static func isColor(_ name: String?, _ expected: [CGFloat]) -> Bool {
         var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0
-        UIColor(Color("Brand")).getRed(&red, green: &green, blue: &blue, alpha: nil)
-        return abs(red - 1) < 0.02 && abs(green - 0.5) < 0.02 && abs(blue) < 0.02
+        UIColor(name.map { Color($0) } ?? .accentColor).getRed(&red, green: &green, blue: &blue, alpha: nil)
+        return zip([red, green, blue], expected).allSatisfy { abs($0 - $1) < 0.02 }
     }
 
     private static func spanish() -> String? {

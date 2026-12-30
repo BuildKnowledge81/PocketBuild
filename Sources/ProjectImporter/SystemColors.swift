@@ -36,9 +36,15 @@ enum SystemColors {
 
     /// The same color as numbers for sRGB, which is what `UIColor(red:green:blue:alpha:)` takes. They can be below 0 or above 1.
     static func fromDisplayP3(_ color: [Double]) -> [Double] {
+        convert(color, [[1.2249401, -0.2249402, 0], [-0.0420569, 1.0420571, 0], [-0.0196376, -0.0786361, 1.0982735]])
+    }
+    static func toDisplayP3(_ color: [Double]) -> [Double] {
+        convert(color, [[0.8224620, 0.1775380, 0], [0.0331942, 0.9668058, 0], [0.0170826, 0.0723974, 0.9105199]])
+    }
+
+    private static func convert(_ color: [Double], _ rows: [[Double]]) -> [Double] {
         func curve(_ x: Double, _ change: (Double) -> Double) -> Double { x < 0 ? -change(-x) : change(x) }
         let p = color.prefix(3).map { curve($0) { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) } }
-        let rows = [[1.2249401, -0.2249402, 0], [-0.0420569, 1.0420571, 0], [-0.0196376, -0.0786361, 1.0982735]]
         let rgb = rows.map { row in curve(zip(row, p).map { $0 * $1 }.reduce(0, +)) { $0 <= 0.0031308 ? $0 * 12.92 : 1.055 * pow($0, 1 / 2.4) - 0.055 } }
         return rgb.map { ($0 * 100_000).rounded() / 100_000 } + color.dropFirst(3)
     }
