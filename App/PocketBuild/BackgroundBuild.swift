@@ -32,6 +32,10 @@ final class BackgroundBuild: ObservableObject {
     private var isBuilding = false
     private var title = "", step = "", shownStep = ""
     private var fraction = 0.0
+    /// Which one of the queue it is. iOS sees the whole queue as one task, because it doesn't let an app start another one while it's closed.
+    private var place: (done: Int, all: Int)?
+    /// iOS wants progress to only go forward, also when something is added to the queue.
+    private var shownFraction = 0.0
     /// A BGContinuedProcessingTask, which only exists on iOS 26 and later.
     private var task: BGTask?
     /// About half a minute, which every version of iOS allows.
@@ -45,8 +49,25 @@ final class BackgroundBuild: ObservableObject {
         }
     }
 
-    func start(_ title: String) {
-        (isBuilding, self.title, step, shownStep, fraction) = (true, title, "Starting", "Starting", 0)
+    /// Everything until `finishQueue` belongs together.
+    func startQueue() { place = (0, 1) }
+    func setPlace(_ done: Int, of all: Int) { if place != nil { (place, fraction) = ((done, max(1, all)), 0) } }
+
+    func finishQueue(_ worked: Bool, isCancelled: Bool) {
+        guard place != nil else { return }
+        place = nil
+        if isBuilding { finish(worked, isCancelled: isCancelled) }
+    }
+
+    func start(_ name: String) {
+        let title = name + (place.map { $0.all > 1 ? " (\($0.done + 1) of \($0.all))" : "" } ?? "")
+        if place != nil, isBuilding {
+            (self.title, step, shownStep, fraction) = (title, "Starting", "", 0)
+            // If iOS stopped the last one, it can be asked again, but only while the app is open.
+            guard case .refused = state, task == nil, UIApplication.shared.applicationState == .active else { return report() }
+        }
+        endShort()
+        (isBuilding, self.title, step, shownStep, fraction, shownFraction) = (true, title, "Starting", "Starting", 0, 0)
         state = .waiting
         short = UIApplication.shared.beginBackgroundTask(withName: title) {
             MainActor.assumeIsolated { BackgroundBuild.shared.endShort() }
@@ -71,6 +92,7 @@ final class BackgroundBuild: ObservableObject {
     }
 
     func finish(_ worked: Bool, isCancelled: Bool = false) {
+        guard place == nil else { return }
         isBuilding = false
         if #available(iOS 26.0, *) {
             if let task = task as? BGContinuedProcessingTask {
@@ -106,9 +128,10 @@ final class BackgroundBuild: ObservableObject {
 
     private func report() {
         guard #available(iOS 26.0, *), let task = task as? BGContinuedProcessingTask else { return }
+        shownFraction = max(shownFraction, place.map { (Double($0.done) + fraction) / Double($0.all) } ?? fraction)
         // iOS stops tasks that don't seem to get anywhere, so it hears about every small step.
         task.progress.totalUnitCount = Self.units
-        task.progress.completedUnitCount = Int64(fraction * Double(Self.units))
+        task.progress.completedUnitCount = Int64(shownFraction * Double(Self.units))
         if step != shownStep {
             task.updateTitle(title, subtitle: step)
             shownStep = step

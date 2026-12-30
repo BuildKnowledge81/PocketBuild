@@ -36,7 +36,6 @@ struct SettingsView: View {
                 }
                 Section("Help") {
                     NavigationLink("FAQ") { HelpView() }
-                    NavigationLink("Why Did an App Close?") { CrashView() }
                     Button("Show the Welcome Guide") {
                         navigator.path = []
                         navigator.page = .projects
@@ -48,14 +47,15 @@ struct SettingsView: View {
                         HStack(spacing: 5) {
                             Text("Version")
                             if update.state == .current || update.state == .available { Text("·").foregroundStyle(.secondary) }
-                            if update.state == .current { Text("Up to date").font(.subheadline).foregroundStyle(.secondary) }
-                            if update.state == .available { Text("\(update.newest.withV) (NEW)").font(.subheadline.bold()).foregroundStyle(.tint) }
+                            if update.state == .current { Text("Up to date").font(.caption).foregroundStyle(.secondary) }
+                            if update.state == .available { Text("\(update.newest.withV) (NEW)").font(.caption.bold()).foregroundStyle(.tint) }
                         }
                         Spacer()
                         updateButton
                         Text(SelfUpdate.current.withV).foregroundStyle(.secondary)
                     }
                     if let problem = update.problem, !update.isWorking { Text(problem).font(.callout).foregroundStyle(.red) }
+                    NavigationLink("What's New") { WhatsNewView() }
                     ExternalLink(title: "PocketBuild on GitHub", address: SelfUpdate.page)
                 }
             } }
@@ -149,11 +149,12 @@ struct HelpView: View {
             Answer(question: "Why does PocketBuild close during a build?", text: "It probably ran out of memory. Close other apps and try again. For large projects, sign PocketBuild with Increased Memory Limit turned on, if your signing service offers it."),
             Answer(question: "How long does a build take?", text: "Small apps take seconds and large ones a few minutes. The next time, only the parts that changed are compiled again."),
             Answer(question: "Can I leave PocketBuild during a build?", text: "Yes, on iOS 26 or later. The project page says so once iOS allows it, and iOS shows the progress on the Lock Screen. Swiping PocketBuild away in the app switcher stops the build. If iOS needs the memory or the iPhone gets hot, it can also stop or pause it. The parts that were done are used again next time."),
+            Answer(question: "How do I build several apps?", text: "Hold Build on a project's page and add it to the queue, for iPhone, Apple TV or both. Do the same in other projects, or tap Add under Queue. Then tap Start. Build on a project's page starts the queue too, with that app first."),
             Answer(question: "Why doesn't my change show up?", text: "Open the project, tap the ••• button at the top and choose Build Everything Again."),
             Answer(question: "What does the note about Metal shaders mean?", text: "Shaders are small programs for the graphics chip. Xcode translates them while building. PocketBuild puts them in the app, and iOS translates them when the app starts. That works for most of them."),
         ]),
         ("GitHub", [
-            Answer(question: "How do I update a project?", text: "Open a project that you imported from GitHub. If there's a newer version, tap Update and build again. Projects from a zip can't be updated this way."),
+            Answer(question: "How do I update a project?", text: "Projects from GitHub with a newer version have Update next to their name. Tap Update at the top of the list to update them all and add them to the queue, or open one, see What Changed and tap Update there. Projects from a zip can't be updated this way."),
             Answer(question: "How do I import a private project?", text: "Paste its link. When GitHub can't find it, PocketBuild asks for a key and shows how to make one. Each project keeps its own key, which you can change on the project page under GitHub → Key."),
             Answer(question: "How do I import someone else's private project?", text: "Ask them for a key that can only read that project. They can cancel it at any time. Or ask for a zip of the project, which needs no key."),
             Answer(question: "Why can't my project be found?", text: "Check the link. If the project is private, its key may have expired. Replace it on the project page under GitHub → Key."),
@@ -163,7 +164,7 @@ struct HelpView: View {
         ("Installing", [
             Answer(question: "Why can't I just install the IPA?", text: "iOS only installs signed apps. Send the IPA to a signing app or service first."),
             Answer(question: "Where are my IPAs?", text: "Under IPAs, at the bottom of the screen. PocketBuild keeps the last 3 of each project. To keep one longer, share it to the Files app. The logs are in each project's Build History. The newest IPA is also in the Files app, under On My iPhone → PocketBuild. Deleting PocketBuild deletes them all, so copy the ones you want to keep."),
-            Answer(question: "Why does the app close when I open it?", text: "Settings → Why Did an App Close? explains it, from the report that iOS saves. If there's no report, sign the app again and check that the signing service supports what it uses."),
+            Answer(question: "Why does the app close when I open it?", text: "Sign it again and check that the signing service supports what it uses. If that doesn't help, use Build Everything Again."),
             Answer(question: "Why don't notifications, iCloud or sharing between apps work?", text: "Those depend on the certificate the app is signed with. Many signing services don't include them."),
             Answer(question: "Can I put an app in the App Store?", text: "Not with an IPA from PocketBuild. Apple only accepts apps built with Xcode."),
         ]),

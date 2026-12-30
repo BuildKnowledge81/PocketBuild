@@ -47,6 +47,33 @@ final class RepositoryTests: XCTestCase {
         XCTAssertEqual(RepositoryBranches(refs: Data("nothing".utf8)).branches, [])
     }
 
+    func testChanges() throws {
+        let found = Release.read("# Changelog\n\nText\n- not in a version\n\n## 1.10 (30 December 2026)\n- One\n- Two: `x`\n\n## 1.9\n- Old\n")
+        XCTAssertEqual(found, [Release(version: "1.10", date: "30 December 2026", changes: ["One", "Two: `x`"]), Release(version: "1.9", date: "", changes: ["Old"])])
+        XCTAssertEqual(found.map { $0.isNewer(than: "1.9") }, [true, false])
+        let github = #"{"commits":[{"commit":{"message":"First\n\nMore about it","author":{"name":"A","date":"2026-12-01T10:00:00Z"}}},{"commit":{"message":"Merge pull request #1"}},{"commit":{"message":"Second","author":{"name":"B","date":"?"}}}]}"#
+        let changes = try XCTUnwrap(RepositoryChange.read(Data(github.utf8)))
+        XCTAssertEqual(changes.map(\.title), ["Second", "First"])
+        XCTAssertEqual(changes.last, RepositoryChange(title: "First", author: "A", date: Date(timeIntervalSince1970: 1_796_119_200)))
+        let gitlab = try XCTUnwrap(RepositoryChange.read(Data(#"{"commits":[{"title":"One","author_name":"A","created_at":"2026-12-01T11:00:00.000+01:00"}]}"#.utf8)))
+        XCTAssertEqual(gitlab, [RepositoryChange(title: "One", author: "A", date: Date(timeIntervalSince1970: 1_796_119_200))])
+        XCTAssertNil(RepositoryChange.read(Data(#"{"message":"Not Found"}"#.utf8)))
+        let a = String(repeating: "a", count: 40), b = String(repeating: "b", count: 40)
+        XCTAssertEqual(RepositoryImporter.changesAddress("https://github.com/name/app", from: a, to: b)?.absoluteString, "https://api.github.com/repos/name/app/compare/\(a)...\(b)")
+        XCTAssertEqual(RepositoryImporter.changesAddress("https://gitlab.com/one/two/app", from: a, to: b)?.absoluteString, "https://gitlab.com/api/v4/projects/one%2Ftwo%2Fapp/repository/compare?from=\(a)&to=\(b)")
+        XCTAssertNil(RepositoryImporter.changesAddress("https://github.com/name/app", from: "main", to: b))
+    }
+
+    /// Every version of PocketBuild says what's new in it.
+    func testPocketBuildsOwnChangelog() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let releases = Release.read(try String(contentsOf: root.appendingPathComponent("CHANGELOG.md"), encoding: .utf8))
+        let version = RepositoryImporter.appVersion(in: try Data(contentsOf: root.appendingPathComponent("App/PocketBuild.xcodeproj/project.pbxproj")), target: "PocketBuild")
+        XCTAssertEqual(releases.first?.version, version)
+        XCTAssertTrue(releases.allSatisfy { !$0.date.isEmpty && !$0.changes.isEmpty })
+        for (new, old) in zip(releases, releases.dropFirst()) { XCTAssertTrue(new.isNewer(than: old.version), new.version) }
+    }
+
     func testUpdates() throws {
         let old = folder.appendingPathComponent("App"), new = folder.appendingPathComponent("New/App")
         for name in ["App", "New/App"] {

@@ -22,6 +22,7 @@ After a project is imported and its packages are downloaded, building works offl
 - Widgets and other extensions
 - Storyboards, asset catalogs, app icons (also Apple TV's layered ones), translations, Core Data, SwiftData and Core ML models
 - Public and private projects from GitHub, with updates
+- A queue that builds several apps one after another
 - Build in the background, and keep your latest IPAs and logs
 
 ## What it can't do

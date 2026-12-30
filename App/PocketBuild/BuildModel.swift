@@ -42,6 +42,10 @@ final class BuildModel: ObservableObject {
     /// Where the project came from, if that was GitHub.
     @Published private(set) var source: ProjectSource?
     @Published private(set) var update = Update.unknown
+    /// Whether it asked GitHub at least once.
+    @Published private var hasChecked = false
+    /// Also before the first question is sent, so that the page doesn't change twice.
+    var isChecking: Bool { update == .checking || (update == .unknown && !hasChecked) }
     /// The newest version on GitHub, once it's known.
     @Published private var newestOther: String?
     /// The same code always has the same version as here, also after choosing another one of its apps.
@@ -150,9 +154,18 @@ final class BuildModel: ObservableObject {
     private static var building: BuildModel?
     static var isBusy: Bool { building != nil }
 
+    private final class Weak { weak var model: BuildModel? }
+    /// The ones in use. A project's page and the queue share the same one.
+    private static var inUse: [String: Weak] = [:]
+
     static func model(for project: SavedProject) -> BuildModel {
-        if let building, building.project == project { return building }
-        return BuildModel(project: project)
+        let key = project.folder.path
+        if let model = inUse[key]?.model { return model }
+        inUse = inUse.filter { $0.value.model != nil }
+        let model = BuildModel(project: project), box = Weak()
+        box.model = model
+        inUse[key] = box
+        return model
     }
 
     /// The newest saved build.
@@ -167,6 +180,7 @@ final class BuildModel: ObservableObject {
 
     init(project: SavedProject) {
         self.project = project
+        source = ProjectSource.read(from: project.folder)
         unfinishedLog = URL.cachesDirectory.appendingPathComponent("Unfinished \(project.name).txt")
         if let text = try? String(contentsOf: unfinishedLog, encoding: .utf8) {
             log = text + "\nPocketBuild closed before this build finished.\n"
@@ -194,6 +208,16 @@ final class BuildModel: ObservableObject {
         clear()
         loadIcon()
     }
+
+    /// - Returns: whether the project has that app.
+    func select(_ target: String, _ platform: Platform) -> Bool {
+        guard let number = plans.firstIndex(where: { $0.target == target && $0.platform == platform }) else { return false }
+        select(number)
+        return true
+    }
+
+    /// Whether it's one app for iPhone and Apple TV.
+    var hasBothPlatforms: Bool { plans.count == 2 && plans[0].platform != plans[1].platform }
 
     /// Goes back to how it was before a build.
     private func clear() {
@@ -236,7 +260,8 @@ final class BuildModel: ObservableObject {
     var currentVersion: String? { source.map { Self.describe(plan?.settings["MARKETING_VERSION"], commit: $0.commit) } }
 
     /// Libraries the project needs but doesn't have.
-    var missingLibraries: [String] { plan.map { ProjectBuilder.missingLibraries(for: $0, sdk: Self.sdk(for: $0.platform)) } ?? [] }
+    var missingLibraries: [String] { plan.map(missingLibraries) ?? [] }
+    private func missingLibraries(for plan: BuildPlan) -> [String] { ProjectBuilder.missingLibraries(for: plan, sdk: Self.sdk(for: plan.platform)) }
 
     private var leavingOutKey: String { "Left out of " + project.name }
     /// Whether to build without those.
@@ -245,8 +270,9 @@ final class BuildModel: ObservableObject {
         set { objectWillChange.send(); UserDefaults.standard.set(newValue, forKey: leavingOutKey) }
     }
 
-    var obstacle: String? {
-        plan.flatMap { ProjectBuilder.obstacle(for: $0, sdk: Self.sdk(for: $0.platform), leavingOut: isLeavingOut ? Set(missingLibraries) : []) }
+    var obstacle: String? { plan.flatMap(obstacle) }
+    func obstacle(for plan: BuildPlan) -> String? {
+        ProjectBuilder.obstacle(for: plan, sdk: Self.sdk(for: plan.platform), leavingOut: isLeavingOut ? Set(missingLibraries(for: plan)) : [])
     }
 
     /// Builds another one of the projects in the folder.
@@ -263,18 +289,25 @@ final class BuildModel: ObservableObject {
     func checkForUpdate(isQuiet: Bool = false) async {
         guard let source, update != .checking, update != .installing else { return }
         (update, updateProblem) = (.checking, nil)
+        defer { hasChecked = true }
         do {
             let found = try await RepositoryImporter.branches(of: source.location, token: ProjectKey.saved(for: project.name))
             guard let branch = found.branches.first(where: { $0.name == source.branch }) else { throw ImportError("The branch \(source.branch) doesn't exist anymore. Import the project again to choose another one.") }
             var new = source
             new.commit = branch.commit
             var number: String?
+            // The project may still be loading.
+            for _ in 0..<100 where new.commit != source.commit && plans.isEmpty && problem == nil { try await Task.sleep(for: .milliseconds(100)) }
             if new.commit != source.commit, let plan, let file = projectFiles.first {
                 number = await RepositoryImporter.appVersion(of: new, project: ProjectImporter.relativePath(of: file, in: project.folder), target: plan.target, token: ProjectKey.saved(for: project.name))
             }
             newestOther = Self.describe(number, commit: new.commit)
+            // Someone may have started an update in the meantime.
+            guard update == .checking else { return }
             update = new.commit == source.commit ? .current : .available(new.commit)
+            ProjectUpdates.shared.set(new.commit == source.commit ? nil : new.commit, for: project.name)
         } catch {
+            guard update == .checking else { return }
             update = .unknown
             if !isQuiet { updateProblem = (error as? ImportError).map { "\($0)" } ?? error.localizedDescription }
         }
@@ -300,6 +333,7 @@ final class BuildModel: ObservableObject {
             stop = work.cancel
             let notes = try await work.value
             update = .current
+            ProjectUpdates.shared.set(nil, for: project.name)
             clear()
             if !notes.isEmpty { updateProblem = notes.joined(separator: "\n") }
         } catch {

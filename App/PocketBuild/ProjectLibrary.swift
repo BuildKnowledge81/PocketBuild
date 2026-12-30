@@ -55,6 +55,8 @@ final class ProjectLibrary: ObservableObject {
             try FileManager.default.removeItem(at: project.folder)
             ProjectKey.save("", for: project.name)
             ProjectIcons.shared.forget(project.name)
+            ProjectUpdates.shared.set(nil, for: project.name)
+            BuildQueue.shared.remove(projects: [project.name])
             let history = BuildHistory(project: project.name)
             if keepingBuilds {
                 // Without the project, only the ones with an IPA can still be found.

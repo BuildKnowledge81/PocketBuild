@@ -1024,49 +1024,6 @@ final class BuilderTests: XCTestCase {
         XCTAssertEqual("\(Toolchain.format) \(ZipArchive.crc32(code))", "1 3054649918")
     }
 
-    /// A report of every kind, in the way that iOS writes them.
-    func testExplainsCrashes() throws {
-        func report(_ body: String, _ head: String = "") throws -> CrashReport {
-            try CrashReport(Data((#"{"app_name":"Hello","timestamp":"2026-12-30 11:54:00.00 +0000","app_version":"1.2","bundleID":"a.b","os_version":"iPhone OS 27.3 (24D60)","bug_type":"309"\#(head)}"# + "\n{\n" + body + "\n}").utf8))
-        }
-        func signal(_ type: String, _ name: String, _ rest: String = "") -> String { #""exception":{"type":"\#(type)","signal":"\#(name)"}"# + (rest.isEmpty ? "" : "," + rest) }
-        let kinds: [(String, String)] = [
-            (signal("EXC_CRASH", "SIGABRT", #""termination":{"namespace":"TCC","code":0,"details":["This app has crashed because it attempted to access privacy-sensitive data without a usage description.  The app's Info.plist must contain an NSCameraUsageDescription key with a string value explaining to the user how the app uses this data."]}"#), "It didn't say why it needs the camera"),
-            (signal("EXC_CRASH", "SIGABRT", #""termination":{"namespace":"DYLD","code":1,"indicator":"Library missing","reasons":["Library not loaded: @rpath/Kit.framework/Kit","Referenced from: <A> /private/var/containers/Bundle/Application/B/Hello.app/Hello","Reason: tried: '/usr/lib/swift/Kit.framework/Kit' (no such file)"]}"#), "Kit is missing"),
-            (signal("EXC_CRASH", "SIGABRT", #""termination":{"namespace":"DYLD","code":1,"reasons":["Library not loaded: @rpath/Kit.framework/Kit","Reason: tried: '/a/Kit' (code signature invalid in <A>)"]}"#), "There's a problem with its signature"),
-            (signal("EXC_CRASH", "SIGABRT", #""termination":{"namespace":"DYLD","code":4,"indicator":"Symbol missing","reasons":["Symbol not found: _$s7SwiftUI4TextV","Referenced from: a"]}"#), "Something it needs isn't there"),
-            (signal("EXC_BAD_ACCESS", "SIGKILL", #""termination":{"namespace":"CODESIGNING","code":2,"indicator":"Invalid Page"}"#), "There's a problem with its signature"),
-            (signal("EXC_CRASH", "SIGKILL", #""termination":{"namespace":"FRONTBOARD","code":2343432205,"reasons":["scene-create watchdog transgression: application<a.b>:1 exhausted real time allowance of 19.97 seconds"]}"#), "It took too long to start"),
-            (signal("EXC_CRASH", "SIGKILL", #""termination":{"namespace":"RUNNINGBOARD","code":3735883980}"#), "It kept a file locked in the background"),
-            (signal("EXC_BREAKPOINT", "SIGTRAP", #""asi":{"libswiftCore.dylib":["Hello/View.swift:12: Fatal error: Unexpectedly found nil while unwrapping an Optional value"]}"#), "It used a value that wasn't there"),
-            (signal("EXC_BREAKPOINT", "SIGTRAP", #""asi":{"libswiftCore.dylib":["Swift/ContiguousArrayBuffer.swift:600: Fatal error: Index out of range"]}"#), "It asked for an item that doesn't exist"),
-            (signal("EXC_BREAKPOINT", "SIGTRAP", #""asi":{"libswiftCore.dylib":["SwiftUI/EnvironmentObject.swift:93: Fatal error: No ObservableObject of type Library found. A View.environmentObject(_:) for Library may be missing as an ancestor of this view."]}"#), "A screen is missing its data"),
-            (signal("EXC_BREAKPOINT", "SIGTRAP", #""asi":{"libdispatch.dylib":["BUG IN CLIENT OF LIBDISPATCH: Assertion failed: Block was expected to execute on queue [com.apple.main-thread]"]}"#), "It did two things at once that don't go together"),
-            (signal("EXC_CRASH", "SIGABRT", #""exceptionReason":{"name":"CKException","composed_message":"The application is missing required entitlement com.apple.developer.icloud-services"},"lastExceptionBacktrace":[]"#), "Its signature doesn't allow iCloud"),
-            (signal("EXC_CRASH", "SIGABRT", #""exceptionReason":{"name":"NSInvalidArgumentException","composed_message":"-[NSNull length]: unrecognized selector sent to instance 0x1"}"#), "It asked something for a thing it can't do"),
-            (signal("EXC_CRASH", "SIGABRT", #""exceptionReason":{"name":"NSInternalInconsistencyException","composed_message":"Something odd"}"#), "Apple's code refused what it did"),
-            (signal("EXC_BREAKPOINT", "SIGTRAP"), "The app stopped itself"), (signal("EXC_BAD_ACCESS", "SIGSEGV"), "It used memory that isn't its own"),
-            (signal("EXC_CRASH", "SIGABRT", #""asi":{"libsystem_c.dylib":["abort() called"]}"#), "The app gave up"), (signal("EXC_CRASH", "SIGKILL"), "iOS closed the app"),
-            (signal("EXC_BAD_ACCESS", "SIGSEGV", #""vmRegionInfo":"0x1 is in Stack Guard""#), "It went round in circles"),
-            (#""largestProcess":"Other","memoryStatus":{"pageSize":16384},"processes":[{"name":"Other","rpages":1},{"name":"Hello","rpages":131072,"reason":"per-process-limit","states":["frontmost"]}]"#, "It used too much memory"),
-            (#""usedImages":[]"#, "The app closed, but the report doesn't say why"),
-        ]
-        for (body, title) in kinds {
-            let found = try report(body)
-            XCTAssertEqual(found.title, title, body)
-            XCTAssertFalse(found.text.isEmpty || found.advice.isEmpty, title)
-            XCTAssertEqual([found.app, found.system], ["Hello", "iOS 27.3"])
-        }
-        XCTAssertTrue(try report(kinds[19].0).text.contains("2048 MB"))
-        // The app's own function is the one that matters, not the ones in iOS above it.
-        let crash = try report(signal("EXC_BREAKPOINT", "SIGTRAP", #""faultingThread":1,"usedImages":[{"name":"libswiftCore.dylib","path":"/usr/lib/swift/libswiftCore.dylib","uuid":"A"},{"name":"Hello","path":"/private/var/Hello.app/Hello","uuid":"B"}],"threads":[{"frames":[]},{"frames":[{"imageIndex":0,"imageOffset":1,"symbol":"_assertionFailure"},{"imageIndex":1,"imageOffset":2,"symbol":"$s5Hello4ViewV4bodySSvg"}]}]"#))
-        XCTAssertEqual(crash.place, "Hello.View.body.getter")
-        XCTAssertEqual(crash.frames.map(\.isOwn), [false, true])
-        XCTAssertTrue(crash.summary.contains("Hello 1.2 closed by itself on iOS 27.3 (2026-12-30 11:54)"), crash.summary)
-        XCTAssertTrue(CrashReport.isReport(Data(#"{"bug_type":"309"}"#.utf8 + [10] + "{}".utf8)))
-        for wrong in ["", "hello", "{}\n{}", #"{"bug_type":"309"}"# + "\n{", "PK\u{3}\u{4}"] { XCTAssertThrowsError(try CrashReport(Data(wrong.utf8)), wrong) }
-    }
-
     func testKeepsOnlyRecentModules() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), files = FileManager.default
         defer { try? files.removeItem(at: folder) }
@@ -1265,21 +1222,6 @@ final class BuilderTests: XCTestCase {
         builder.cache = saved.cache
         try check("An update", reused: 10, in: again)
         builder = saved
-        // A crash report without names gets them from the IPA, but only from the right one.
-        let made = try Data(contentsOf: folder.appendingPathComponent("scratch/program")), number = Toolchain.id(of: folder.appendingPathComponent("scratch/program"))
-        let names = CrashReport.names(in: made, at: Set(stride(from: 0, to: made.count, by: 256)))
-        let known = try XCTUnwrap(names.first { $0.value.contains("HelloSwift.") && !$0.value.hasPrefix("$") }, "\(names.values.prefix(20))")
-        func crash(_ uuid: String) throws -> CrashReport {
-            try CrashReport(Data(#"{"app_name":"HelloSwift","bug_type":"309"}"#.utf8 + [10] + JSONSerialization.data(withJSONObject: [
-                "exception": ["type": "EXC_BREAKPOINT", "signal": "SIGTRAP"], "usedImages": [["name": "HelloSwift", "uuid": uuid.uppercased(), "path": "/a/HelloSwift.app/HelloSwift"]],
-                "threads": [["triggered": true, "frames": [["imageOffset": known.key, "imageIndex": 0]]]],
-            ] as [String: Any])))
-        }
-        var right = try crash(number), wrong = try crash(String(repeating: "a", count: 32))
-        XCTAssertTrue(right.addNames(from: folder.appendingPathComponent("Hello.ipa")))
-        XCTAssertEqual(right.place, known.value)
-        XCTAssertFalse(wrong.addNames(from: folder.appendingPathComponent("Hello.ipa")))
-        XCTAssertNil(wrong.place)
         // Settings lists what's saved, by project.
         let list = BuildCache.parts(in: folder.appendingPathComponent(".built"))
         XCTAssertTrue(Set(list.map(\.name)).isSuperset(of: ["Kit", "Base", "Top", "HelloSwift", "C and Objective-C"]), "\(list.map(\.name))")

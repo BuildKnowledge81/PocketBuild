@@ -129,7 +129,10 @@ struct GitHubView: View {
                     case .unknown: Button("Check for Update") { Task { await model.checkForUpdate() } }.disabled(model.isBuilding)
                     case .checking: HStack { Text("Checking…").foregroundStyle(.secondary); Spacer(); ProgressView() }
                     case .current: Button { Task { await model.checkForUpdate() } } label: { Label("Up to date", systemImage: "checkmark.circle") }
-                    case .available, .installing: UpdateRow(model: model)
+                    case .available(let commit):
+                        UpdateRow(model: model)
+                        NavigationLink("What Changed") { ChangesView(model: model, commit: commit) }
+                    case .installing: UpdateRow(model: model)
                     }
                     if let problem = model.updateProblem { Text(problem).font(.callout).foregroundStyle(.red) }
                 }

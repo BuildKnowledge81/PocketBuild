@@ -19,7 +19,7 @@ struct ProjectListView: View {
     @State private var selected: Set<String> = []
     @State private var asksToDelete = false
     @State private var deleting: [SavedProject] = []
-    @State private var crash: SharedReport?
+    @ObservedObject private var updates = ProjectUpdates.shared
 
     var body: some View {
         NavigationStack(path: $navigator.path) {
@@ -61,9 +61,6 @@ struct ProjectListView: View {
                         notes = missing
                     }
                 }
-                .sheet(item: $crash) { shared in
-                    NavigationStack { CrashView(file: shared.file).toolbar { Button("Done") { crash = nil } } }
-                }
                 .fullScreenCover(isPresented: Binding(get: { !isWelcomed }, set: { isWelcomed = !$0 })) {
                     WelcomeView { addsExample in
                         isWelcomed = true
@@ -73,12 +70,17 @@ struct ProjectListView: View {
                 .task(id: library.projects) { await icons.look(for: library.projects) }
                 .onAppear { Task { await ipas.load() } }
                 .task { await ProjectKey.moveShared(to: library.projects) }
-                // A zip or a crash report shared to PocketBuild from another app.
+                // A zip shared to PocketBuild from another app.
                 .onOpenURL { url in
                     navigator.page = .projects
-                    if SharedReport.isOne(url) { crash = SharedReport(file: url) } else { add([url]) }
+                    add([url])
                 }
-                .onChange(of: scenePhase) { _, phase in if phase == .active { library.reload() } }
+                .onChange(of: scenePhase) { _, phase in
+                    guard phase == .active else { return }
+                    library.reload()
+                    Task { await updates.check(library.projects) }
+                }
+                .task(id: library.projects) { await updates.check(library.projects) }
                 .alert("PocketBuild", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
                     Button("OK") {}
                 } message: { Text(problem ?? "") }
@@ -87,10 +89,17 @@ struct ProjectListView: View {
 
     private var list: some View {
         List(selection: $selected) {
+            if !navigator.isSelecting { updateSection }
             if !shown.isEmpty {
                 Section {
                     ForEach(shown) { project in
-                        NavigationLink(value: project) { AppRow(image: icons.images[project.name], title: project.title, text: lastBuild(of: project)) }
+                        NavigationLink(value: project) {
+                            HStack {
+                                AppRow(image: icons.images[project.name], title: project.title, text: lastBuild(of: project))
+                                Spacer()
+                                if updates.available[project.name] != nil { Text("Update").font(.caption.bold()).foregroundStyle(.tint) }
+                            }
+                        }
                             // With onDelete, selecting would show red delete buttons before the check marks.
                             .swipeActions {
                                 if !navigator.isSelecting { Button("Delete") { ask(toDelete: [project]) }.tint(.red) }
@@ -112,6 +121,24 @@ struct ProjectListView: View {
                     }
                 }
             }
+        }
+    }
+
+    @ViewBuilder private var updateSection: some View {
+        let old = library.projects.filter { updates.available[$0.name] != nil }
+        if let progress = updates.progress {
+            Section { HStack { Text(progress).foregroundStyle(.secondary); Spacer(); ProgressView() } }
+        } else if !old.isEmpty {
+            Section {
+                Button { update(old) } label: { Label(old.count == 1 ? "Update \(old[0].title)" : "Update \(old.count) Projects", systemImage: "arrow.down.circle.fill").bold() }
+            } footer: { Text("Gets the newest version from GitHub and adds it to the queue.") }
+        }
+    }
+
+    private func update(_ projects: [SavedProject]) {
+        Task {
+            let problems = await updates.install(projects)
+            if !problems.isEmpty { problem = problems.joined(separator: "\n\n") } else if navigator.path.isEmpty, navigator.page == .projects { navigator.page = .queue }
         }
     }
 
@@ -141,6 +168,9 @@ struct ProjectListView: View {
                             Button("Import Folder", systemImage: "folder") { picking = .folder }
                             Button("Add C Example", systemImage: "sparkles") { addExample("HelloPhone") }
                             Button("Add Swift Example", systemImage: "swift") { addExample("HelloSwift") }
+                            if !library.projects.isEmpty {
+                                Button(updates.isChecking ? "Checking for Updates…" : "Check for Updates", systemImage: "arrow.clockwise") { Task { await updates.check(library.projects, isForced: true) } }.disabled(updates.isChecking)
+                            }
                         } label: { Label("Add", systemImage: "plus").labelStyle(.iconOnly) }
                             .disabled(library.isImporting)
                     }

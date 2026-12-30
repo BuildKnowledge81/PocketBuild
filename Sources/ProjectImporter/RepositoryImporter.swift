@@ -168,8 +168,13 @@ public enum RepositoryImporter {
     /// The version number that an app has on the site, without downloading everything. Not every project writes it in its project file.
     /// - Parameter path: the .xcodeproj, inside the repository.
     public static func appVersion(of source: ProjectSource, project path: String, target: String, token: String?) async -> String? {
-        guard let link = RepositoryLink(source.location), !path.split(separator: "/").contains("..") else { return nil }
-        let name = link.location.split(separator: "/").dropFirst(2).joined(separator: "/"), file = path + "/project.pbxproj"
+        await file(path + "/project.pbxproj", of: source, token: token).flatMap { appVersion(in: $0, target: target) }
+    }
+
+    /// One file of a repository, without downloading everything.
+    public static func file(_ file: String, of source: ProjectSource, token: String?) async -> Data? {
+        guard let link = RepositoryLink(source.location), !file.split(separator: "/").contains("..") else { return nil }
+        let name = link.location.split(separator: "/").dropFirst(2).joined(separator: "/")
         func ask(_ address: URL?, _ token: String?) async -> Data? {
             guard let address else { return nil }
             var request = PackageDownloader.request(address, token: token)
@@ -185,7 +190,7 @@ public enum RepositoryImporter {
         } else {
             data = await ask(URL(string: "\(link.location)/-/raw/\(source.commit)")?.appendingPathComponent(file), nil)
         }
-        return data.flatMap { appVersion(in: $0, target: target) }
+        return data
     }
 
     static func appVersion(in project: Data, target: String) -> String? {

@@ -232,7 +232,6 @@ struct IPADetailView: View {
                 if let project = library.projects.first(where: { $0.name == ipa.project }) {
                     Button { navigator.open(project) } label: { LabeledContent("Open Project", value: project.title) }
                 }
-                NavigationLink("Why Did It Close?") { CrashView() }
                 NavigationLink("Build Log") { LogView(name: ipa.project, record: ipa.record) }
                 Button("Delete IPA", role: .destructive) { asksToDelete = true }
             } footer: { Text("PocketBuild keeps the last \(BuildHistory.ipaLimit) IPAs of each project.") }

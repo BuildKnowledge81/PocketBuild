@@ -4,7 +4,7 @@ import SwiftUI
 /// Which page is open, so that one can lead to another.
 @MainActor
 final class Navigator: ObservableObject {
-    enum Page { case projects, ipas, settings }
+    enum Page { case projects, queue, ipas, settings }
     @Published var page = Page.projects { didSet { isSelecting = false } }
     /// Whether the open page is for choosing several things at once. That ends when someone goes to another page.
     @Published var isSelecting = false
@@ -14,13 +14,15 @@ final class Navigator: ObservableObject {
     func open(_ project: SavedProject) { (path, page) = ([project], .projects) }
 }
 
-/// The three pages, with a menu at the bottom.
+/// The four pages, with a menu at the bottom.
 struct RootView: View {
     @StateObject private var navigator = Navigator()
+    @ObservedObject private var queue = BuildQueue.shared
 
     var body: some View {
         TabView(selection: $navigator.page) {
             ProjectListView().tabItem { Label("Projects", systemImage: "hammer") }.tag(Navigator.Page.projects)
+            QueueView().tabItem { Label("Queue", systemImage: "list.number") }.tag(Navigator.Page.queue).badge(queue.list.open)
             IPAListView().tabItem { Label("IPAs", systemImage: "shippingbox") }.tag(Navigator.Page.ipas)
             SettingsView().tabItem { Label("Settings", systemImage: "gearshape") }.tag(Navigator.Page.settings)
         }
@@ -69,7 +71,7 @@ private struct KeyboardCloser: UIViewRepresentable {
     func updateUIView(_ view: Watcher, context: Context) {}
 }
 
-/// One of the three pages: a header that stays in place, with a list below it. As a part of the list's edge, the header made
+/// One of the four pages: a header that stays in place, with a list below it. As a part of the list's edge, the header made
 /// the list jump when it was pulled down.
 struct Page<Header: View, Content: View>: View {
     @ViewBuilder let header: () -> Header
@@ -140,10 +142,10 @@ struct PageHeader<Buttons: View>: View {
     @ViewBuilder let buttons: () -> Buttons
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 5) {
             Text(title).font(.largeTitle.bold()).lineLimit(1)
             Image(systemName: icon).font(.title2.bold()).foregroundStyle(.tint)
-            Spacer()
+            Spacer(minLength: 5)
             buttons()
         }
         .padding(.horizontal, 20)
@@ -244,10 +246,11 @@ struct AppRow: View {
     let title: String, text: String
     /// What it's for, if that isn't clear from the rest.
     var platform: Platform?
+    var showsIcon = true
 
     var body: some View {
         HStack(spacing: 14) {
-            AppIcon(image: image, size: 44)
+            if showsIcon { AppIcon(image: image, size: 44) }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     if let platform { PlatformLogo(platform: platform) }

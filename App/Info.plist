@@ -28,40 +28,6 @@
 				<string>public.zip-archive</string>
 			</array>
 		</dict>
-		<dict>
-			<key>CFBundleTypeName</key>
-			<string>Crash report</string>
-			<key>CFBundleTypeRole</key>
-			<string>Viewer</string>
-			<key>LSHandlerRank</key>
-			<string>Alternate</string>
-			<key>LSItemContentTypes</key>
-			<array>
-				<string>com.apple.ips</string>
-				<string>com.apple.crashreport</string>
-				<string>com.pocketbuild.crash-report</string>
-			</array>
-		</dict>
-	</array>
-	<key>UTImportedTypeDeclarations</key>
-	<array>
-		<dict>
-			<key>UTTypeIdentifier</key>
-			<string>com.pocketbuild.crash-report</string>
-			<key>UTTypeDescription</key>
-			<string>Crash report</string>
-			<key>UTTypeConformsTo</key>
-			<array>
-				<string>public.data</string>
-			</array>
-			<key>UTTypeTagSpecification</key>
-			<dict>
-				<key>public.filename-extension</key>
-				<array>
-					<string>ips</string>
-				</array>
-			</dict>
-		</dict>
 	</array>
 </dict>
 </plist>

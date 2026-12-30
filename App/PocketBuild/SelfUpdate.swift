@@ -15,6 +15,11 @@ final class SelfUpdate: ObservableObject {
     @Published private(set) var newest = ""
     @Published private(set) var progress = ""
     @Published private(set) var problem: String?
+    /// What's new in each version, the newest first. The last answer is kept for when there's no internet.
+    @Published private(set) var releases = Release.read(UserDefaults.standard.string(forKey: changelogKey) ?? "")
+    private static let changelogKey = "Changelog"
+    /// The versions after this one.
+    var newReleases: [Release] { releases.filter { $0.isNewer(than: Self.current) } }
     @Published private(set) var model: BuildModel?
     private var commit = ""
     private var download: Task<Void, Error>?
@@ -41,6 +46,11 @@ final class SelfUpdate: ObservableObject {
             if commit != self.commit { stage = .waiting }
             (self.commit, newest) = (commit, version)
             state = version.compare(Self.current, options: .numeric) == .orderedDescending ? .available : .current
+            if releases.first?.version != version, let data = await RepositoryImporter.file("CHANGELOG.md", of: source, token: nil) {
+                let text = String(decoding: data, as: UTF8.self)
+                releases = Release.read(text)
+                UserDefaults.standard.set(text, forKey: Self.changelogKey)
+            }
         } catch {
             state = .unknown
             if !isQuiet { problem = Self.describe(error) }
@@ -49,7 +59,7 @@ final class SelfUpdate: ObservableObject {
 
     func start() async {
         guard state == .available, !isWorking else { return }
-        guard !BuildModel.isBusy else { (stage, problem) = (.failed, "Another project is being built. Wait until it's finished, and try again."); return }
+        guard !BuildModel.isBusy, !BuildQueue.shared.isRunning else { (stage, problem) = (.failed, "Another project is being built. Wait until it's finished, and try again."); return }
         (stage, problem, progress, model, isCancelled) = (.downloading, nil, "", nil, false)
         do {
             let folder = Self.folder, source = ProjectSource(location: Self.location, branch: Self.branch, commit: commit)
@@ -125,6 +135,7 @@ struct UpdateView: View {
                         if update.stage == .failed {
                             Section { Button { Task { await update.start() } } label: { BigButtonLabel(title: "Try Again", icon: "arrow.clockwise") }.bigButton() }
                         }
+                        ReleaseSections(releases: update.newReleases)
                     }
                 }
             }
@@ -168,6 +179,7 @@ private struct UpdateSteps: View {
             if update.stage == .failed {
                 Section { Button { Task { await update.start() } } label: { BigButtonLabel(title: "Try Again", icon: "arrow.clockwise") }.bigButton() }
             }
+            ReleaseSections(releases: update.newReleases)
             LogSection(model: model, showsLog: $showsLog)
         }
     }

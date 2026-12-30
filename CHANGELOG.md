@@ -1,0 +1,54 @@
+# Changelog
+
+## 0.22.0 (30 December 2026)
+- Queue: build several apps one after another. Hold Build on a project to add it, for iPhone, Apple TV or both
+- See which projects have a newer version on GitHub, and update all of them at once
+- See what changed before you update a project or PocketBuild
+- A project says right away that it's checking for an update
+- Icons are closer to the page titles, and the text after Version is smaller
+- Removed the explanations of why an app closed
+
+## 0.21.11 (30 December 2026)
+- Versions and dates show up right away when PocketBuild opens
+- IPAs have their own page under Storage
+- The text under an IPA lines up with its iPhone or Apple TV icon
+
+## 0.21.10 (30 December 2026)
+- Macros have their own page under Storage
+- Icons show up right away when PocketBuild opens
+
+## 0.21.9 (30 December 2026)
+- Storage shows what takes up space, with ways to clear it
+- The welcome guide covers Apple TV too
+- Versions start with a v
+
+## 0.21.8 (30 December 2026)
+- PocketBuild deletes its own IPA once the update is installed
+- Switching between iPhone and Apple TV builds is faster
+
+## 0.21.7 (30 December 2026)
+- Compiles Swift with several cores at once
+- The progress bar stays round at its ends
+
+## 0.21.6 (30 December 2026)
+- Updating PocketBuild compiles less of it again
+
+## 0.21.5 (30 December 2026)
+- What was compiled for your projects stays when you update PocketBuild
+
+## 0.21.4 (30 December 2026)
+- The update page says when it's ready to share
+
+## 0.21.3 (30 December 2026)
+- Smoother scrolling and keyboard, and Select All under a list's name
+
+## 0.21.2 (30 December 2026)
+- Accent colors and widget backgrounds look like in Xcode
+- IPAs are smaller
+
+## 0.21.1 (30 December 2026)
+- Cancel a build, a download or an update
+
+## 0.21.0 (30 December 2026)
+- Three pages: Projects, IPAs and Settings
+- Update PocketBuild from Settings

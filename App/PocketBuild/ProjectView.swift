@@ -10,6 +10,7 @@ struct ProjectView: View {
     @State private var showsKey = false
     @State private var asksToDelete = false
     @State private var deleteProblem: String?
+    @ObservedObject private var queue = BuildQueue.shared
 
     init(project: SavedProject) { _model = StateObject(wrappedValue: BuildModel.model(for: project)) }
 
@@ -30,7 +31,7 @@ struct ProjectView: View {
             }
             LogSection(model: model, showsLog: $showsLog)
             if model.phase == .finished {
-                Section { Button("Build Again") { build() }.disabled(model.isBuilding || model.obstacle != nil) }
+                Section { Button("Build Again") { build() }.disabled(model.isBuilding || model.obstacle != nil || queue.state(of: model.plan, in: model.project) != nil) }
             }
             if model.phase != .building, model.phase != .downloading { details }
             if let plan = model.plan, !model.isBuilding, model.phase != .finished, !plan.issues.isEmpty {
@@ -60,8 +61,9 @@ struct ProjectView: View {
             // Someone can come back to a build that's still running.
             guard !model.isBuilding else { return }
             await model.load()
-            if model.update == .unknown { await model.checkForUpdate(isQuiet: true) }
         }
+        // At the same time, so that it doesn't have to wait until the project is read.
+        .task { if model.update == .unknown { await model.checkForUpdate(isQuiet: true) } }
     }
 
     private var summary: String {
@@ -78,8 +80,28 @@ struct ProjectView: View {
     }
 
     private func build() {
+        guard let plan = model.plan else { return }
         showsLog = false
-        Task { await model.build() }
+        // This one comes first, and then everything else that's waiting.
+        queue.add(plan, of: model.project, isNext: true)
+        queue.start()
+    }
+
+    /// What holding the Build button offers.
+    @ViewBuilder private var queueMenu: some View {
+        let plans = model.plans.filter { model.obstacle(for: $0) == nil && queue.state(of: $0, in: model.project) == nil }
+        let choices = model.hasBothPlatforms ? plans : plans.filter { $0.target == model.plan?.target && $0.platform == model.plan?.platform }
+        if choices.isEmpty { Text("Already in the queue") }
+        ForEach(choices.indices, id: \.self) { number in
+            Button("Add \(model.hasBothPlatforms ? "\(choices[number].platform.name) App " : "")to Queue", systemImage: "text.badge.plus") { queue.add(choices[number], of: model.project) }
+        }
+        if choices.count > 1 { Button("Add Both to Queue", systemImage: "plus.square.on.square") { for plan in choices { queue.add(plan, of: model.project) } } }
+    }
+
+    /// The large button. Tapping it builds, and holding it shows a menu.
+    private func mainButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Menu { queueMenu } label: { BigButtonLabel(title: title, icon: icon) } primaryAction: { action() }
+            .menuStyle(.button).bigButton()
     }
 
     /// Which Xcode project and which of its apps to build, if there are several.
@@ -122,15 +144,25 @@ struct ProjectView: View {
                 }
             }
         }
+        let state = queue.state(of: plan, in: model.project), others = queue.list.waiting.count - (state == .waiting ? 1 : 0)
         Section {
-            if plan.downloads.isEmpty {
-                Button { build() } label: { BigButtonLabel(title: model.phase == .failed ? "Build Again" : "Build", icon: "hammer.fill") }
-                    .bigButton().disabled(obstacle != nil)
+            if state == .working || (state == .waiting && queue.isRunning) {
+                Button {} label: { BigButtonLabel(title: state == .working ? "Starting…" : "In the Queue", icon: "list.number") }.bigButton().disabled(true)
+            } else if plan.downloads.isEmpty {
+                mainButton(model.phase == .failed ? "Build Again" : "Build", icon: "hammer.fill") { build() }.disabled(obstacle != nil)
             } else {
-                Button { Task { await model.download() } } label: { BigButtonLabel(title: "Download Packages", icon: "arrow.down.circle") }.bigButton()
+                mainButton("Download Packages", icon: "arrow.down.circle") { Task { await model.download() } }
             }
         } footer: {
-            if plan.downloads.isEmpty, let obstacle { Text("Can't build yet. \(obstacle)") }
+            if let obstacle, plan.downloads.isEmpty { Text("Can't build yet. \(obstacle)") }
+            else if state == nil || !queue.isRunning {
+                Text(queue.isRunning ? "Something else is being built. This app comes next if you tap Build."
+                    : others > 0 ? "Build starts with this app, and then builds the \(others == 1 ? "other one" : "other \(others)") in the queue."
+                    : state == .waiting ? "This app is in the queue." : "Hold the button to add it to the queue instead.")
+            }
+        }
+        if !queue.list.waiting.isEmpty {
+            Section { Button { navigator.page = .queue } label: { Label("Go to Queue (\(queue.list.open))", systemImage: "list.number") } }
         }
     }
 
@@ -138,14 +170,16 @@ struct ProjectView: View {
     private var details: some View {
         Section {
             if model.source != nil {
-                if case .available = model.update { UpdateRow(model: model) }
+                if case .available(let commit) = model.update {
+                    UpdateRow(model: model)
+                    NavigationLink("What Changed") { ChangesView(model: model, commit: commit) }
+                }
                 if model.update == .installing { UpdateRow(model: model) }
                 if let problem = model.updateProblem { Text(problem).font(.callout).foregroundStyle(.red) }
-                NavigationLink { GitHubView(model: model) } label: { LabeledContent("GitHub", value: model.update == .current ? "Up to date" : "") }
+                NavigationLink { GitHubView(model: model) } label: { LabeledContent("GitHub", value: model.isChecking ? "Checking for update…" : model.update == .current ? "Up to date" : "") }
             }
             NavigationLink { BuildHistoryView(name: model.project.name) } label: { LabeledContent("Build History", value: model.lastBuild.map { $0.version.isEmpty ? $0.date.short : $0.version.withV } ?? "None") }
             NavigationLink { FolderView(folder: model.project.folder) } label: { Text("Files") }
-            if model.lastBuild != nil { NavigationLink { CrashView() } label: { Text("Why Did It Close?") } }
             if let plan = model.plan { NavigationLink { AppDetailsView(plan: plan) } label: { Text("App Details") } }
         }
     }
@@ -156,7 +190,7 @@ struct ProjectView: View {
                 BuildModel.forgetEarlierBuilds()
                 build()
             }
-            .disabled(model.isBuilding || model.plan == nil || model.obstacle != nil)
+            .disabled(model.isBuilding || BuildModel.isBusy || queue.isRunning || model.plan == nil || model.obstacle != nil)
             if let last = model.lastBuild, !model.isBuilding {
                 ShareLink(item: BuildHistory(project: model.project.name).logFile(of: last)) { Label("Share Last Log", systemImage: "square.and.arrow.up") }
             }

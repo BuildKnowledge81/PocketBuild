@@ -2,6 +2,52 @@ import XCTest
 @testable import ProjectBuilder
 
 final class HistoryTests: XCTestCase {
+    func testQueue() throws {
+        var list = BuildList()
+        func names() -> [String] { list.apps.map { "\($0.target)\($0.platform == .appleTV ? " TV" : "") \($0.state)" } }
+        list.add("P", "A", .iPhone)
+        list.add("P", "A", .appleTV)
+        list.add("Q", "B", .iPhone)
+        list.add("P", "A", .iPhone)
+        XCTAssertEqual(names(), ["A waiting", "A TV waiting", "B waiting"])
+        list.moveWaiting(from: [0], to: 3)
+        XCTAssertEqual(names(), ["A TV waiting", "B waiting", "A waiting"])
+        list.moveWaiting(from: [2], to: 0)
+        XCTAssertEqual(names(), ["A waiting", "A TV waiting", "B waiting"])
+        let first = try XCTUnwrap(list.begin())
+        XCTAssertNil(list.begin(), "Only one is built at a time")
+        // What's being built stays, and others can only go behind it.
+        list.add("P", "A", .iPhone, isNext: true)
+        list.add("Q", "B", .iPhone, isNext: true)
+        list.remove([first.id])
+        list.remove(projects: ["P"])
+        XCTAssertEqual(names(), ["A working", "B waiting"])
+        XCTAssertEqual(list.state(of: "P", "A", .iPhone), .working)
+        list.add("P", "A", .appleTV)
+        list.moveWaiting(from: [1], to: 0)
+        XCTAssertEqual(names(), ["A working", "A TV waiting", "B waiting"])
+        let record = UUID()
+        list.finish(first.id, record: record, problem: nil)
+        XCTAssertEqual([list.open, list.finished.count], [2, 1])
+        XCTAssertEqual(list.finished.first?.record, record)
+        XCTAssertNil(list.state(of: "P", "A", .iPhone))
+        // It can be built again after that.
+        list.add("P", "A", .iPhone)
+        let second = try XCTUnwrap(list.begin())
+        list.putBack(second.id)
+        XCTAssertEqual(list.begin(), { var app = second; app = list.apps.first { $0.id == second.id }!; return app }())
+        // Closing PocketBuild ends the build, and the others keep waiting.
+        list = BuildList(saved: try JSONEncoder().encode(list))
+        XCTAssertEqual(names(), ["A done", "A TV failed", "B waiting", "A waiting"])
+        list.retry(second.id)
+        XCTAssertEqual(names(), ["A done", "B waiting", "A waiting", "A TV waiting"])
+        list.removeFinished()
+        list.cancelled(list.apps[0].id)
+        XCTAssertEqual(names(), ["A waiting", "A TV waiting"])
+        XCTAssertEqual(BuildList(saved: nil), BuildList())
+        XCTAssertEqual(BuildList(saved: Data("x".utf8)), BuildList())
+    }
+
     func testKeepsTheNewest() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("pbh-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
