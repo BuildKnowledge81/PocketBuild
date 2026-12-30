@@ -11,7 +11,6 @@ struct SettingsView: View {
     @State private var toDelete: Platform?
     @State private var problem: String?
     @State private var sizes: [Part: Int] = [:]
-    @State private var hasMacroTools = MacroKit.isInstalled
     @State private var showsUpdate = false
 
     private enum Part: String, CaseIterable { case projects = "Project files", ipas = "IPAs", sdks = "SDKs", compiled = "Compiled parts", macros = "Macros" }
@@ -31,16 +30,6 @@ struct SettingsView: View {
                 Section("Storage") {
                     ForEach(Part.allCases, id: \.self) { part in
                         storageRow(part)
-                            .swipeActions {
-                                if part == .macros, hasMacroTools {
-                                    Button("Delete", role: .destructive) {
-                                        if let place = MacroKit.place { try? FileManager.default.removeItem(at: place) }
-                                        hasMacroTools = MacroKit.isInstalled
-                                        Task { await measure() }
-                                    }
-                                    .disabled(BuildModel.isBusy)
-                                }
-                            }
                     }
                 }
                 Section("Help") {
@@ -53,12 +42,15 @@ struct SettingsView: View {
                 }
                 Section("About") {
                     HStack {
-                        Text("Version")
-                        if update.state == .current { Text("Up to date").font(.caption).foregroundStyle(.secondary) }
-                        if update.state == .available { Text("\(update.newest) (NEW)").font(.caption.bold()).foregroundStyle(.tint) }
+                        HStack(spacing: 5) {
+                            Text("Version")
+                            if update.state == .current || update.state == .available { Text("·").foregroundStyle(.secondary) }
+                            if update.state == .current { Text("Up to date").font(.subheadline).foregroundStyle(.secondary) }
+                            if update.state == .available { Text("\(update.newest.withV) (NEW)").font(.subheadline.bold()).foregroundStyle(.tint) }
+                        }
                         Spacer()
                         updateButton
-                        Text(SelfUpdate.current).foregroundStyle(.secondary)
+                        Text(SelfUpdate.current.withV).foregroundStyle(.secondary)
                     }
                     if let problem = update.problem, !update.isWorking { Text(problem).font(.callout).foregroundStyle(.red) }
                     ExternalLink(title: "PocketBuild on GitHub", address: SelfUpdate.page)
@@ -79,7 +71,6 @@ struct SettingsView: View {
                 Button("Cancel", role: .cancel) {}
             } message: { Text("Most projects can't be built without it. You can add it again from its zip.") }
             .onAppear {
-                hasMacroTools = MacroKit.isInstalled
                 Task { await measure() }
                 if update.state == .unknown { Task { await update.check(isQuiet: true) } }
             }
@@ -93,7 +84,8 @@ struct SettingsView: View {
         case .projects: NavigationLink { ProjectStorageView() } label: { row }
         case .sdks: NavigationLink { SDKStorageView() } label: { row }
         case .compiled: NavigationLink { CompiledStorageView() } label: { row }
-        case .ipas, .macros: row
+        case .macros: NavigationLink { MacroStorageView() } label: { row }
+        case .ipas: row
         }
     }
 
@@ -120,7 +112,7 @@ struct SettingsView: View {
         let prepared = await BuildModel.preparedSize()
         sizes[.sdks] = prepared + (await BuildModel.size(of: Platform.allCases.map { ProjectLibrary.sdkFolder(for: $0) }))
         sizes[.compiled] = await BuildModel.compiledSize()
-        sizes[.macros] = await BuildModel.size(of: MacroKit.place.map { [$0] } ?? [])
+        sizes[.macros] = await BuildModel.macroSize()
     }
 }
 

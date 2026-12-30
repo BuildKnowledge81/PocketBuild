@@ -248,15 +248,14 @@ struct AppRow: View {
     var body: some View {
         HStack(spacing: 14) {
             AppIcon(image: image, size: 44)
-            // The logo is next to the name, and the text starts where the name does.
-            HStack(alignment: .firstTextBaseline, spacing: 1) {
-                if let platform {
-                    Image(systemName: platform == .appleTV ? "appletv" : "iphone").font(.title3).foregroundStyle(.secondary).accessibilityLabel(platform.name)
-                }
-                VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 1) {
+                    if let platform {
+                        Image(systemName: platform == .appleTV ? "appletv" : "iphone").font(.title3).foregroundStyle(.secondary).accessibilityLabel(platform.name)
+                    }
                     Text(title).lineLimit(1)
-                    Text(text).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
+                Text(text).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
         }
         // Lines go all the way, not only under the text.
@@ -377,6 +376,16 @@ final class ProjectIcons: ObservableObject {
 
     private nonisolated static var folder: URL { URL.cachesDirectory.appendingPathComponent("Icons") }
     private nonisolated static func file(_ name: String) -> URL { folder.appendingPathComponent(name + ".png") }
+
+    /// The ones that were found before are there right away. Reading them later would show the list without icons for a moment.
+    private init() {
+        for file in (try? FileManager.default.contentsOfDirectory(at: Self.folder, includingPropertiesForKeys: nil)) ?? [] where file.pathExtension == "png" {
+            guard let data = try? Data(contentsOf: file) else { continue }
+            let name = file.deletingPathExtension().lastPathComponent
+            known.insert(name)
+            images[name] = UIImage(data: data)
+        }
+    }
 
     func look(for projects: [SavedProject]) async {
         guard !isLooking else { return }

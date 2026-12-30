@@ -107,7 +107,8 @@ final class BuildModel: ObservableObject {
     /// What the compiler made of the SDKs.
     private nonisolated static var moduleFolder: URL { URL.cachesDirectory.appendingPathComponent("Modules") }
 
-    static func compiledSize() async -> Int { await size(of: [cacheFolder, macroFolder]) }
+    static func compiledSize() async -> Int { await size(of: [cacheFolder]) }
+    static func macroSize() async -> Int { await size(of: [macroFolder] + (MacroKit.place.map { [$0] } ?? [])) }
     static func preparedSize() async -> Int { await size(of: [moduleFolder]) }
     static func preparedParts() async -> [(name: String, size: Int)] { await Task.detached(priority: .userInitiated) { ModuleFolders.list(in: moduleFolder) }.value }
     static func compiledParts() async -> [BuildCache.Part] { await Task.detached(priority: .userInitiated) { BuildCache.parts(in: cacheFolder) }.value }
@@ -118,12 +119,27 @@ final class BuildModel: ObservableObject {
     static func clearCompiled() {
         guard !isBusy else { return }
         try? FileManager.default.removeItem(at: cacheFolder)
-        try? FileManager.default.removeItem(at: macroFolder)
     }
+
+    /// The macros that PocketBuild made for packages, such as "ComposableArchitectureMacros".
+    static func madeMacros() async -> [(name: String, size: Int)] {
+        await Task.detached(priority: .userInitiated) {
+            var sizes: [String: Int] = [:]
+            let found = FileManager.default.enumerator(at: macroFolder, includingPropertiesForKeys: [.fileSizeKey])
+            while let file = found?.nextObject() as? URL {
+                guard file.lastPathComponent.hasPrefix("lib") else { continue }
+                sizes[String(file.deletingPathExtension().lastPathComponent.dropFirst(3)), default: 0] += (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            }
+            return sizes.map { (name: $0.key, size: $0.value) }.sorted { $0.name < $1.name }
+        }.value
+    }
+    static func clearMacros() { if !isBusy { try? FileManager.default.removeItem(at: macroFolder) } }
+    static func deleteMacroTools() { if !isBusy, let place = MacroKit.place { try? FileManager.default.removeItem(at: place) } }
 
     /// Makes the next build compile everything.
     static func forgetEarlierBuilds() {
         clearCompiled()
+        clearMacros()
         clearPrepared()
     }
 

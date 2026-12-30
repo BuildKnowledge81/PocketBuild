@@ -153,3 +153,52 @@ struct CompiledStorageView: View {
 
     private func load() async { parts = await BuildModel.compiledParts() }
 }
+
+/// What PocketBuild needs for macros, and the ones it made.
+struct MacroStorageView: View {
+    @State private var tools = 0
+    @State private var made: [(name: String, size: Int)] = []
+    @State private var asksToDelete = false
+
+    /// Apple's and Swift's own macros are libraries in PocketBuild, such as libSwiftUIMacros.
+    private static let included = ((try? FileManager.default.contentsOfDirectory(atPath: Bundle.main.bundleURL.appendingPathComponent("Frameworks").path)) ?? [])
+        .filter { $0.hasPrefix("lib") && $0.hasSuffix("Macros.dylib") && !$0.hasSuffix("SyntaxMacros.dylib") }.map { String($0.dropFirst(3).dropLast(12)) }
+        .map { $0 == "Swift" ? "Swift standard library" : $0 }.sorted()
+
+    var body: some View {
+        List {
+            Section {
+                StorageRow(title: "Macro tools", text: tools == 0 ? "Not downloaded" : "Downloaded once, for all projects", size: tools)
+                if tools > 0 { Button("Delete Macro Tools", role: .destructive) { asksToDelete = true }.disabled(BuildModel.isBusy) }
+            } header: { Text("Tools") } footer: { Text("Macros are small programs that write code during a build. PocketBuild needs these tools to make the ones that packages bring along.") }
+            if !made.isEmpty {
+                Section {
+                    ForEach(made, id: \.name) { StorageRow(title: $0.name, size: $0.size) }
+                    Button("Clear Made Macros", role: .destructive) {
+                        BuildModel.clearMacros()
+                        Task { await load() }
+                    }
+                    .disabled(BuildModel.isBusy)
+                } header: { Text("Made for your projects") } footer: { Text("PocketBuild makes them again when a project needs them.") }
+            }
+            Section {
+                ForEach(Self.included, id: \.self) { Text($0) }
+            } header: { Text("Included in PocketBuild") } footer: { Text("These are part of the app, so they don't take up extra space.") }
+        }
+        .navigationTitle("Macros")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await load() }
+        .alert("Delete the macro tools?", isPresented: $asksToDelete) {
+            Button("Delete", role: .destructive) {
+                BuildModel.deleteMacroTools()
+                Task { await load() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("Projects that need them ask you to download them again.") }
+    }
+
+    private func load() async {
+        tools = await BuildModel.size(of: MacroKit.place.map { [$0] } ?? [])
+        made = await BuildModel.madeMacros()
+    }
+}

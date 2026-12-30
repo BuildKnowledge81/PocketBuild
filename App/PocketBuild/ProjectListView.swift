@@ -112,7 +112,8 @@ struct ProjectListView: View {
     }
 
     private func lastBuild(of project: SavedProject) -> String {
-        guard let record = ipas.latest[project.name] else { return "Not built yet" }
+        // Until it's known, the line stays empty instead of saying something wrong.
+        guard let record = ipas.latest[project.name] else { return ipas.isLoaded ? "Not built yet" : " " }
         return [record.worked ? record.version.withV : "Failed", record.date.short].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
