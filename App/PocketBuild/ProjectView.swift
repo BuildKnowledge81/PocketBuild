@@ -145,6 +145,7 @@ struct ProjectView: View {
             }
             NavigationLink { BuildHistoryView(name: model.project.name) } label: { LabeledContent("Build History", value: model.lastBuild.map { $0.version.isEmpty ? $0.date.short : $0.version.withV } ?? "None") }
             NavigationLink { FolderView(folder: model.project.folder) } label: { Text("Files") }
+            if model.lastBuild != nil { NavigationLink { CrashView() } label: { Text("Why Did It Close?") } }
             if let plan = model.plan { NavigationLink { AppDetailsView(plan: plan) } label: { Text("App Details") } }
         }
     }

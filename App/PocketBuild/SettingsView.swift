@@ -10,7 +10,9 @@ struct SettingsView: View {
     @State private var isPicking = false
     @State private var toDelete: Platform?
     @State private var problem: String?
-    @State private var sizes: [Part: Int] = [:]
+    /// Adding them up takes a moment, so the ones from last time are there first.
+    @State private var sizes = (UserDefaults.standard.dictionary(forKey: sizeKey) as? [String: Int] ?? [:]).reduce(into: [Part: Int]()) { sizes, item in Part(rawValue: item.key).map { sizes[$0] = item.value } }
+    private static let sizeKey = "Storage sizes"
     @State private var showsUpdate = false
 
     private enum Part: String, CaseIterable { case projects = "Project files", ipas = "IPAs", sdks = "SDKs", compiled = "Compiled parts", macros = "Macros" }
@@ -34,6 +36,7 @@ struct SettingsView: View {
                 }
                 Section("Help") {
                     NavigationLink("FAQ") { HelpView() }
+                    NavigationLink("Why Did an App Close?") { CrashView() }
                     Button("Show the Welcome Guide") {
                         navigator.path = []
                         navigator.page = .projects
@@ -85,7 +88,7 @@ struct SettingsView: View {
         case .sdks: NavigationLink { SDKStorageView() } label: { row }
         case .compiled: NavigationLink { CompiledStorageView() } label: { row }
         case .macros: NavigationLink { MacroStorageView() } label: { row }
-        case .ipas: row
+        case .ipas: NavigationLink { IPAStorageView() } label: { row }
         }
     }
 
@@ -113,6 +116,7 @@ struct SettingsView: View {
         sizes[.sdks] = prepared + (await BuildModel.size(of: Platform.allCases.map { ProjectLibrary.sdkFolder(for: $0) }))
         sizes[.compiled] = await BuildModel.compiledSize()
         sizes[.macros] = await BuildModel.macroSize()
+        UserDefaults.standard.set(Dictionary(uniqueKeysWithValues: sizes.map { ($0.key.rawValue, $0.value) }), forKey: Self.sizeKey)
     }
 }
 
@@ -159,7 +163,7 @@ struct HelpView: View {
         ("Installing", [
             Answer(question: "Why can't I just install the IPA?", text: "iOS only installs signed apps. Send the IPA to a signing app or service first."),
             Answer(question: "Where are my IPAs?", text: "Under IPAs, at the bottom of the screen. PocketBuild keeps the last 3 of each project. To keep one longer, share it to the Files app. The logs are in each project's Build History. The newest IPA is also in the Files app, under On My iPhone → PocketBuild. Deleting PocketBuild deletes them all, so copy the ones you want to keep."),
-            Answer(question: "Why does the app close when I open it?", text: "Sign it again and check that the signing service supports what it uses. If that doesn't help, use Build Everything Again."),
+            Answer(question: "Why does the app close when I open it?", text: "Settings → Why Did an App Close? explains it, from the report that iOS saves. If there's no report, sign the app again and check that the signing service supports what it uses."),
             Answer(question: "Why don't notifications, iCloud or sharing between apps work?", text: "Those depend on the certificate the app is signed with. Many signing services don't include them."),
             Answer(question: "Can I put an app in the App Store?", text: "Not with an IPA from PocketBuild. Apple only accepts apps built with Xcode."),
         ]),

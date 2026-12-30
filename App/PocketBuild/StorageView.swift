@@ -62,6 +62,54 @@ struct ProjectStorageView: View {
     }
 }
 
+/// The finished apps of each project.
+struct IPAStorageView: View {
+    @EnvironmentObject private var library: ProjectLibrary
+    @ObservedObject private var ipas = IPALibrary.shared
+    @ObservedObject private var icons = ProjectIcons.shared
+    @State private var total = 0
+    @State private var problem: String?
+
+    var body: some View {
+        List {
+            if let problem { Text(problem).foregroundStyle(.red) }
+            ForEach(projects, id: \.name) { project in
+                Section {
+                    ForEach(project.ipas) { ipa in
+                        StorageRow(title: [ipa.app.version.withV, ipa.app.platform.name].filter { !$0.isEmpty }.joined(separator: " · "), text: ipa.record.date.short, size: ipa.record.size)
+                            .swipeActions { Button("Delete", role: .destructive) { delete(ipa) } }
+                    }
+                } header: { Text("\(icons.titles[project.name] ?? project.name) · \(project.size.fileSize)") }
+            }
+            if rest > 0 {
+                Section { StorageRow(title: "Build logs and icons", size: rest) } footer: { Text("PocketBuild keeps the last \(BuildHistory.ipaLimit) IPAs of each project. Swipe to delete one.") }
+            }
+        }
+        .overlay { if ipas.ipas.isEmpty, rest == 0 { ContentUnavailableView("No IPAs Yet", systemImage: "shippingbox", description: nil) } }
+        .navigationTitle("IPAs")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await load() }
+    }
+
+    /// The largest first.
+    private var projects: [(name: String, ipas: [SavedIPA], size: Int)] {
+        Dictionary(grouping: ipas.ipas, by: \.project).map { (name: $0.key, ipas: $0.value, size: $0.value.reduce(0) { $0 + $1.record.size }) }
+            .sorted { ($0.size, $1.name) > ($1.size, $0.name) }
+    }
+
+    private var rest: Int { max(0, total - ipas.ipas.reduce(0) { $0 + $1.record.size }) }
+
+    private func delete(_ ipa: SavedIPA) {
+        do { try ipas.delete([ipa], projects: Set(library.projects.map(\.name))) } catch { problem = error.localizedDescription }
+        Task { await load() }
+    }
+
+    private func load() async {
+        await ipas.load()
+        total = await BuildModel.size(of: [BuildHistory.root])
+    }
+}
+
 /// Apple's SDKs, and what the compiler made of them.
 struct SDKStorageView: View {
     @EnvironmentObject private var library: ProjectLibrary

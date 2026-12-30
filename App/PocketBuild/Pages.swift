@@ -249,10 +249,8 @@ struct AppRow: View {
         HStack(spacing: 14) {
             AppIcon(image: image, size: 44)
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 1) {
-                    if let platform {
-                        Image(systemName: platform == .appleTV ? "appletv" : "iphone").font(.title3).foregroundStyle(.secondary).accessibilityLabel(platform.name)
-                    }
+                HStack(spacing: 4) {
+                    if let platform { PlatformLogo(platform: platform) }
                     Text(title).lineLimit(1)
                 }
                 Text(text).font(.caption).foregroundStyle(.secondary).lineLimit(1)

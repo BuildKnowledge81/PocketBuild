@@ -19,6 +19,7 @@ struct ProjectListView: View {
     @State private var selected: Set<String> = []
     @State private var asksToDelete = false
     @State private var deleting: [SavedProject] = []
+    @State private var crash: SharedReport?
 
     var body: some View {
         NavigationStack(path: $navigator.path) {
@@ -60,6 +61,9 @@ struct ProjectListView: View {
                         notes = missing
                     }
                 }
+                .sheet(item: $crash) { shared in
+                    NavigationStack { CrashView(file: shared.file).toolbar { Button("Done") { crash = nil } } }
+                }
                 .fullScreenCover(isPresented: Binding(get: { !isWelcomed }, set: { isWelcomed = !$0 })) {
                     WelcomeView { addsExample in
                         isWelcomed = true
@@ -69,10 +73,10 @@ struct ProjectListView: View {
                 .task(id: library.projects) { await icons.look(for: library.projects) }
                 .onAppear { Task { await ipas.load() } }
                 .task { await ProjectKey.moveShared(to: library.projects) }
-                // A zip shared to PocketBuild from another app.
+                // A zip or a crash report shared to PocketBuild from another app.
                 .onOpenURL { url in
                     navigator.page = .projects
-                    add([url])
+                    if SharedReport.isOne(url) { crash = SharedReport(file: url) } else { add([url]) }
                 }
                 .onChange(of: scenePhase) { _, phase in if phase == .active { library.reload() } }
                 .alert("PocketBuild", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
@@ -112,8 +116,7 @@ struct ProjectListView: View {
     }
 
     private func lastBuild(of project: SavedProject) -> String {
-        // Until it's known, the line stays empty instead of saying something wrong.
-        guard let record = ipas.latest[project.name] else { return ipas.isLoaded ? "Not built yet" : " " }
+        guard let record = ipas.latest[project.name] else { return "Not built yet" }
         return [record.worked ? record.version.withV : "Failed", record.date.short].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 

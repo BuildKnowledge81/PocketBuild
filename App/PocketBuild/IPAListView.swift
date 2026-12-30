@@ -18,28 +18,41 @@ struct SavedIPA: Identifiable {
 @MainActor
 final class IPALibrary: ObservableObject {
     static let shared = IPALibrary()
-    @Published private(set) var ipas: [SavedIPA] = []
-    @Published private(set) var isLoaded = false
+    @Published private(set) var ipas: [SavedIPA]
     /// The newest build of each project, also if it failed.
-    @Published private(set) var latest: [String: BuildRecord] = [:]
+    @Published private(set) var latest: [String: BuildRecord]
+
+    /// What's saved is read right away. Doing it later would show the pages without their text for a moment.
+    private init() {
+        let found = Self.find()
+        latest = found.latest
+        ipas = found.ipas.map(\.saved)
+    }
+
+    private struct Found: Sendable {
+        let project: String, record: BuildRecord, app: AppSummary, icon: Data?, file: URL
+        @MainActor var saved: SavedIPA { SavedIPA(project: project, record: record, app: app, icon: icon.flatMap { UIImage(data: $0) }, file: file) }
+    }
+
+    private nonisolated static func find() -> (latest: [String: BuildRecord], ipas: [Found]) {
+        var latest: [String: BuildRecord] = [:], ipas: [Found] = []
+        for name in BuildHistory.names {
+            let history = BuildHistory(project: name), records = history.records
+            latest[name] = records.first
+            for record in records {
+                guard let file = history.ipa(of: record) else { continue }
+                let details = history.app(of: record)
+                let app = details?.app ?? AppSummary(name: file.deletingPathExtension().lastPathComponent, version: record.version, bundleID: "", platform: .iPhone, minimumOS: "")
+                ipas.append(Found(project: name, record: record, app: app, icon: details?.icon, file: file))
+            }
+        }
+        return (latest, ipas.sorted { $0.record.date > $1.record.date })
+    }
 
     func load() async {
-        let found = await Task.detached(priority: .userInitiated) {
-            let all = BuildHistory.names.map { ($0, BuildHistory(project: $0).records) }
-            let latest = Dictionary(uniqueKeysWithValues: all.compactMap { name, records in records.first.map { (name, $0) } })
-            return (latest, all.flatMap { name, records in
-                let history = BuildHistory(project: name)
-                return records.compactMap { record -> (String, BuildRecord, AppSummary, Data?, URL)? in
-                    guard let file = history.ipa(of: record) else { return nil }
-                    let details = history.app(of: record)
-                    let app = details?.app ?? AppSummary(name: file.deletingPathExtension().lastPathComponent, version: record.version, bundleID: "", platform: .iPhone, minimumOS: "")
-                    return (name, record, app, details?.icon, file)
-                }
-            }.sorted { $0.1.date > $1.1.date })
-        }.value
-        latest = found.0
-        ipas = found.1.map { SavedIPA(project: $0.0, record: $0.1, app: $0.2, icon: $0.3.flatMap { UIImage(data: $0) }, file: $0.4) }
-        isLoaded = true
+        let found = await Task.detached(priority: .userInitiated) { Self.find() }.value
+        latest = found.latest
+        ipas = found.ipas.map(\.saved)
     }
 
     /// - Parameter projects: the names of the projects that still exist. Their logs stay in Build History.
@@ -141,7 +154,7 @@ struct IPAListView: View {
     }
 
     @ViewBuilder private var empty: some View {
-        if ipas.isLoaded, shown.isEmpty {
+        if shown.isEmpty {
             if ipas.ipas.isEmpty {
                 ContentUnavailableView("No IPAs Yet", systemImage: "shippingbox", description: Text("When a build finishes, its IPA shows up here."))
             } else {
@@ -219,6 +232,7 @@ struct IPADetailView: View {
                 if let project = library.projects.first(where: { $0.name == ipa.project }) {
                     Button { navigator.open(project) } label: { LabeledContent("Open Project", value: project.title) }
                 }
+                NavigationLink("Why Did It Close?") { CrashView() }
                 NavigationLink("Build Log") { LogView(name: ipa.project, record: ipa.record) }
                 Button("Delete IPA", role: .destructive) { asksToDelete = true }
             } footer: { Text("PocketBuild keeps the last \(BuildHistory.ipaLimit) IPAs of each project.") }
