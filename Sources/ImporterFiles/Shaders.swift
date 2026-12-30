@@ -19,15 +19,15 @@ public enum Shaders {
     import Foundation
     import Metal
 
-    extension MTLDevice {
-        func pocketBuildLibrary() -> (any MTLLibrary)? { try? pocketBuildLibrary(bundle: .main) }
+    extension Metal.MTLDevice {
+        func pocketBuildLibrary() -> (any Metal.MTLLibrary)? { try? pocketBuildLibrary(bundle: .main) }
 
-        func pocketBuildLibrary(bundle: Bundle) throws -> any MTLLibrary {
-            guard let file = bundle.url(forResource: "PocketBuildShaders", withExtension: "metal") else { throw CocoaError(.fileNoSuchFile) }
+        func pocketBuildLibrary(bundle: Foundation.Bundle) throws -> any Metal.MTLLibrary {
+            guard let file = bundle.url(forResource: "PocketBuildShaders", withExtension: "metal") else { throw Foundation.CocoaError(.fileNoSuchFile) }
             do {
-                return try makeLibrary(source: String(contentsOf: file, encoding: .utf8), options: nil)
+                return try makeLibrary(source: Swift.String(contentsOf: file, encoding: .utf8), options: nil)
             } catch {
-                print("PocketBuild: the Metal code didn't compile: \\(error)")
+                Swift.print("PocketBuild: the Metal code didn't compile: \\(error)")
                 throw error
             }
         }

@@ -617,8 +617,8 @@ final class ImporterTests: XCTestCase {
         XCTAssertTrue(star.contains(#"viewBox="1388.0 976.0 124.0 200.0""#) && star.contains(#"d="M1&amp;""#) && star.contains(".a{fill:#000}"), star)
         XCTAssertFalse(star.contains("M9") || star.contains("Wireframe") || star.contains("<line"), star)
         let swift = assets.swiftSource(), c = assets.colorLookupSource()
-        XCTAssertEqual(swift.components(separatedBy: "extension Image {").count, 2, swift)
-        XCTAssertTrue(swift.contains(#"[String](["Bad", "Doc", "Star"])"#), swift)
+        XCTAssertEqual(swift.components(separatedBy: "extension SwiftUI.Image {").count, 2, swift)
+        XCTAssertTrue(swift.contains(#"[Swift.String](["Bad", "Doc", "Star"])"#), swift)
         XCTAssertTrue(c.contains(#"{ "Doc", 1, 1 },"#) && c.contains(#"{ "Star", 1, 0 },"#), c)
         XCTAssertTrue(assets.needsLookup)
         if let path = ProcessInfo.processInfo.environment["DRAWING_SOURCE"] {
@@ -1199,7 +1199,7 @@ final class ImporterTests: XCTestCase {
         try Data(#"{"colors":[{"idiom":"universal","color":{"components":{"red":"0","green":"0.5","blue":"1.0","alpha":"1"}}}]}"#.utf8).write(to: color.appendingPathComponent("Contents.json"))
         let assets = try AssetCatalog(catalogs: [color.deletingLastPathComponent()], icon: nil)
         XCTAssertTrue(assets.colorLookupSource().contains(#"{ "Brand\040Blue", { 0.0, 0.5, 1.0, 1.0 }, { 0.0, 0.5, 1.0, 1.0 }, 0, 0, 0 },"#), assets.colorLookupSource())
-        XCTAssertTrue(assets.uiKitSource(extending: true).contains("nonisolated static var brandBlue: UIColor { UIColor(named: \"Brand Blue\", in: .main, compatibleWith: nil)! }"))
+        XCTAssertTrue(assets.uiKitSource(extending: true).contains("nonisolated static var brandBlue: UIKit.UIColor { UIKit.UIColor(named: \"Brand Blue\", in: .main, compatibleWith: nil)! }"))
         XCTAssertFalse(assets.uiKitSource(extending: true, skipping: ["brandBlue"]).contains("UIColor(named"))
         XCTAssertFalse(assets.uiKitSource(extending: false).contains("UIColor(named"))
     }
@@ -1309,14 +1309,14 @@ final class ImporterTests: XCTestCase {
         for (a, b) in Swift.zip(try XCTUnwrap(colors["White"]).light, [1.0, 1.0, 1.0, 1.0]) { XCTAssertEqual(a, b, accuracy: 0.0001) }
 
         let swift = assets.swiftSource(), kit = assets.uiKitSource(extending: true), c = assets.colorLookupSource()
-        XCTAssertTrue(swift.contains("\"Back\": UIColor.systemBackground,"), swift)
-        XCTAssertTrue(swift.contains(".dark ? UIColor.systemRed : UIColor(red: 1.0, green: 0.0"), swift)
+        XCTAssertTrue(swift.contains("\"Back\": UIKit.UIColor.systemBackground,"), swift)
+        XCTAssertTrue(swift.contains(".dark ? UIKit.UIColor.systemRed : UIKit.UIColor(red: 1.0, green: 0.0"), swift)
         XCTAssertTrue(c.contains("0, \"systemBackgroundColor\", 0 },"), c)
         XCTAssertTrue(c.contains("1, 0, \"systemRedColor\" },"), c)
         // UIKit has a separator of its own.
-        XCTAssertTrue(kit.contains("static var separator: ColorResource"))
-        XCTAssertFalse(kit.contains("static var separator: UIColor"))
-        XCTAssertFalse(swift.contains("static var separator: UIColor"))
+        XCTAssertTrue(kit.contains("static var separator: UIKit.ColorResource"))
+        XCTAssertFalse(kit.contains("static var separator: UIKit.UIColor"))
+        XCTAssertFalse(swift.contains("static var separator: UIKit.UIColor"))
         for source in [swift, kit] { XCTAssertEqual(source.components(separatedBy: "final class NSDataAsset").count, 2) }
         XCTAssertEqual(assets.files.map(\.path), ["PocketBuildData/box/Words"])
         XCTAssertEqual(assets.files.first?.data, Data("[1]".utf8))
@@ -1370,7 +1370,7 @@ final class ImporterTests: XCTestCase {
         try write("A.xcassets/Logo.imageset/Contents.json", #"{"images":[{"filename":"a.png","idiom":"universal"}]}"#)
         try write("A.xcassets/Logo.imageset/a.png", "x")
         let source = try AssetCatalog(catalogs: [folder.appendingPathComponent("A.xcassets")], icon: nil).swiftSource()
-        XCTAssertTrue(source.contains("static var brand: Color"))
+        XCTAssertTrue(source.contains("static var brand: SwiftUI.Color"))
         XCTAssertFalse(source.contains("static var red:"))
         if let path = ProcessInfo.processInfo.environment["ASSET_SOURCE"] { try Data(source.utf8).write(to: URL(fileURLWithPath: path)) }
     }

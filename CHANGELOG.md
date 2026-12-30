@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.25.2 (30 December 2026)
+- Apps and packages with a `Text`, `Image` or `Color` type of their own can build. The code that PocketBuild adds for pictures and colors got them mixed up with Apple's
+
 ## 0.25.1 (30 December 2026)
 - Swift packages get their translations and screens, also when they don't list them. That fixes "type 'Bundle' has no member 'module'"
 

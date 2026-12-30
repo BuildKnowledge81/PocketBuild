@@ -108,8 +108,8 @@ extension ProjectBuilder {
                 let assets = try AssetCatalog(catalogs: catalogs, icon: nil)
                 if assets.needsSwiftSource {
                     let file = folder.appendingPathComponent("PocketBuildAssetNames.swift")
-                    let code = frameworks.contains("SwiftUI") ? assets.swiftSource(skipping: names, bundle: "Bundle.module")
-                        : assets.uiKitSource(extending: true, skipping: names, bundle: "Bundle.module")
+                    let code = frameworks.contains("SwiftUI") ? assets.swiftSource(skipping: names, bundle: "Foundation.Bundle.module")
+                        : assets.uiKitSource(extending: true, skipping: names, bundle: "Foundation.Bundle.module")
                     try Data(code.utf8).write(to: file)
                     sources.append(file.path)
                 }
@@ -130,7 +130,7 @@ extension ProjectBuilder {
             let models = module.resources.filter { !module.copiedModels.contains($0) }.map { url($0).path }
             if models.contains(where: { $0.hasSuffix(".mlmodel") || $0.hasSuffix(".mlpackage") }) {
                 let code = sources.compactMap { try? String(contentsOfFile: $0, encoding: .utf8) }
-                for source in try BuildPlan.machineModelSources(models, importedFolder: folder, code: code, bundle: "Bundle.module") {
+                for source in try BuildPlan.machineModelSources(models, importedFolder: folder, code: code, bundle: "Foundation.Bundle.module") {
                     let file = folder.appendingPathComponent(source.name)
                     try Data(source.text.utf8).write(to: file)
                     sources.append(file.path)
@@ -204,9 +204,9 @@ extension ProjectBuilder {
         import class Foundation.Bundle
 
         extension Foundation.Bundle {
-            nonisolated static let module: Bundle = {
-                guard let url = Bundle.main.resourceURL?.appendingPathComponent(\(String(reflecting: bundle))), let bundle = Bundle(url: url) else {
-                    fatalError("The app is missing " + \(String(reflecting: bundle)))
+            nonisolated static let module: Foundation.Bundle = {
+                guard let url = Foundation.Bundle.main.resourceURL?.appendingPathComponent(\(String(reflecting: bundle))), let bundle = Foundation.Bundle(url: url) else {
+                    Swift.fatalError("The app is missing " + \(String(reflecting: bundle)))
                 }
                 return bundle
             }()

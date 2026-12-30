@@ -403,7 +403,12 @@ final class BuilderTests: XCTestCase {
                                      swiftResources: stdlib.appendingPathComponent("resources"), moduleCache: folder.appendingPathComponent("cache"))
         var modules: [PackageModule] = []
         try write("MainKit/Kit.swift", "import SwiftUI\nnonisolated enum Theme { static var words: Data? { NSDataAsset(name: \"Words\", bundle: .module)?.data }\n static var sky: Color { Color(\"box/Sky\") }\n static var lid: Image { Image(\"box/Lid\", bundle: .module) } }\n")
-        for name in ["Foundation", "UIKit", "SwiftUI", "Kit", "UIKitKit", "MainKit", "User"] {
+        // Code can have its own types with the names of Apple's.
+        let taken = ["Text", "Image", "Label", "Color", "ShapeStyle", "LocalizedStringKey", "UIColor", "UIImage", "ImageResource", "ColorResource", "Bundle", "Data", "URL", "String", "StringProtocol", "Dictionary"]
+        let mine = "@available(iOS 17.0, *) func lid() -> SwiftUI.Image { SwiftUI.Image(.boxLid) }\nlet place = Foundation.Bundle.module, words = NSDataAsset(name: \"Words\")\nfunc print(_ number: Int) {}\nfunc fatalError() {}\n"
+        try write("OwnKit/Kit.swift", "import SwiftUI\n" + mine + taken.map { "enum \($0) {}\n" }.joined())
+        try write("OwnUIKitKit/Kit.swift", "import UIKit\nlet place = Foundation.Bundle.module, words = NSDataAsset(name: \"Words\"), lid = UIKit.UIImage.boxLid\n" + taken.map { "enum \($0) {}\n" }.joined())
+        for name in ["Foundation", "UIKit", "SwiftUI", "Kit", "UIKitKit", "MainKit", "OwnKit", "OwnUIKitKit", "User"] {
             var module = PackageModule(name: name, package: "Kit", folder: name)
             module.swiftFiles = [try XCTUnwrap(files.contentsOfDirectory(atPath: folder.appendingPathComponent(name).path).filter { $0.hasSuffix(".swift") }.map { "\(name)/\($0)" }.first)]
             if name.hasSuffix("Kit"), name != "UIKit" { (module.resources, module.bundle) = (["Kit/Assets.xcassets"], "Kit_\(name).bundle") }
@@ -419,7 +424,7 @@ final class BuilderTests: XCTestCase {
                 do { try builder.build(module, minimumOS: "15.0", url: { folder.appendingPathComponent($0) }, scratch: folder.appendingPathComponent("scratch"), products: &products) { log += $0 } }
                 catch { failed += "\(error) "; break }
             }
-            XCTAssertEqual(products.objects.filter { $0.hasSuffix("colors.o") }.count, 3)
+            XCTAssertEqual(products.objects.filter { $0.hasSuffix("colors.o") }.count, 5)
         }
         XCTAssertEqual(failed, "", log)
         let code = try String(contentsOf: folder.appendingPathComponent("scratch/Packages/Kit/PocketBuildColors.c"), encoding: .utf8)
