@@ -43,7 +43,7 @@ struct SettingsView: View {
                     }
                     NavigationLink { SavedBuildsView() } label: { Label("Saved Builds", systemImage: "clock") }
                 } header: { Text("Storage") } footer: {
-                    Text("These make the next builds faster. After clearing them, each project takes longer once." + (hasMacroTools ? " The tools for macros are shared by all projects. If you delete them, projects that need them download them again." : ""))
+                    Text("Compiled parts make the next builds faster, and the oldest are removed automatically. After clearing them, each project takes longer once." + (hasMacroTools ? " The tools for macros are shared by all projects. If you delete them, projects that need them download them again." : ""))
                 }
                 Section("Help") {
                     NavigationLink { HelpView() } label: { Label("Questions and Problems", systemImage: "questionmark.circle") }

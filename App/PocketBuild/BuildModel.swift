@@ -282,9 +282,13 @@ final class BuildModel: ObservableObject {
             log = "Loading the compiler\n"
             // It's large, so loading it here would freeze the screen.
             let engine = try await Task.detached(priority: .userInitiated) { try Self.engine.get() }.value
-            var builder = ProjectBuilder(engine: engine, sdk: Self.sdk(for: plan.platform),
+            let sdk = Self.sdk(for: plan.platform)
+            let modules = await Task.detached(priority: .userInitiated) {
+                ModuleFolders.prepare(in: URL.cachesDirectory.appendingPathComponent("Modules"), for: plan, sdk: sdk)
+            }.value
+            var builder = ProjectBuilder(engine: engine, sdk: sdk,
                                          swiftResources: Bundle.main.bundleURL.appendingPathComponent("SwiftResources"),
-                                         moduleCache: URL.cachesDirectory.appendingPathComponent("Modules"))
+                                         moduleCache: modules)
             builder.cache = Self.cache(for: plan.platform)
             builder.macroFolder = Self.macroFolder
             builder.progress = tracker

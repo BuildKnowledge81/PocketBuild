@@ -964,6 +964,26 @@ final class BuilderTests: XCTestCase {
                                                                   extra: ["-Wall", "-Werror"])) { log += $0 }, log)
     }
 
+    func testKeepsOnlyRecentModules() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), files = FileManager.default
+        defer { try? files.removeItem(at: folder) }
+        for (index, name) in ["iOS 15.0 SDK 1", "iOS 16.0 SDK 1", "iOS 17.0 SDK 1", "clang"].enumerated() {
+            let place = folder.appendingPathComponent(name)
+            try files.createDirectory(at: place.appendingPathComponent("a"), withIntermediateDirectories: true)
+            try Data(count: 100).write(to: place.appendingPathComponent("a/x.pcm"))
+            try files.setAttributes([.modificationDate: Date(timeIntervalSince1970: Double(index) * 1000)], ofItemAtPath: place.path)
+        }
+        let plan = BuildPlan(project: "A", target: "A", bundleID: "a", minimumOS: "18.0", swiftVersion: "6.0")
+        let sdk = folder.appendingPathComponent("a.sdk")
+        let chosen = ModuleFolders.prepare(in: folder, for: plan, sdk: sdk, limit: 150)
+        XCTAssertTrue(files.fileExists(atPath: chosen.path))
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: folder.path).sorted(), [chosen.lastPathComponent, "iOS 17.0 SDK 1"].sorted())
+        // It's used again.
+        try Data(count: 500).write(to: chosen.appendingPathComponent("y"))
+        XCTAssertEqual(ModuleFolders.prepare(in: folder, for: plan, sdk: sdk, limit: 150), chosen)
+        XCTAssertTrue(files.fileExists(atPath: chosen.appendingPathComponent("y").path))
+    }
+
     /// An app that uses a package with every kind of code, a library that's already compiled, and a bridging header.
     func testBuildsPackages() async throws {
         let environment = ProcessInfo.processInfo.environment

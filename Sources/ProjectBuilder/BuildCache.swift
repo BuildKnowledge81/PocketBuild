@@ -1,4 +1,5 @@
 import Foundation
+import ProjectImporter
 #if canImport(CryptoKit)
 import CryptoKit
 #endif
@@ -73,6 +74,39 @@ public struct BuildCache: Sendable {
 
     private static func size(_ path: String) -> Int? {
         ((try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber)?.intValue
+    }
+}
+
+/// Where the compiler keeps what it made of the SDK, which can be more than a gigabyte for each oldest version of iOS or tvOS that apps are
+/// for. The compiler never deletes any of it, so each version has its own folder, and the ones that weren't used for the longest time go.
+public enum ModuleFolders {
+    /// The folder for a build, after making space for it.
+    /// - Parameter limit: the most to keep for other versions, in bytes.
+    public static func prepare(in folder: URL, for plan: BuildPlan, sdk: URL, limit: Int = 1 << 30) -> URL {
+        let version = PhoneSDK.version(of: sdk) ?? "", files = FileManager.default
+        let name = "\(plan.platform.system) \(plan.minimumOS) SDK \(version)".replacingOccurrences(of: "/", with: "-"), chosen = folder.appendingPathComponent(name, isDirectory: true)
+        try? files.createDirectory(at: chosen, withIntermediateDirectories: true)
+        try? files.setAttributes([.modificationDate: Date()], ofItemAtPath: chosen.path)
+        var left = limit
+        let others = ((try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []).filter { $0.lastPathComponent != name }
+            .map { (url: $0, date: ((try? files.attributesOfItem(atPath: $0.path))?[.modificationDate] as? Date) ?? .distantPast) }
+        for other in others.sorted(by: { $0.date > $1.date }) {
+            // Older versions of PocketBuild had everything together, which can't be used anymore.
+            let isKnown = other.url.lastPathComponent.contains(" SDK ")
+            left -= isKnown ? size(of: other.url) : 0
+            if !isKnown || left < 0 { try? files.removeItem(at: other.url) }
+        }
+        return chosen
+    }
+
+    private static func size(of folder: URL) -> Int {
+        var total = 0
+        let found = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey])
+        while let file = found?.nextObject() as? URL {
+            guard let values = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]), values.isRegularFile == true else { continue }
+            total += values.fileSize ?? 0
+        }
+        return total
     }
 }
 
