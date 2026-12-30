@@ -15,6 +15,8 @@ struct Pictures {
     var open: (Data, String) -> Picture?
     /// Draws an app icon as a square PNG with sides of this many pixels.
     var icon: (IconDrawing, Int) -> Data?
+    /// The pixels of an ordinary picture.
+    var pixels: (Data) -> Bitmap? = { _ in nil }
 }
 
 #if canImport(CoreGraphics) && canImport(ImageIO)
@@ -22,7 +24,8 @@ import CoreGraphics
 import ImageIO
 
 extension Pictures {
-    static let system = Pictures(open: { SystemPicture($0, type: $1) }, icon: { drawing, size in SystemPicture.png(of: drawing, size: size) })
+    static let system = Pictures(open: { SystemPicture($0, type: $1) }, icon: { drawing, size in SystemPicture.png(of: drawing, size: size) },
+                                 pixels: SystemPicture.pixels)
 }
 
 private struct SystemPicture: Picture {
@@ -71,6 +74,19 @@ private struct SystemPicture: Picture {
                                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         context?.interpolationQuality = .high
         return context
+    }
+
+    static func pixels(_ data: Data) -> Bitmap? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              image.width <= 8192, image.height <= 8192, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        let worked = pixels.withUnsafeMutableBytes { buffer in
+            guard let context = CGContext(data: buffer.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4, space: space,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            return true
+        }
+        return worked ? Bitmap(width: image.width, height: image.height, pixels: pixels) : nil
     }
 
     private static func png(_ context: CGContext) -> Data? {

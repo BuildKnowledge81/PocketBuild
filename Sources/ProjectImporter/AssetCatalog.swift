@@ -38,6 +38,13 @@ public struct AssetCatalog {
     }
     private(set) var drawings: [Drawing] = []
 
+    /// What's only for Apple TVs: pictures with layers, the ones for the top of the Home Screen, and the name of the app's icon.
+    private(set) var layered: [LayeredImage] = []
+    private(set) var shelves: [LayeredImage.Layer] = []
+    private(set) var layeredIcon: String?
+    /// The oldest version of the system that the app is for.
+    var system = "13.0"
+
     private struct Contents: Decodable {
         struct Appearance: Decodable { let appearance: String?; let value: String? }
         struct Image: Decodable {
@@ -57,7 +64,8 @@ public struct AssetCatalog {
             enum CodingKeys: String, CodingKey { case namespace = "provides-namespace", intent = "template-rendering-intent" }
         }
         struct Symbol: Decodable { let filename: String? }
-        let images: [Image]?, colors: [Color]?, symbols: [Symbol]?, data: [Symbol]?
+        struct Brand: Decodable { let filename: String?, role: String?, size: String? }
+        let images: [Image]?, colors: [Color]?, symbols: [Symbol]?, data: [Symbol]?, layers: [Symbol]?, assets: [Brand]?
         let properties: Properties?
     }
 
@@ -84,7 +92,86 @@ public struct AssetCatalog {
             if made.count == 2 { files += made } else { failed.append("\(drawing.name) (\(drawing.kind.rawValue))") }
         }
         drawings = []
+        return failed + addCompiled(with: pictures)
+    }
+
+    /// - Returns: what couldn't be used.
+    private mutating func addCompiled(with pictures: Pictures) -> [String] {
+        guard !layered.isEmpty || !shelves.isEmpty else { return [] }
+        var catalog = CompiledCatalog(system: system), failed: [String] = [], made: Set<String> = []
+        func bitmap(_ file: URL) -> Bitmap? {
+            guard let data = try? Data(contentsOf: file) else { return nil }
+            return pictures.pixels(data) ?? (try? PNGImage(data)).map(Bitmap.init)
+        }
+        for image in layered where !catalog.has(image.name) {
+            // Only sizes that every layer has.
+            let scales = [1, 2].filter { scale in image.layers.allSatisfy { $0.versions.contains { $0.scale == scale } } }
+            var flat: [(scale: Int, image: Bitmap)] = [], parts: [(LayeredImage.Layer, URL, Int, Bitmap)] = []
+            for scale in scales {
+                var all: Bitmap?
+                for layer in image.layers {
+                    guard let file = layer.versions.first(where: { $0.scale == scale })?.file, let picture = bitmap(file) else { all = nil; break }
+                    if all == nil, layer.name != image.layers.first?.name { break }
+                    parts.append((layer, file, scale, picture))
+                    if all == nil { all = picture } else { all?.add(picture) }
+                }
+                if let all { flat.append((scale, all)) }
+            }
+            guard let first = flat.first, flat.count == scales.count, !catalog.isFull else { failed.append(image.name); continue }
+            for (layer, file, scale, picture) in parts { catalog.add(layer.name, file: file.lastPathComponent, scale: scale, picture) }
+            catalog.add(image.name, layers: image.layers.map(\.name), size: (first.image.width / first.scale, first.image.height / first.scale), flat: flat)
+            made.insert(image.name)
+        }
+        for shelf in shelves where !catalog.has(shelf.name) {
+            for version in shelf.versions {
+                guard let picture = bitmap(version.file) else { failed.append(shelf.name); break }
+                catalog.add(shelf.name, file: version.file.lastPathComponent, scale: version.scale, picture)
+                made.insert(shelf.name)
+            }
+        }
+        if let layeredIcon, made.contains(layeredIcon) { infoPlist["CFBundleIcons"] = ["CFBundlePrimaryIcon": layeredIcon] }
+        if let top = infoPlist["TVTopShelfImage"] as? [String: String] { 
+            let usable = top.filter { made.contains($0.value) }
+            infoPlist["TVTopShelfImage"] = usable.isEmpty ? nil : usable
+        }
+        if !catalog.isEmpty { files.append(("Assets.car", catalog.data)) }
         return failed
+    }
+
+    /// - Parameter folder: a folder with a `Contents.json` that lists pictures.
+    private static func layer(_ name: String, _ folder: URL) -> LayeredImage.Layer? {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent("Contents.json")), let contents = try? JSONDecoder().decode(Contents.self, from: data) else { return nil }
+        let images = (contents.images ?? []).filter { [nil, "tv", "universal"].contains($0.idiom) && $0.filename != nil }
+        let versions = [1, 2].compactMap { scale in
+            images.first { ($0.scale ?? "1x") == "\(scale)x" }?.filename.map { LayeredImage.Version(scale: scale, file: folder.appendingPathComponent($0)) }
+        }
+        return versions.isEmpty ? nil : LayeredImage.Layer(name: name, versions: versions)
+    }
+
+    private static func layered(_ name: String, _ folder: URL) -> LayeredImage? {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent("Contents.json")), let contents = try? JSONDecoder().decode(Contents.self, from: data) else { return nil }
+        // The first one in the list is the one in front. Xcode ignores ones without a picture.
+        let layers = (contents.layers ?? []).reversed().compactMap(\.filename).compactMap { file in
+            layer("\(name)/\((file as NSString).deletingPathExtension)/Content", folder.appendingPathComponent(file).appendingPathComponent("Content.imageset"))
+        }
+        return layers.isEmpty ? nil : LayeredImage(name: name, layers: layers)
+    }
+
+    /// Adds an Apple TV app's icon, and the picture that's above it on the Home Screen.
+    private mutating func addBrand(_ folder: URL, _ contents: Contents?) {
+        // The large icon is only for the App Store.
+        let icons = (contents?.assets ?? []).filter { $0.role == "primary-app-icon" && $0.filename != nil }
+        if let file = (icons.first { $0.size == "400x240" } ?? icons.first)?.filename {
+            let name = (file as NSString).deletingPathExtension
+            if let icon = Self.layered(name, folder.appendingPathComponent(file)) { layered.append(icon); layeredIcon = name } else { problems.append("The app icon is empty") }
+        }
+        var top: [String: String] = [:]
+        for (role, key) in [("top-shelf-image", "TVTopShelfPrimaryImage"), ("top-shelf-image-wide", "TVTopShelfPrimaryImageWide")] {
+            guard let file = contents?.assets?.first(where: { $0.role == role })?.filename else { continue }
+            let name = (file as NSString).deletingPathExtension
+            if let shelf = Self.layer(name, folder.appendingPathComponent(file)) { shelves.append(shelf); top[key] = name }
+        }
+        if !top.isEmpty { infoPlist["TVTopShelfImage"] = top }
     }
 
     private mutating func walk(_ folder: URL, prefix: String, icon: String?, otherIcons: (String) -> Bool) throws {
@@ -110,6 +197,11 @@ public struct AssetCatalog {
                 guard let file = contents?.data?.compactMap(\.filename).first, let data = try? Data(contentsOf: url.appendingPathComponent(file)) else { break }
                 files.append(("\(Self.dataFolder)/\(name)", data))
                 dataNames.append(name)
+            case "brandassets" where Platform.current == .appleTV: if base == icon { addBrand(url, contents) }
+            case "imagestack" where Platform.current == .appleTV:
+                guard let image = Self.layered(name, url) else { break }
+                layered.append(image)
+                images.append(name)
             // These are for other devices.
             case "launchimage", "brandassets", "complicationset", "solidimagestack", "imagestack": break
             default: problems.append("\(name) (\(url.pathExtension)) is left out")

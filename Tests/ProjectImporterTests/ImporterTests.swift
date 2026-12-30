@@ -549,6 +549,35 @@ final class ImporterTests: XCTestCase {
         }
     }
 
+    func testMakesAppleTVIcons() throws {
+        let example = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Examples/TVIcon/TVIcon/Assets.xcassets")
+        let icon = "App Icon & Top Shelf Image"
+        let place = ProcessInfo.processInfo.environment["CATALOG_OUTPUT"]
+        var pictures = Pictures.system
+        // The largest ones take long here, so they're only used for a file to look at.
+        if place == nil { pictures.pixels = { $0[18] > 5 ? Bitmap(width: 8, height: 4, pixels: [UInt8](repeating: 255, count: 128)) : nil } }
+        try Platform.$current.withValue(.appleTV) {
+            var assets = try AssetCatalog(catalogs: [example], icon: icon)
+            XCTAssertEqual(assets.layered.map(\.name), ["App Icon", "Card"])
+            XCTAssertEqual(assets.layered.first?.layers.map(\.name), ["App Icon/Back/Content", "App Icon/Middle/Content", "App Icon/Front/Content"])
+            XCTAssertEqual(assets.shelves.map(\.name), ["Top Shelf Image", "Top Shelf Image Wide"])
+            XCTAssertEqual(assets.draw(with: pictures), [])
+            XCTAssertEqual((assets.infoPlist["CFBundleIcons"] as? [String: String])?["CFBundlePrimaryIcon"], "App Icon")
+            XCTAssertEqual(assets.infoPlist["TVTopShelfImage"] as? [String: String], ["TVTopShelfPrimaryImage": "Top Shelf Image", "TVTopShelfPrimaryImageWide": "Top Shelf Image Wide"])
+            let catalog = try XCTUnwrap(assets.files.first { $0.path == "Assets.car" }?.data)
+            XCTAssertTrue(catalog.starts(with: Data("BOMStore".utf8)))
+            for text in ["RENDITIONS", "FACETKEYS", "App Icon/Front/Content", "public.layeredimage", "ZZZZRadiosityImage-2.0.0", "shelf@2x.png"] {
+                XCTAssertNotNil(catalog.range(of: Data(text.utf8)), text)
+            }
+            if let place { try catalog.write(to: URL(fileURLWithPath: place)) }
+        }
+        // iPhones have no such icons.
+        var assets = try AssetCatalog(catalogs: [example], icon: icon)
+        _ = assets.draw(with: .system)
+        XCTAssertFalse(assets.files.contains { $0.path == "Assets.car" })
+        XCTAssertNil(assets.infoPlist["CFBundleIcons"])
+    }
+
     func testStoryboardProblemsAreExplained() throws {
         func convert(_ text: String) throws -> CompiledInterface {
             let file = folder.appendingPathComponent("Main.storyboard")

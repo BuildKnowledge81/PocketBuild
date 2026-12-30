@@ -127,7 +127,9 @@ public struct BuildPlan: Codable {
         let catalogs = resources.filter { $0.hasSuffix(".xcassets") }
             .map { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : importedFolder.appendingPathComponent($0) }
         let icon = includingIcon && !isExtension ? settings["ASSETCATALOG_COMPILER_APPICON_NAME"] : nil
-        return try AssetCatalog(catalogs: catalogs, icon: icon, otherIcons: hasIcon)
+        var assets = try AssetCatalog(catalogs: catalogs, icon: icon, otherIcons: hasIcon)
+        assets.system = minimumOS
+        return assets
     }
 
     /// Whether the app can switch to an icon with this name.
@@ -520,7 +522,9 @@ public enum ProjectImporter {
             add(.note, "Images and colors", "Some will look different: \(list(problems)).")
         }
         if plan.platform == .appleTV, target.isApp, settings["ASSETCATALOG_COMPILER_APPICON_NAME"]?.isEmpty == false {
-            add(.note, "App icon", "Icons for Apple TV have layers that PocketBuild can't put together yet, so the app has none.")
+            if let assets = try? plan.assets(importedFolder: importedFolder), assets.layeredIcon == nil {
+                add(.note, "App icon", "The project has no icon for Apple TV, which needs one with layers. So the app has none.")
+            }
         } else if byType["icon"] != nil {
             add(.note, "App icon", "It was made with Icon Composer. PocketBuild draws it flat, without the look of glass.")
         }
