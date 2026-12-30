@@ -81,7 +81,7 @@ struct CodeEditor: UIViewRepresentable {
         view.smartQuotesType = .no
         view.smartDashesType = .no
         view.smartInsertDeleteType = .no
-        view.keyboardDismissMode = .interactive
+        view.keyboardDismissMode = .onDrag
         view.alwaysBounceVertical = true
         view.delegate = context.coordinator
         return view

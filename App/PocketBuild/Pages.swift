@@ -25,6 +25,112 @@ struct RootView: View {
             SettingsView().tabItem { Label("Settings", systemImage: "gearshape") }.tag(Navigator.Page.settings)
         }
         .environmentObject(navigator)
+        .scrollDismissesKeyboard(.immediately)
+        .background { KeyboardCloser() }
+    }
+}
+
+/// Closes the keyboard when someone taps anywhere outside of a text field, also in sheets.
+private struct KeyboardCloser: UIViewRepresentable {
+    final class Watcher: UIView, UIGestureRecognizerDelegate {
+        private var tap: UITapGestureRecognizer?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if let tap { tap.view?.removeGestureRecognizer(tap) }
+            guard let window else { return }
+            let new = UITapGestureRecognizer(target: self, action: #selector(close))
+            // What was tapped still gets the tap.
+            new.cancelsTouchesInView = false
+            new.delegate = self
+            window.addGestureRecognizer(new)
+            tap = new
+        }
+
+        @objc private func close() { tap?.view?.endEditing(true) }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            var view = touch.view
+            while let current = view {
+                if current is UITextInput { return false }
+                view = current.superview
+            }
+            return true
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    }
+
+    func makeUIView(context: Context) -> Watcher {
+        let view = Watcher()
+        view.isUserInteractionEnabled = false
+        return view
+    }
+    func updateUIView(_ view: Watcher, context: Context) {}
+}
+
+/// One of the three pages: a header that stays in place, with a list below it. As a part of the list's edge, the header made
+/// the list jump when it was pulled down.
+struct Page<Header: View, Content: View>: View {
+    @ViewBuilder let header: () -> Header
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header()
+            // Pages that fit on the screen don't move.
+            content().scrollBounceBehavior(.basedOnSize)
+        }
+        .background(Color(uiColor: .systemGroupedBackground))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .navigationBar)
+    }
+}
+
+/// The name of a list, with a way to choose everything in it.
+struct ListTitle: View {
+    let title: String, isSelecting: Bool, hasAll: Bool
+    let onSelectAll: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+            if isSelecting {
+                Button { onSelectAll() } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: hasAll ? "checkmark.circle.fill" : "circle").font(.title3)
+                        Text("Select All")
+                    }
+                }
+                .font(.subheadline).buttonStyle(.borderless)
+            }
+        }
+        .padding(.bottom, isSelecting ? 6 : 0)
+    }
+}
+
+extension View {
+    /// Lists also mark a row that was only opened, and keep it marked.
+    func forgetsSelection<ID: Hashable>(_ selected: Binding<Set<ID>>, unless isSelecting: Bool) -> some View {
+        onChange(of: selected.wrappedValue) { _, new in if !isSelecting, !new.isEmpty { selected.wrappedValue = [] } }
+            .onChange(of: isSelecting) { _, new in if !new { selected.wrappedValue = [] } }
+    }
+}
+
+/// A bar that's round at both ends.
+struct ProgressBar: View {
+    let fraction: Double
+
+    var body: some View {
+        GeometryReader { place in
+            ZStack(alignment: .leading) {
+                Capsule().fill(.quaternary)
+                Capsule().fill(.blue).frame(width: max(place.size.height, place.size.width * min(1, max(0, fraction))))
+            }
+        }
+        .frame(height: 6)
+        .animation(.linear(duration: 0.3), value: fraction)
+        .accessibilityLabel("\(Int(fraction * 100))%")
     }
 }
 
@@ -77,7 +183,12 @@ struct SearchField: View {
             }
             .padding(.horizontal, 12).frame(height: 40)
             .background(.quaternary, in: Capsule())
-            Button("Cancel") { text = ""; onClose() }
+            Button("Cancel") {
+                // First, so that the keyboard doesn't wait until the field is gone.
+                isFocused = false
+                text = ""
+                onClose()
+            }
         }
         .padding(.horizontal, 20).padding(.bottom, 8)
         .background(Color(uiColor: .systemGroupedBackground))
@@ -138,10 +249,10 @@ struct AppRow: View {
         HStack(spacing: 14) {
             AppIcon(image: image, size: 44)
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
+                HStack(spacing: 4) {
                     Text(title).lineLimit(1)
                     if let platform {
-                        Image(systemName: platform == .appleTV ? "appletv" : "iphone").font(.caption).foregroundStyle(.secondary).accessibilityLabel(platform.name)
+                        Image(systemName: platform == .appleTV ? "appletv" : "iphone").font(.subheadline).foregroundStyle(.secondary).accessibilityLabel(platform.name)
                     }
                 }
                 Text(text).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -194,7 +305,7 @@ struct AppHero: View {
             AppIcon(image: image, size: 92).padding(.bottom, 6)
             Text(title).font(.title2.bold()).multilineTextAlignment(.center)
             Text(text).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            if let fraction { ProgressView(value: fraction).tint(.blue).padding(.top, 10).padding(.horizontal, 16) }
+            if let fraction { ProgressBar(fraction: fraction).padding(.top, 10).padding(.horizontal, 16) }
         }
         .frame(maxWidth: .infinity)
         .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)

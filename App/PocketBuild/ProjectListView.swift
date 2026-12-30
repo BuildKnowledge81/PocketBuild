@@ -22,10 +22,12 @@ struct ProjectListView: View {
 
     var body: some View {
         NavigationStack(path: $navigator.path) {
-            list
+            Page { header } content: {
+                list
+                    .overlay { status }
+                    .forgetsSelection($selected, unless: navigator.isSelecting)
+            }
                 .environment(\.editMode, .constant(navigator.isSelecting ? EditMode.active : EditMode.inactive))
-                .overlay { status }
-                .safeAreaInset(edge: .top, spacing: 0) { header }
                 .safeAreaInset(edge: .bottom) {
                     if navigator.isSelecting {
                         Button(role: .destructive) { ask(toDelete: library.projects.filter { selected.contains($0.id) }) } label: {
@@ -36,7 +38,6 @@ struct ProjectListView: View {
                     }
                 }
                 .navigationTitle("Projects")
-                .toolbar(.hidden, for: .navigationBar)
                 .navigationDestination(for: SavedProject.self) { ProjectView(project: $0) }
                 .alert("Delete \(deleting.count == 1 ? deleting[0].title : "\(deleting.count) projects")?", isPresented: $asksToDelete) {
                     if hasBuilds {
@@ -83,7 +84,7 @@ struct ProjectListView: View {
     private var list: some View {
         List(selection: $selected) {
             if !shown.isEmpty {
-                Section("Your Projects") {
+                Section {
                     ForEach(shown) { project in
                         NavigationLink(value: project) { AppRow(image: icons.images[project.name], title: project.title, text: lastBuild(of: project)) }
                             // With onDelete, selecting would show red delete buttons before the check marks.
@@ -91,6 +92,8 @@ struct ProjectListView: View {
                                 if !navigator.isSelecting { Button("Delete") { ask(toDelete: [project]) }.tint(.red) }
                             }
                     }
+                } header: {
+                    ListTitle(title: "Your Projects", isSelecting: navigator.isSelecting, hasAll: hasAll) { selected = hasAll ? [] : Set(shown.map(\.id)) }
                 }
             }
             if !library.waitingZips.isEmpty && !navigator.isSelecting {
@@ -115,12 +118,13 @@ struct ProjectListView: View {
 
     private var shown: [SavedProject] { library.projects.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) } }
 
+    private var hasAll: Bool { shown.allSatisfy { selected.contains($0.id) } }
+
     private var header: some View {
         VStack(spacing: 0) {
             PageHeader(title: "Projects", icon: "hammer") {
                 HeaderButtons(isText: navigator.isSelecting) {
                     if navigator.isSelecting {
-                        Button(selected.count == shown.count ? "None" : "All") { selected = selected.count == shown.count ? [] : Set(shown.map(\.id)) }
                         Button("Done") { setSelecting(false) }.bold()
                     } else {
                         if !library.projects.isEmpty {

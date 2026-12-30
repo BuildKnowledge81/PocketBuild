@@ -78,15 +78,19 @@ struct IPAListView: View {
 
     var body: some View {
         NavigationStack {
-            List(selection: $selected) {
-                if let problem { Text(problem).foregroundStyle(.red) }
-                ForEach(groups, id: \.title) { group in
-                    Section(group.title) { ForEach(group.ipas) { row($0) } }
+            Page { header } content: {
+                List(selection: $selected) {
+                    if let problem { Text(problem).foregroundStyle(.red) }
+                    if !shown.isEmpty {
+                        Section { ForEach(shown) { row($0) } } header: {
+                            ListTitle(title: "Your IPAs", isSelecting: navigator.isSelecting, hasAll: hasAll) { selected = hasAll ? [] : Set(shown.map(\.id)) }
+                        }
+                    }
                 }
+                .overlay { empty }
+                .forgetsSelection($selected, unless: navigator.isSelecting)
             }
             .environment(\.editMode, .constant(navigator.isSelecting ? EditMode.active : EditMode.inactive))
-            .overlay { empty }
-            .safeAreaInset(edge: .top, spacing: 0) { header }
             .safeAreaInset(edge: .bottom) {
                 if navigator.isSelecting {
                     Button(role: .destructive) { ask(toDelete: shown.filter { selected.contains($0.id) }) } label: {
@@ -97,7 +101,6 @@ struct IPAListView: View {
                 }
             }
             .navigationTitle("IPAs")
-            .toolbar(.hidden, for: .navigationBar)
             .alert("Delete \(count(deleting.count))?", isPresented: $asksToDelete) {
                 Button("Delete", role: .destructive) {
                     problem = nil
@@ -115,7 +118,6 @@ struct IPAListView: View {
             PageHeader(title: "IPAs", icon: "shippingbox") {
                 if navigator.isSelecting {
                     HeaderButtons(isText: true) {
-                        Button(selected.count == shown.count ? "None" : "All") { selected = selected.count == shown.count ? [] : Set(shown.map(\.id)) }
                         Button("Done") { setSelecting(false) }.bold()
                     }
                 } else if !ipas.ipas.isEmpty {
@@ -155,8 +157,12 @@ struct IPAListView: View {
                     row(for: ipa)
                     Spacer()
                     // Without a style of its own, tapping anywhere in the row would share.
-                    ShareLink(item: ipa.file) { Label("Share IPA", systemImage: "square.and.arrow.up").labelStyle(.iconOnly) }
-                        .buttonStyle(.bordered).buttonBorderShape(.circle)
+                    ShareLink(item: ipa.file) {
+                        // The arrow makes the box look too low when it's exactly in the middle.
+                        Image(systemName: "square.and.arrow.up").font(.body.weight(.medium)).offset(y: -1.5)
+                            .frame(width: 38, height: 38).background(.quaternary, in: Circle()).contentShape(Circle())
+                    }
+                    .buttonStyle(.borderless).accessibilityLabel("Share IPA")
                 }
             }
             .navigationLinkIndicatorVisibility(.hidden)
@@ -175,11 +181,7 @@ struct IPAListView: View {
         }
     }
 
-    private var groups: [(title: String, ipas: [SavedIPA])] {
-        let today = shown.filter { Calendar.current.isDateInToday($0.record.date) }, yesterday = shown.filter { Calendar.current.isDateInYesterday($0.record.date) }
-        let earlier = shown.filter { ipa in !(today + yesterday).contains { $0.id == ipa.id } }
-        return [("Today", today), ("Yesterday", yesterday), ("Earlier", earlier)].filter { !$0.1.isEmpty }
-    }
+    private var hasAll: Bool { shown.allSatisfy { selected.contains($0.id) } }
 
     private func count(_ number: Int) -> String { number == 1 ? "1 IPA" : "\(number) IPAs" }
 

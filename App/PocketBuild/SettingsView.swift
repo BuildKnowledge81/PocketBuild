@@ -19,10 +19,10 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            Page { PageHeader(title: "Settings", icon: "gearshape") {} } content: { List {
                 Section("Apple's SDK") {
                     ForEach(Platform.allCases, id: \.self) { platform in
-                        LabeledContent("\(platform.name) SDK", value: library.sdkVersions[platform] ?? "Not added")
+                        LabeledContent("\(platform.name) SDK", value: library.sdkVersions[platform].map { "\(platform.system) \($0)" } ?? "Not added")
                             .swipeActions { if library.sdkVersions[platform] != nil { Button("Delete", role: .destructive) { toDelete = platform }.disabled(library.isImporting) } }
                     }
                     Button("Add or Replace an SDK") { isPicking = true }.disabled(library.isImporting)
@@ -55,7 +55,10 @@ struct SettingsView: View {
                 }
                 Section("About") {
                     HStack {
-                        Text("Version")
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Version")
+                            if update.state == .current { Text("Up to date").font(.caption).foregroundStyle(.secondary) }
+                        }
                         Spacer()
                         updateButton
                         Text(SelfUpdate.current).foregroundStyle(.secondary)
@@ -63,10 +66,8 @@ struct SettingsView: View {
                     if let problem = update.problem, !update.isWorking { Text(problem).font(.callout).foregroundStyle(.red) }
                     ExternalLink(title: "PocketBuild on GitHub", address: SelfUpdate.page)
                 }
-            }
-            .safeAreaInset(edge: .top, spacing: 0) { PageHeader(title: "Settings", icon: "gearshape") {} }
+            } }
             .navigationTitle("Settings")
-            .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $isPicking) {
                 DocumentPicker(kind: .zip) { urls in
                     guard let zip = urls.first else { return }
@@ -106,7 +107,7 @@ struct SettingsView: View {
             case .available: Button("Update") { showsUpdate = true }.buttonStyle(.borderedProminent).controlSize(.small).buttonBorderShape(.capsule)
             case .unknown, .current:
                 Button { Task { await update.check() } } label: {
-                    Label(update.state == .current ? "Up to date" : "Check for updates", systemImage: update.state == .current ? "checkmark.circle" : "arrow.clockwise").labelStyle(.iconOnly)
+                    Label(update.state == .current ? "Up to date" : "Check for updates", systemImage: "arrow.clockwise.circle").labelStyle(.iconOnly).font(.title3)
                 }
                 .buttonStyle(.borderless)
             }
