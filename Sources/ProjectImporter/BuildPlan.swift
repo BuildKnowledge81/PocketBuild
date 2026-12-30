@@ -111,6 +111,8 @@ public struct BuildPlan: Codable {
     /// Libraries and frameworks that the project links itself: linker arguments, and paths of ones in the project.
     public var linkerArguments: [String] = []
     public var libraries: [String] = []
+    /// Libraries that the project lists but doesn't have, such as "engine" for libengine.a. Left out of the JSON, because they're in the issues too.
+    public var missingLibraries: [String] = []
     /// Folders in the project with headers, because Xcode finds a project's headers wherever they are.
     public var headerFolders: [String] = []
     public var issues: [Issue] = []
@@ -546,7 +548,9 @@ public enum ProjectImporter {
                     if ["tbd", "dylib"].contains(item.pathExtension), name.hasPrefix("lib") { plan.linkerArguments.append("-l" + name.dropFirst(3)) }
                 } else if tree != "BUILT_PRODUCTS_DIR", let url = project.url(for: ref), ["framework", "xcframework", "a"].contains(url.pathExtension) {
                     frameworkNames.append(url.lastPathComponent)
-                    if exists(url) { plan.libraries.append(relative(url)) } else {
+                    let isAdded = url.pathExtension == "a" && name.hasPrefix("lib"), added = AddedLibraries.file(String(name.dropFirst(3)), in: importedFolder, for: Platform.current)
+                    if exists(url) { plan.libraries.append(relative(url)) } else if isAdded, exists(added) { plan.libraries.append(relative(added)) } else {
+                        if isAdded { plan.missingLibraries.append(String(name.dropFirst(3))) }
                         add(.blocked, "Missing library", "\(url.lastPathComponent) isn't in the zip.")
                     }
                 }

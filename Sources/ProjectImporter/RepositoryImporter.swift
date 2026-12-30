@@ -233,6 +233,7 @@ public enum RepositoryImporter {
         let target = new.appendingPathComponent(PackageDownloader.folderName)
         let isMoved = files.fileExists(atPath: packages.path) && !files.fileExists(atPath: target.path) && wantedPackages(in: old) == wantedPackages(in: new)
         ProjectImporter.copyChoice(from: old, to: new)
+        AddedLibraries.copy(from: old, to: new)
         if isMoved { try files.moveItem(at: packages, to: target) }
         // The old version is only removed once the new one is in its place.
         let aside = old.deletingLastPathComponent().appendingPathComponent(".old-" + UUID().uuidString)

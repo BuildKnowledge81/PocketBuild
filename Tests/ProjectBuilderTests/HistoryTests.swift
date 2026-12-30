@@ -94,3 +94,29 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(history.records.count, BuildHistory.logLimit)
     }
 }
+
+final class BuildSpeedTests: XCTestCase {
+    func testCores() {
+        let large: UInt64 = 8 << 30, small: UInt64 = 4 << 30
+        XCTAssertEqual(BuildSpeed.allCases.map { $0.cores(memory: large, all: 6) }, [4, 1, 6])
+        XCTAssertEqual(BuildSpeed.allCases.map { $0.cores(memory: small, all: 6) }, [1, 1, 6])
+        XCTAssertEqual(BuildSpeed.fast.cores(memory: large, all: 10), 6)
+    }
+
+    /// A clean build doesn't use what's saved, and only deletes what belongs to the project.
+    func testCleanBuild() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("a.o"), place = folder.appendingPathComponent("Built")
+        try Data("a".utf8).write(to: file)
+        var cache = BuildCache(folder: place, tools: "")
+        for name in ["One", "Two"] { cache.save(name, outputs: [file.path], messages: name, label: .init(name: "Kit", project: name, platform: "iPhone")) }
+        cache.isClean = true
+        XCTAssertNil(cache.restore("Two", to: [file.path]))
+        BuildCache.delete(project: "One", in: place)
+        XCTAssertEqual(BuildCache.parts(in: place).map(\.project), ["Two"])
+        cache.isClean = false
+        XCTAssertEqual(cache.restore("Two", to: [file.path]), "Two")
+    }
+}

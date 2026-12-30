@@ -74,6 +74,62 @@ final class RepositoryTests: XCTestCase {
         for (new, old) in zip(releases, releases.dropFirst()) { XCTAssertTrue(new.isNewer(than: old.version), new.version) }
     }
 
+    /// A library with one file in it, for a system (2 is iOS) and a chip.
+    private func archive(system: Int?, chip: Int = 0x0100_000c, longName: Bool = false) -> Data {
+        func words(_ numbers: [Int]) -> Data { numbers.reduce(into: Data()) { data, number in (0..<4).forEach { data.append(UInt8(truncatingIfNeeded: number >> (8 * $0))) } } }
+        let object = words([0xfeed_facf, chip, 0, 1, system == nil ? 0 : 1, 24, 0, 0]) + (system.map { words([0x32, 24, $0, 0, 0, 0]) } ?? Data())
+        let name = longName ? "#1/20" : "a.o", content = (longName ? Data("a very long name.o\0\0".utf8) : Data()) + object
+        func field(_ text: String, _ length: Int) -> String { text.padding(toLength: length, withPad: " ", startingAt: 0) }
+        return Data(("!<arch>\n" + field("x", 16) + field("0", 12) + field("0", 6) + field("0", 6) + field("644", 8) + field("3", 10) + "`\nabc\n").utf8)
+            + Data((field(name, 16) + field("0", 12) + field("0", 6) + field("0", 6) + field("644", 8) + field("\(content.count)", 10) + "`\n").utf8) + content
+    }
+
+    func testAddedLibraries() throws {
+        func problem(_ data: Data, _ platform: Platform = .iPhone) -> String { AddedLibraries.problem(with: data, for: platform) ?? "" }
+        XCTAssertEqual(problem(archive(system: 2)), "")
+        XCTAssertEqual(problem(archive(system: 2, longName: true)), "")
+        XCTAssertEqual(problem(archive(system: nil)), "", "It doesn't say what it's for")
+        XCTAssertEqual(problem(archive(system: 3), .appleTV), "")
+        XCTAssertTrue(problem(archive(system: 2), .appleTV).contains("is for iPhone. Ask for the one for Apple TV"))
+        XCTAssertTrue(problem(archive(system: 1)).contains("is for Macs"))
+        XCTAssertTrue(problem(archive(system: 7)).contains("simulator"))
+        XCTAssertTrue(problem(archive(system: 2, chip: 0x0100_0007)).contains("another kind of chip"))
+        XCTAssertTrue(problem(Data("!<arch>\n".utf8)).contains("no code"))
+        XCTAssertTrue(problem(Data([0x1f, 0x8b, 8])).contains("packed"))
+        for wrong in [Data(), Data("hello".utf8), Data([0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 9])] { XCTAssertTrue(problem(wrong).contains("isn't a finished library")) }
+        for cut in 0..<archive(system: 2).count { _ = problem(archive(system: 2).prefix(cut)) }
+        // One file for two chips.
+        func big(_ numbers: [Int]) -> Data { numbers.reduce(into: Data()) { data, number in (0..<4).forEach { data.append(UInt8(truncatingIfNeeded: number >> (24 - 8 * $0))) } } }
+        let mac = archive(system: 7, chip: 0x0100_0007), phone = archive(system: 2)
+        XCTAssertEqual(problem(big([0xcafe_babe, 2, 0x0100_0007, 3, 48, mac.count, 0, 0x0100_000c, 0, 48 + mac.count, phone.count, 0]) + mac + phone), "")
+
+        let project = folder.appendingPathComponent("App"), file = folder.appendingPathComponent("download.a")
+        try write("App/scripts/all.sh", "cp out/libengine.a .")
+        try write("App/scripts/engine.sh", "make")
+        try write("App/Makefile", "libengine: x")
+        try write("App/other.sh", "make")
+        XCTAssertEqual(AddedLibraries.scripts(for: "engine", in: project), ["scripts/all.sh", "Makefile", "scripts/engine.sh"])
+        try archive(system: 1).write(to: file)
+        XCTAssertThrowsError(try AddedLibraries.add(file, as: "engine", to: project, for: .iPhone))
+        XCTAssertTrue(AddedLibraries.all(in: project, for: .iPhone).isEmpty)
+        for _ in 0..<2 {
+            try phone.write(to: file)
+            try AddedLibraries.add(file, as: "engine", to: project, for: .iPhone)
+        }
+        XCTAssertEqual(AddedLibraries.all(in: project, for: .iPhone).map(\.name), ["engine"])
+        XCTAssertEqual(AddedLibraries.all(in: project, for: .iPhone).map(\.size), [phone.count])
+        XCTAssertTrue(AddedLibraries.all(in: project, for: .appleTV).isEmpty)
+        // It stays with the project, but isn't one of its files.
+        try write("New/a.swift")
+        AddedLibraries.copy(from: project, to: folder.appendingPathComponent("New"))
+        XCTAssertEqual(AddedLibraries.all(in: folder.appendingPathComponent("New"), for: .iPhone).map(\.name), ["engine"])
+        try AddedLibraries.remove("engine", from: project, for: .iPhone)
+        XCTAssertTrue(AddedLibraries.all(in: project, for: .iPhone).isEmpty)
+        let source = ProjectSource(location: "https://github.com/name/app.git", branch: "main", commit: "")
+        XCTAssertEqual(source.releasesPage?.absoluteString, "https://github.com/name/app/releases")
+        XCTAssertEqual(ProjectSource(location: "https://gitlab.com/a/b", branch: "", commit: "").issuesPage?.absoluteString, "https://gitlab.com/a/b/-/issues")
+    }
+
     func testUpdates() throws {
         let old = folder.appendingPathComponent("App"), new = folder.appendingPathComponent("New/App")
         for name in ["App", "New/App"] {

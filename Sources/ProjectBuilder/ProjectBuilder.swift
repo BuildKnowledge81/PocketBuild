@@ -38,21 +38,23 @@ public struct ProjectBuilder {
     }
 
     /// Why this version can't build the project, or nil if it can try.
-    /// - Parameter leavingOut: missing libraries that the build does without.
-    public static func obstacle(for plan: BuildPlan, sdk: URL, leavingOut: Set<String> = []) -> String? {
+    /// - Parameters:
+    ///   - leavingOut: missing libraries that the build does without.
+    ///   - added: the folder with libraries that someone added.
+    public static func obstacle(for plan: BuildPlan, sdk: URL, leavingOut: Set<String> = [], added: URL? = nil) -> String? {
         // Apple's SDK keeps modules in many places and code can check for them itself, so the compiler decides.
         let isApples = FileManager.default.fileExists(atPath: sdk.appendingPathComponent("usr/include").path)
         let own = Set(plan.packageModules.map(\.name) + plan.frameworks.map(\.moduleName))
         let missing = isApples ? [] : plan.imports.filter { !own.contains($0) && !hasModule($0, in: sdk) }
         if !missing.isEmpty { return "This project needs \(missing.joined(separator: ", ")), which comes with Apple's SDK. Import your copy of \(plan.platform.sdkFile) as a zip." }
-        if isApples, let library = missingLibraries(for: plan, sdk: sdk).first(where: { !leavingOut.contains($0) }) {
-            return "The library lib\(library).a isn't in the project, and it isn't a package that can be downloaded. A script on a computer probably makes it. Add the file to the project, or turn on Build without lib\(library)."
+        if isApples, let library = missingLibraries(for: plan, sdk: sdk, added: added).first(where: { !leavingOut.contains($0) }) {
+            return "The library lib\(library).a isn't in the project, and it isn't a package that can be downloaded. A script on a computer probably makes it. Add the file, or turn on Build without it."
         }
         return plan.issues.first { $0.level == .blocked }.map { "\($0.title): \($0.detail)" }
     }
 
     /// Libraries that the project links but that are neither in its own folders nor in Apple's SDK.
-    public static func missingLibraries(for plan: BuildPlan, sdk: URL) -> [String] {
+    public static func missingLibraries(for plan: BuildPlan, sdk: URL, added: URL? = nil) -> [String] {
         // Without Apple's SDK, there's no telling which ones are part of iOS.
         guard FileManager.default.fileExists(atPath: sdk.appendingPathComponent("usr/include").path) else { return [] }
         let root = URL(fileURLWithPath: plan.settings["SRCROOT"] ?? "/")
@@ -60,7 +62,7 @@ public struct ProjectBuilder {
         let folders = words(plan.settings["LIBRARY_SEARCH_PATHS"] ?? "")
         if folders.contains(where: { $0.hasSuffix("**") }) { return [] }
         let places = folders.map { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : root.appendingPathComponent($0) }
-            + ["usr/lib", "usr/lib/swift"].map { sdk.appendingPathComponent($0) }
+            + ["usr/lib", "usr/lib/swift"].map { sdk.appendingPathComponent($0) } + (added.map { [$0] } ?? [])
         return linkerFlags(plan.settings["OTHER_LDFLAGS"] ?? "").filter { $0.hasPrefix("-l") }.map { String($0.dropFirst(2)) }.filter { name in
             !places.contains { place in
                 ["a", "tbd", "dylib"].contains { FileManager.default.fileExists(atPath: place.appendingPathComponent("lib\(name).\($0)").path) }
@@ -99,7 +101,7 @@ public struct ProjectBuilder {
 
     private func buildForPlatform(_ plan: BuildPlan, importedFolder: URL, scratch: URL, output: URL, log: @escaping (String) -> Void) throws {
         let plan = Self.settingMinimumOS(of: plan, sdk: PhoneSDK.version(of: sdk), phone: plan.platform == .iPhone ? Self.phoneVersion : nil)
-        if let obstacle = Self.obstacle(for: plan, sdk: sdk, leavingOut: leftOutLibraries) { throw ImportError(obstacle) }
+        if let obstacle = Self.obstacle(for: plan, sdk: sdk, leavingOut: leftOutLibraries, added: AddedLibraries.folder(in: importedFolder, for: plan.platform)) { throw ImportError(obstacle) }
         guard let memory else {
             var builder = self
             builder.memory = BuildMemory(cache: cache, project: importedFolder, downloads: importedFolder.appendingPathComponent(PackageDownloader.folderName), scratch: scratch,
@@ -126,8 +128,8 @@ public struct ProjectBuilder {
         let minimumOS = plan.minimumOS
         let hasSwift = !plan.swiftFiles.isEmpty || (plan.packageModules.map(\.swiftFiles) + plan.frameworks.map(\.swiftFiles)).contains { !$0.isEmpty }
         if hasSwift && !engine.hasSwift { throw ImportError("This copy of PocketBuild has no Swift compiler") }
-        let watcher = hasSwift ? Self.watchMemory(log) : nil
-        defer { watcher?.cancel() }
+        let watch = hasSwift ? MemoryWatch(log) : nil
+        defer { watch?.stop() }
 
         // An extension uses the same packages and frameworks as the app, so each is compiled once: the object files, by name.
         var products = Products(), made: [String: [String]] = [:], packageMinimums: [String: String] = [:]
@@ -189,7 +191,7 @@ public struct ProjectBuilder {
         for (number, part) in plan.extensions.enumerated() {
             log("Extension \(part.target) (\(number + 1) of \(plan.extensions.count))\n")
             do {
-                if let obstacle = Self.obstacle(for: part, sdk: sdk, leavingOut: leftOutLibraries) { throw ImportError(obstacle) }
+                if let obstacle = Self.obstacle(for: part, sdk: sdk, leavingOut: leftOutLibraries, added: AddedLibraries.folder(in: importedFolder, for: plan.platform)) { throw ImportError(obstacle) }
                 // It can't be for an older iOS than the app, whose compiled frameworks it uses.
                 let least = part.minimumOS.compare(minimumOS, options: .numeric) == .orderedDescending ? part.minimumOS : minimumOS
                 let folder = scratch.appendingPathComponent("Extension \(number)"), program = folder.appendingPathComponent("program")
@@ -224,6 +226,7 @@ public struct ProjectBuilder {
         }
         if !leftOut.isEmpty { log("The app was built WITHOUT \(leftOut.joined(separator: ", ")). See above for why.\n") }
         if memory.reused > 0 { log("Reused \(memory.reused) \(memory.reused == 1 ? "part" : "parts") from earlier, because nothing changed there\n") }
+        if let watch { log("  Most memory used: \(watch.peak >> 20) MB\n") }
         progress.finish()
         log(String(format: "Done in %.1f seconds\n", Date().timeIntervalSince(start)))
     }
@@ -248,10 +251,12 @@ public struct ProjectBuilder {
             "-arch", "arm64", "-platform_version", plan.platform.shortName, minimumOS, PhoneSDK.version(of: sdk) ?? "17.0", "-headerpad", "0x1000", "-dead_strip",
             "-syslibroot", sdk.path, "-o", program.path,
         ] + products.objects + ["-L" + sdk.appendingPathComponent("usr/lib/swift").path, "-lSystem", "-lobjc"]
+        let added = AddedLibraries.folder(in: importedFolder, for: plan.platform)
+        if FileManager.default.fileExists(atPath: added.path) { arguments.append("-L" + added.path) }
         arguments += products.linkerArguments + plan.linkerArguments
         var leftOut: [String] = []
         for part in [plan] + plan.frameworks {
-            let missing = Set(Self.missingLibraries(for: part, sdk: sdk)).intersection(leftOutLibraries).map { "-l" + $0 }
+            let missing = Set(Self.missingLibraries(for: part, sdk: sdk, added: added)).intersection(leftOutLibraries).map { "-l" + $0 }
             leftOut += missing.filter { !leftOut.contains($0) }
             arguments += Self.linkerFlags(part.settings["OTHER_LDFLAGS"] ?? "").filter { !missing.contains($0) }
         }
@@ -411,7 +416,6 @@ public struct ProjectBuilder {
             products.fingerprints.append(result.key)
             guard result.worked else { throw ImportError(isFramework ? "The framework \(plan.target) didn't compile" : "The Swift code didn't compile") }
             products.objects += swiftObjects(object, files: sources.count)
-            if let peak = Self.peakMemory() { log("  Most memory used so far: \(peak >> 20) MB\n") }
         }
 
         // UIKit can't find the asset catalog's colors by itself, or images that are more than a picture.
@@ -604,29 +608,9 @@ public struct ProjectBuilder {
         return ["4", "5", "6"].first { version.hasPrefix($0) } ?? "5"
     }
 
-    /// Logs how much memory is in use whenever it has grown a lot, so it's clear how close iOS is to closing the app.
-    private static func watchMemory(_ log: @escaping (String) -> Void) -> DispatchSourceTimer? {
+    /// How much memory this app uses now, and how much more iOS allows, in bytes. iOS closes apps that use too much.
+    static func memoryUse() -> (used: Int, left: Int)? {
         #if os(iOS)
-        func report() { log("  Memory: \((peakMemory() ?? 0) >> 20) MB used, \(os_proc_available_memory() >> 20) MB left\n") }
-        report()
-        var last = peakMemory() ?? 0
-        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "memory"))
-        timer.schedule(deadline: .now() + 0.25, repeating: 0.25)
-        timer.setEventHandler {
-            guard let now = peakMemory(), now - last >= 200 << 20 else { return }
-            last = now
-            report()
-        }
-        timer.resume()
-        return timer
-        #else
-        return nil
-        #endif
-    }
-
-    /// The most memory this app has used since it opened, in bytes. iOS closes apps that use too much.
-    static func peakMemory() -> Int64? {
-        #if canImport(Darwin)
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
         let result = withUnsafeMutablePointer(to: &info) { pointer in
@@ -634,7 +618,7 @@ public struct ProjectBuilder {
                 task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
             }
         }
-        return result == KERN_SUCCESS ? info.ledger_phys_footprint_peak : nil
+        return result == KERN_SUCCESS ? (Int(info.phys_footprint), Int(os_proc_available_memory())) : nil
         #else
         return nil
         #endif

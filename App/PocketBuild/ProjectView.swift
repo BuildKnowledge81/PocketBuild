@@ -135,15 +135,8 @@ struct ProjectView: View {
     }
 
     @ViewBuilder private func buildButton(_ plan: BuildPlan) -> some View {
-        let obstacle = model.obstacle, missing = model.missingLibraries.map { "lib" + $0 }.joined(separator: ", ")
-        if !missing.isEmpty {
-            Toggle(isOn: Binding(get: { model.isLeavingOut }, set: { model.isLeavingOut = $0 })) {
-                VStack(alignment: .leading) {
-                    Text("Build without \(missing)")
-                    Text("It isn't in the project. The parts of the app that need it won't work.").font(.caption).foregroundStyle(.secondary)
-                }
-            }
-        }
+        let obstacle = model.obstacle
+        LibrarySection(model: model)
         let state = queue.state(of: plan, in: model.project), others = queue.list.waiting.count - (state == .waiting ? 1 : 0)
         Section {
             if state == .working || (state == .waiting && queue.isRunning) {
@@ -187,7 +180,7 @@ struct ProjectView: View {
     private var menu: some View {
         Menu {
             Button("Clean Build", systemImage: "arrow.counterclockwise") {
-                BuildModel.forgetEarlierBuilds()
+                model.isNextClean = true
                 build()
             }
             .disabled(model.isBuilding || BuildModel.isBusy || queue.isRunning || model.plan == nil || model.obstacle != nil)

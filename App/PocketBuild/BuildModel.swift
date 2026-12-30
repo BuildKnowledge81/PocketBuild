@@ -140,11 +140,13 @@ final class BuildModel: ObservableObject {
     static func clearMacros() { if !isBusy { try? FileManager.default.removeItem(at: macroFolder) } }
     static func deleteMacroTools() { if !isBusy, let place = MacroKit.place { try? FileManager.default.removeItem(at: place) } }
 
-    /// Makes the next build compile everything.
-    static func forgetEarlierBuilds() {
-        clearCompiled()
-        clearMacros()
-        clearPrepared()
+    /// Whether the next build compiles everything in the project again. What the compiler made of the SDKs stays, and so do other projects.
+    var isNextClean = false
+
+    private static let speedKey = "Build speed"
+    static var speed: BuildSpeed {
+        get { UserDefaults.standard.string(forKey: speedKey).flatMap(BuildSpeed.init) ?? .automatic }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: speedKey) }
     }
 
     /// The log of a build that's still running. If it's there when the app opens, iOS closed the app during that build.
@@ -261,7 +263,32 @@ final class BuildModel: ObservableObject {
 
     /// Libraries the project needs but doesn't have.
     var missingLibraries: [String] { plan.map(missingLibraries) ?? [] }
-    private func missingLibraries(for plan: BuildPlan) -> [String] { ProjectBuilder.missingLibraries(for: plan, sdk: Self.sdk(for: plan.platform)) }
+    private func missingLibraries(for plan: BuildPlan) -> [String] { ProjectBuilder.missingLibraries(for: plan, sdk: Self.sdk(for: plan.platform), added: AddedLibraries.folder(in: project.folder, for: plan.platform)) }
+    /// Ones that the project can't be built without, because it lists them as its own files.
+    var requiredLibraries: [String] { plan.map { plan in Array(Set(([plan] + plan.frameworks + plan.extensions).flatMap(\.missingLibraries))).sorted() } ?? [] }
+    var addedLibraries: [(name: String, size: Int)] { plan.map { AddedLibraries.all(in: project.folder, for: $0.platform) } ?? [] }
+
+    /// - Returns: what went wrong, if anything did.
+    func addLibrary(_ file: URL, as name: String) async -> String? {
+        guard let platform = plan?.platform, !isBuilding else { return "Wait until the build is finished." }
+        let folder = project.folder
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                let isAllowed = file.startAccessingSecurityScopedResource()
+                defer { if isAllowed { file.stopAccessingSecurityScopedResource() } }
+                try AddedLibraries.add(file, as: name, to: folder, for: platform)
+            }.value
+        } catch { return ((error as? ImportError).map { "\($0)" } ?? error.localizedDescription) + ". Nothing was added." }
+        await load()
+        return nil
+    }
+
+    func removeLibrary(_ name: String) async -> String? {
+        guard let platform = plan?.platform, !isBuilding else { return "Wait until the build is finished." }
+        do { try AddedLibraries.remove(name, from: project.folder, for: platform) } catch { return error.localizedDescription }
+        await load()
+        return nil
+    }
 
     private var leavingOutKey: String { "Left out of " + project.name }
     /// Whether to build without those.
@@ -272,7 +299,8 @@ final class BuildModel: ObservableObject {
 
     var obstacle: String? { plan.flatMap(obstacle) }
     func obstacle(for plan: BuildPlan) -> String? {
-        ProjectBuilder.obstacle(for: plan, sdk: Self.sdk(for: plan.platform), leavingOut: isLeavingOut ? Set(missingLibraries(for: plan)) : [])
+        ProjectBuilder.obstacle(for: plan, sdk: Self.sdk(for: plan.platform), leavingOut: isLeavingOut ? Set(missingLibraries(for: plan)) : [],
+                                added: AddedLibraries.folder(in: project.folder, for: plan.platform))
     }
 
     /// Builds another one of the projects in the folder.
@@ -386,6 +414,8 @@ final class BuildModel: ObservableObject {
         }
         isBuilding = true
         Self.building = self
+        let isClean = isNextClean
+        isNextClean = false
         BackgroundBuild.shared.start("Building \(project.title)")
         clear()
         (phase, fraction, didBuild) = (.building, 0, true)
@@ -434,10 +464,18 @@ final class BuildModel: ObservableObject {
             var builder = ProjectBuilder(engine: engine, sdk: sdk,
                                          swiftResources: toolchain.resources,
                                          moduleCache: modules)
-            builder.cache = Self.cache(for: plan.platform, with: toolchain)
+            var cache = Self.cache(for: plan.platform, with: toolchain)
+            if isClean {
+                log += "Clean build, so nothing is used again\n"
+                cache.isClean = true
+                let name = project.name
+                await Task.detached(priority: .userInitiated) { BuildCache.delete(project: name, in: Self.cacheFolder) }.value
+            }
+            builder.cache = cache
             builder.macroFolder = Self.macroFolder
-            // Older iPhones don't have the memory to do several things at once. It stays the same, because results are only reused with the same number.
-            builder.cores = ProcessInfo.processInfo.physicalMemory > 5 << 30 ? 4 : 1
+            // Results are only reused with the same number.
+            builder.cores = Self.speed.cores(memory: ProcessInfo.processInfo.physicalMemory, all: ProcessInfo.processInfo.processorCount)
+            log += "Build speed: \(Self.speed.rawValue), \(builder.cores) at once\n"
             builder.progress = tracker
             if isLeavingOut { builder.leftOutLibraries = Set(missingLibraries) }
             builder.ownCompiler = OwnCompiler(app: Bundle.main.bundleURL)

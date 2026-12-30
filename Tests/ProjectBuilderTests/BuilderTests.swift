@@ -466,6 +466,23 @@ final class BuilderTests: XCTestCase {
         try Data((old + "\n@_silgen_name(\"typo\") func typo()\npublic func usesTypo() { typo(); GhostStop() }\n").utf8).write(to: code)
         log = try build()
         XCTAssertTrue(log.contains("FAILED") && log.contains("typo"), log)
+        // Someone can also add it.
+        try Data((old + "\npublic func usesGhost() -> Bool { GhostStop(); return GhostText(\"a\") == nil }\n").utf8).write(to: code)
+        let ghost = folder.appendingPathComponent("ghost.c"), added = AddedLibraries.folder(in: folder, for: .iPhone)
+        try Data("char *GhostText(const char *text) { return 0; }\nvoid GhostStop(void) {}\n".utf8).write(to: ghost)
+        XCTAssertTrue(builder.engine.clang(builder.clangArguments(ghost, minimumOS: "12.2", object: folder.appendingPathComponent("ghost.o").path, arc: false, extra: []), log: { _ in }))
+        if let tool = ["/usr/bin/llvm-ar", "/usr/bin/ar"].first(where: files.isExecutableFile) {
+            let process = Process()
+            (process.executableURL, process.arguments) = (URL(fileURLWithPath: tool), ["rcs", folder.appendingPathComponent("made.a").path, folder.appendingPathComponent("ghost.o").path])
+            try process.run()
+            process.waitUntilExit()
+            try AddedLibraries.add(folder.appendingPathComponent("made.a"), as: "ghost", to: folder, for: .iPhone)
+            builder.leftOutLibraries = []
+            XCTAssertNil(ProjectBuilder.obstacle(for: try plan(), sdk: sdk, added: added))
+            log = try build()
+            XCTAssertTrue(log.contains("Done in") && !log.contains("WITHOUT"), log)
+            try AddedLibraries.remove("ghost", from: folder, for: .iPhone)
+        }
         // With the library there, nothing is left out.
         try files.createDirectory(at: folder.appendingPathComponent("Hello/build"), withIntermediateDirectories: true)
         try Data().write(to: folder.appendingPathComponent("Hello/build/libghost.a"))

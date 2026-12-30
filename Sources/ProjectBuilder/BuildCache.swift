@@ -15,6 +15,8 @@ public struct BuildCache: Sendable {
     /// The most to keep, in bytes. The results that weren't used for the longest time go first.
     var limit = standardLimit
     public static let standardLimit = 700 << 20
+    /// Compiles everything, and saves it again. What's there can still be from the same packages in other projects.
+    public var isClean = false
 
     public init(folder: URL, tools: String) { (self.folder, self.tools) = (folder, tools) }
 
@@ -54,9 +56,13 @@ public struct BuildCache: Sendable {
         return parts.values.sorted { ($0.size, $1.id) > ($1.size, $0.id) }
     }
 
+    /// Deletes what's saved for one project.
+    public static func delete(project: String, in folder: URL) { for part in parts(in: folder) where part.project == project { part.delete() } }
+
     /// Puts saved files back.
     /// - Returns: what the compiler said about the code, or nil if it has to be compiled.
     func restore(_ key: String, to outputs: [String], label: Label? = nil) -> String? {
+        guard !isClean else { return nil }
         let files = FileManager.default, place = folder.appendingPathComponent(key)
         guard let data = files.contents(atPath: place.appendingPathComponent("entry.json").path),
               var entry = try? JSONDecoder().decode(Entry.self, from: data), entry.sizes.count == outputs.count else { return nil }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.23.0 (30 December 2026)
+- When a library is missing, How to Get It shows where to find it and adds it to the project
+- Build Speed in Settings: Automatic, Steady or Fast
+- Clean Build only clears the project that's open
+- The build log says how much memory that build used
+
 ## 0.22.2 (30 December 2026)
 - Clearer names, such as Clean Build, Saved Build Files and Before You Build
 
