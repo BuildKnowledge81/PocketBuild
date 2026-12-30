@@ -3,12 +3,12 @@
 # Leaves two files on the Desktop: <name>-xcode.ipa to sign and install, and <name>-xcode-details.zip with
 # the IPA, Xcode's messages, a list of its pictures, and what the compiler wrote about App Intents. The user's name is taken out of the messages.
 set -euo pipefail
-name=${1:-WidgetReport}
+name=${1:-HelloSwift}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
 echo "Getting the $name example"
-curl -fsSL https://codeload.github.com/BuildKnowledge81/PocketBuild/tar.gz/refs/heads/phone-compiler-next | tar xz
+curl -fsSL https://codeload.github.com/BuildKnowledge81/PocketBuild/tar.gz/refs/heads/main | tar xz
 cd PocketBuild-*/Examples/"$name"
 system=iOS sdk=iphoneos
 grep -q appletvos "$name.xcodeproj/project.pbxproj" && system=tvOS sdk=appletvos

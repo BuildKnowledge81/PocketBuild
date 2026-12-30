@@ -6,7 +6,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
 echo "Getting PocketBuild's code"
-curl -fsSL https://codeload.github.com/BuildKnowledge81/PocketBuild/tar.gz/refs/heads/phone-compiler-next | tar xz
+curl -fsSL https://codeload.github.com/BuildKnowledge81/PocketBuild/tar.gz/refs/heads/main | tar xz
 cd PocketBuild-*
 echo "Building, which can take a few minutes"
 if ! xcodebuild -project App/PocketBuild.xcodeproj -scheme PocketBuild -configuration Release -destination 'generic/platform=iOS' \

@@ -2,9 +2,6 @@ name: Swift compiler for iPhone
 # GitHub stops a job after 6 hours, so the build is split into parts that each continue the last one.
 on:
   workflow_dispatch:
-  push:
-    branches: [phone-compiler]
-    paths: [SwiftCompiler/**, .github/workflows/swift-compiler*.yml]
 permissions:
   contents: read
 concurrency:

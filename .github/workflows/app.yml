@@ -1,9 +1,6 @@
 name: PocketBuild app
 on:
   workflow_dispatch:
-  push:
-    branches: [main, phone-compiler]
-    paths: [App/**, Engine/**, Sources/**, Tests/**, Examples/**, Package.swift, .github/workflows/app.yml]
 permissions:
   contents: read
   actions: read
