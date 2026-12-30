@@ -31,7 +31,7 @@ struct BuildRow: View {
         Label {
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
-                    Text(record.version.isEmpty ? (record.worked ? "Finished" : "Failed") : record.version)
+                    Text(record.version.isEmpty ? (record.worked ? "Finished" : "Failed") : record.version.withV)
                 }
                 Text(details).font(.caption).foregroundStyle(.secondary)
             }

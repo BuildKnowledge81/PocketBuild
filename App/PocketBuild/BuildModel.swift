@@ -104,13 +104,27 @@ final class BuildModel: ObservableObject {
         return BuildCache(folder: cacheFolder, tools: parts.joined(separator: "\n"))
     }
 
-    static func savedSize() async -> Int { await size(of: [cacheFolder, macroFolder, URL.cachesDirectory.appendingPathComponent("Modules")]) }
+    /// What the compiler made of the SDKs.
+    private nonisolated static var moduleFolder: URL { URL.cachesDirectory.appendingPathComponent("Modules") }
+
+    static func compiledSize() async -> Int { await size(of: [cacheFolder, macroFolder]) }
+    static func preparedSize() async -> Int { await size(of: [moduleFolder]) }
+    static func preparedParts() async -> [(name: String, size: Int)] { await Task.detached(priority: .userInitiated) { ModuleFolders.list(in: moduleFolder) }.value }
+    static func compiledParts() async -> [BuildCache.Part] { await Task.detached(priority: .userInitiated) { BuildCache.parts(in: cacheFolder) }.value }
+
+    // Nothing may disappear during a build.
+    static func deleteCompiled(_ part: BuildCache.Part) { if !isBusy { part.delete() } }
+    static func clearPrepared() { if !isBusy { try? FileManager.default.removeItem(at: moduleFolder) } }
+    static func clearCompiled() {
+        guard !isBusy else { return }
+        try? FileManager.default.removeItem(at: cacheFolder)
+        try? FileManager.default.removeItem(at: macroFolder)
+    }
 
     /// Makes the next build compile everything.
     static func forgetEarlierBuilds() {
-        try? FileManager.default.removeItem(at: cacheFolder)
-        try? FileManager.default.removeItem(at: macroFolder)
-        try? FileManager.default.removeItem(at: URL.cachesDirectory.appendingPathComponent("Modules"))
+        clearCompiled()
+        clearPrepared()
     }
 
     /// The log of a build that's still running. If it's there when the app opens, iOS closed the app during that build.
@@ -365,7 +379,7 @@ final class BuildModel: ObservableObject {
             let sdk = Self.sdk(for: plan.platform)
             let (toolchain, modules) = await Task.detached(priority: .userInitiated) {
                 let toolchain = Self.toolchain
-                return (toolchain, ModuleFolders.prepare(in: URL.cachesDirectory.appendingPathComponent("Modules"), for: plan, sdk: sdk, compiler: toolchain.id))
+                return (toolchain, ModuleFolders.prepare(in: Self.moduleFolder, for: plan, sdk: sdk, compiler: toolchain.id))
             }.value
             var builder = ProjectBuilder(engine: engine, sdk: sdk,
                                          swiftResources: toolchain.resources,

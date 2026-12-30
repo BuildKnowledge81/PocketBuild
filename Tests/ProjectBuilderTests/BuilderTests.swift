@@ -1038,6 +1038,7 @@ final class BuilderTests: XCTestCase {
         let chosen = ModuleFolders.prepare(in: folder, for: plan, sdk: sdk, compiler: "a", limit: 150)
         XCTAssertTrue(files.fileExists(atPath: chosen.path))
         XCTAssertEqual(try files.contentsOfDirectory(atPath: folder.path).sorted(), [chosen.lastPathComponent, "iOS 17.0 SDK 1 with a"].sorted())
+        XCTAssertEqual(ModuleFolders.list(in: folder).map(\.name), ["For iOS 17.0 or later"])
         // It's used again.
         try Data(count: 500).write(to: chosen.appendingPathComponent("y"))
         XCTAssertEqual(ModuleFolders.prepare(in: folder, for: plan, sdk: sdk, compiler: "a", limit: 150), chosen)
@@ -1221,6 +1222,11 @@ final class BuilderTests: XCTestCase {
         builder.cache = saved.cache
         try check("An update", reused: 10, in: again)
         builder = saved
+        // Settings lists what's saved, by project.
+        let list = BuildCache.parts(in: folder.appendingPathComponent(".built"))
+        XCTAssertTrue(Set(list.map(\.name)).isSuperset(of: ["Kit", "Base", "Top", "HelloSwift", "C and Objective-C"]), "\(list.map(\.name))")
+        XCTAssertEqual(Set(list.map(\.platform)), ["iPhone"])
+        XCTAssertTrue(list.allSatisfy { $0.size > 0 } && list.contains { $0.project == ".again" })
         // A damaged result isn't used.
         for name in try files.contentsOfDirectory(atPath: folder.appendingPathComponent(".built").path) {
             try Data("x".utf8).write(to: folder.appendingPathComponent(".built/\(name)/0"))

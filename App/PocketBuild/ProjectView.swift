@@ -72,7 +72,7 @@ struct ProjectView: View {
         case .failed: return "It stopped before it was finished"
         case .idle:
             let version = model.plan?.settings["MARKETING_VERSION"] ?? ""
-            let app = [version.contains("$") ? "" : version, model.plan?.platform.name ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+            let app = [version.contains("$") ? "" : version.withV, model.plan?.platform.name ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
             return [app, model.lastBuild.map { "Last build: " + $0.date.short } ?? "Not built yet"].filter { !$0.isEmpty }.joined(separator: "\n")
         }
     }
@@ -143,7 +143,7 @@ struct ProjectView: View {
                 if let problem = model.updateProblem { Text(problem).font(.callout).foregroundStyle(.red) }
                 NavigationLink { GitHubView(model: model) } label: { LabeledContent("GitHub", value: model.update == .current ? "Up to date" : "") }
             }
-            NavigationLink { BuildHistoryView(name: model.project.name) } label: { LabeledContent("Build History", value: model.lastBuild.map { $0.version.isEmpty ? $0.date.short : $0.version } ?? "None") }
+            NavigationLink { BuildHistoryView(name: model.project.name) } label: { LabeledContent("Build History", value: model.lastBuild.map { $0.version.isEmpty ? $0.date.short : $0.version.withV } ?? "None") }
             NavigationLink { FolderView(folder: model.project.folder) } label: { Text("Files") }
             if let plan = model.plan { NavigationLink { AppDetailsView(plan: plan) } label: { Text("App Details") } }
         }

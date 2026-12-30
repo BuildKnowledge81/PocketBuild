@@ -13,7 +13,8 @@ public struct BuildCache: Sendable {
     /// Something that changes with the compiler or the SDK.
     let tools: String
     /// The most to keep, in bytes. The results that weren't used for the longest time go first.
-    var limit = 700 << 20
+    var limit = standardLimit
+    public static let standardLimit = 700 << 20
 
     public init(folder: URL, tools: String) { (self.folder, self.tools) = (folder, tools) }
 
@@ -21,14 +22,44 @@ public struct BuildCache: Sendable {
         var messages: String
         /// The size of each file, to notice if one is missing or incomplete. Not every file is always made.
         var sizes: [Int?]
+        /// What it is, for the list in Settings. Older ones don't have it.
+        var label: Label?
+    }
+
+    struct Label: Codable, Equatable { var name: String, project: String, platform: String }
+
+    /// Everything of one kind that's saved for a project.
+    public struct Part: Identifiable, Sendable {
+        public let name: String, project: String, platform: String
+        public fileprivate(set) var size: Int
+        fileprivate var places: [URL]
+        public var id: String { [name, project, platform].joined(separator: "\n") }
+
+        public func delete() { for place in places { try? FileManager.default.removeItem(at: place) } }
+    }
+
+    /// What's saved in a folder, the largest first.
+    public static func parts(in folder: URL) -> [Part] {
+        let files = FileManager.default
+        var parts: [String: Part] = [:]
+        for url in (try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] {
+            guard let data = files.contents(atPath: url.appendingPathComponent("entry.json").path), let entry = try? JSONDecoder().decode(Entry.self, from: data) else { continue }
+            let label = entry.label ?? Label(name: "", project: "", platform: "")
+            var part = Part(name: label.name, project: label.project, platform: label.platform, size: 0, places: [])
+            part = parts[part.id] ?? part
+            part.size += entry.sizes.reduce(0) { $0 + ($1 ?? 0) }
+            part.places.append(url)
+            parts[part.id] = part
+        }
+        return parts.values.sorted { ($0.size, $1.id) > ($1.size, $0.id) }
     }
 
     /// Puts saved files back.
     /// - Returns: what the compiler said about the code, or nil if it has to be compiled.
-    func restore(_ key: String, to outputs: [String]) -> String? {
+    func restore(_ key: String, to outputs: [String], label: Label? = nil) -> String? {
         let files = FileManager.default, place = folder.appendingPathComponent(key)
         guard let data = files.contents(atPath: place.appendingPathComponent("entry.json").path),
-              let entry = try? JSONDecoder().decode(Entry.self, from: data), entry.sizes.count == outputs.count else { return nil }
+              var entry = try? JSONDecoder().decode(Entry.self, from: data), entry.sizes.count == outputs.count else { return nil }
         for (index, size) in entry.sizes.enumerated() where size != nil {
             guard Self.size(place.appendingPathComponent("\(index)").path) == size else { return nil }
         }
@@ -38,19 +69,23 @@ public struct BuildCache: Sendable {
                 try files.copyItem(atPath: place.appendingPathComponent("\(index)").path, toPath: outputs[index])
             }
         } catch { return nil }
+        if let label, entry.label != label {
+            entry.label = label
+            try? JSONEncoder().encode(entry).write(to: place.appendingPathComponent("entry.json"), options: .atomic)
+        }
         try? files.setAttributes([.modificationDate: Date()], ofItemAtPath: place.path)
         return entry.messages
     }
 
     /// Without space for it, the next build only takes longer.
-    func save(_ key: String, outputs: [String], messages: String) {
+    func save(_ key: String, outputs: [String], messages: String, label: Label? = nil) {
         let files = FileManager.default, place = folder.appendingPathComponent(key), new = folder.appendingPathComponent("New " + UUID().uuidString)
         do {
             try files.createDirectory(at: new, withIntermediateDirectories: true)
             for (index, path) in outputs.enumerated() where files.fileExists(atPath: path) {
                 try files.copyItem(atPath: path, toPath: new.appendingPathComponent("\(index)").path)
             }
-            try JSONEncoder().encode(Entry(messages: messages, sizes: outputs.map(Self.size))).write(to: new.appendingPathComponent("entry.json"))
+            try JSONEncoder().encode(Entry(messages: messages, sizes: outputs.map(Self.size), label: label)).write(to: new.appendingPathComponent("entry.json"))
             try? files.removeItem(at: place)
             try files.moveItem(at: new, to: place)
         } catch { try? files.removeItem(at: new) }
@@ -101,6 +136,15 @@ public enum ModuleFolders {
             if !isKnown || left < 0 { try? files.removeItem(at: other.url) }
         }
         return chosen
+    }
+
+    /// What's there, such as "For iOS 17.0 or later", the largest first.
+    public static func list(in folder: URL) -> [(name: String, size: Int)] {
+        ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []).reduce(into: [String: Int]()) { sizes, url in
+            let parts = url.lastPathComponent.components(separatedBy: " SDK ")
+            sizes[parts.count > 1 ? "For \(parts[0]) or later" : "Other", default: 0] += size(of: url)
+        }
+        .map { (name: $0.key, size: $0.value) }.filter { $0.size > 0 }.sorted { ($0.size, $1.name) > ($1.size, $0.name) }
     }
 
     private static func size(of folder: URL) -> Int {
@@ -198,7 +242,9 @@ final class BuildMemory: @unchecked Sendable {
         // Each part has its length in front, so two different lists can't look the same.
         let parts = [cache.tools] + words + context + sources.map { Self.hash(contentsOf: $0) }
         let key = Self.hash(parts.map { "\($0.utf8.count) \($0)\n" }.joined())
-        if let messages = cache.restore(key, to: outputs) {
+        let module = arguments.firstIndex(of: "-module-name").flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil }
+        let label = BuildCache.Label(name: module ?? "C and Objective-C", project: project.lastPathComponent, platform: Platform.current.name)
+        if let messages = cache.restore(key, to: outputs, label: label) {
             reused += 1
             if !messages.isEmpty { log(places.reduce(messages) { $0.replacingOccurrences(of: $1.name, with: $1.path) }) }
             return (true, key)
@@ -209,7 +255,7 @@ final class BuildMemory: @unchecked Sendable {
         if worked, isSafe() { 
             // The engine's notes about memory are only true once.
             let text = messages.text.split(separator: "\n", omittingEmptySubsequences: false).filter { !$0.hasPrefix("  Memory left before starting") }.joined(separator: "\n")
-            cache.save(key, outputs: outputs, messages: neutral(text))
+            cache.save(key, outputs: outputs, messages: neutral(text), label: label)
         }
         return (worked, key)
     }

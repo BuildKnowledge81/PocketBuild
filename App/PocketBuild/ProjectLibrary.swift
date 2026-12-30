@@ -25,7 +25,7 @@ final class ProjectLibrary: ObservableObject {
 
     @Published private(set) var sdkVersions: [Platform: String] = [:]
 
-    private nonisolated static func sdkFolder(for platform: Platform) -> URL { URL.applicationSupportDirectory.appendingPathComponent("SDK/" + platform.sdkFile) }
+    nonisolated static func sdkFolder(for platform: Platform) -> URL { URL.applicationSupportDirectory.appendingPathComponent("SDK/" + platform.sdkFile) }
     nonisolated static func importedSDK(for platform: Platform) -> PhoneSDK? { PhoneSDK(folder: sdkFolder(for: platform)) }
 
     init() { reload() }

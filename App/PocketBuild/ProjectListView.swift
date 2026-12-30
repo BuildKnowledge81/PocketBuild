@@ -113,7 +113,7 @@ struct ProjectListView: View {
 
     private func lastBuild(of project: SavedProject) -> String {
         guard let record = ipas.latest[project.name] else { return "Not built yet" }
-        return [record.worked ? record.version : "Failed", record.date.short].filter { !$0.isEmpty }.joined(separator: " · ")
+        return [record.worked ? record.version.withV : "Failed", record.date.short].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     private var shown: [SavedProject] { library.projects.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) } }

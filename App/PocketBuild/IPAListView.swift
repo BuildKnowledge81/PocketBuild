@@ -171,7 +171,7 @@ struct IPAListView: View {
     }
 
     private func row(for ipa: SavedIPA) -> some View {
-        AppRow(image: ipa.icon, title: ipa.app.name, text: [ipa.app.version, ipa.record.date.short, ipa.size].filter { !$0.isEmpty }.joined(separator: " · "), platform: ipa.app.platform)
+        AppRow(image: ipa.icon, title: ipa.app.name, text: [ipa.app.version.withV, ipa.record.date.short, ipa.size].filter { !$0.isEmpty }.joined(separator: " · "), platform: ipa.app.platform)
     }
 
     private var shown: [SavedIPA] {
@@ -205,7 +205,7 @@ struct IPADetailView: View {
 
     var body: some View {
         List {
-            Section { AppHero(image: ipa.icon, title: ipa.app.name, text: [ipa.app.version, ipa.app.platform.name].filter { !$0.isEmpty }.joined(separator: " · ")) }
+            Section { AppHero(image: ipa.icon, title: ipa.app.name, text: [ipa.app.version.withV, ipa.app.platform.name].filter { !$0.isEmpty }.joined(separator: " · ")) }
             Section { ShareLink(item: ipa.file) { BigButtonLabel(title: "Share IPA", icon: "square.and.arrow.up") }.bigButton() }
             if let problem { Text(problem).foregroundStyle(.red) }
             Section {

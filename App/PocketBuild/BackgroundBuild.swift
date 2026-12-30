@@ -8,7 +8,7 @@ struct BackgroundNote: View {
     var body: some View {
         switch background.state {
         case .waiting: EmptyView()
-        case .allowed: Text("You can leave PocketBuild. The build goes on.")
+        case .allowed: Text("You can leave PocketBuild, but the build is faster if you keep it open.")
         case .refused(let reason): Label("Keep PocketBuild open until it's done. \(reason).", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
         }
     }

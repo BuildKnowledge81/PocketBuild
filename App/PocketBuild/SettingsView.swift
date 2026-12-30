@@ -12,10 +12,9 @@ struct SettingsView: View {
     @State private var problem: String?
     @State private var sizes: [Part: Int] = [:]
     @State private var hasMacroTools = MacroKit.isInstalled
-    @State private var asksToClear = false
     @State private var showsUpdate = false
 
-    private enum Part: String, CaseIterable { case projects = "Project files", ipas = "IPAs", compiled = "Compiled parts", macros = "Macros" }
+    private enum Part: String, CaseIterable { case projects = "Project files", ipas = "IPAs", sdks = "SDKs", compiled = "Compiled parts", macros = "Macros" }
 
     var body: some View {
         NavigationStack {
@@ -31,7 +30,7 @@ struct SettingsView: View {
                 }
                 Section("Storage") {
                     ForEach(Part.allCases, id: \.self) { part in
-                        LabeledContent(part.rawValue, value: sizes[part].map { Self.text($0) } ?? "…")
+                        storageRow(part)
                             .swipeActions {
                                 if part == .macros, hasMacroTools {
                                     Button("Delete", role: .destructive) {
@@ -43,7 +42,6 @@ struct SettingsView: View {
                                 }
                             }
                     }
-                    Button("Clear Compiled Parts") { asksToClear = true }.disabled((sizes[.compiled] ?? 0) == 0 || BuildModel.isBusy)
                 }
                 Section("Help") {
                     NavigationLink("FAQ") { HelpView() }
@@ -55,10 +53,9 @@ struct SettingsView: View {
                 }
                 Section("About") {
                     HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Version")
-                            if update.state == .current { Text("Up to date").font(.caption).foregroundStyle(.secondary) }
-                        }
+                        Text("Version")
+                        if update.state == .current { Text("Up to date").font(.caption).foregroundStyle(.secondary) }
+                        if update.state == .available { Text("\(update.newest) (NEW)").font(.caption.bold()).foregroundStyle(.tint) }
                         Spacer()
                         updateButton
                         Text(SelfUpdate.current).foregroundStyle(.secondary)
@@ -87,14 +84,17 @@ struct SettingsView: View {
                 if update.state == .unknown { Task { await update.check(isQuiet: true) } }
             }
         }
-        // The other alert is inside, because a view shows only one at a time.
-        .alert("Clear compiled parts?", isPresented: $asksToClear) {
-            Button("Clear", role: .destructive) {
-                BuildModel.forgetEarlierBuilds()
-                Task { await measure() }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("This frees \(Self.text(sizes[.compiled] ?? 0)). Your projects, SDKs and IPAs stay. PocketBuild makes these parts again when it needs them, so the next build of each project takes longer once.") }
+    }
+
+    /// Some of them lead to a page with more about them.
+    @ViewBuilder private func storageRow(_ part: Part) -> some View {
+        let row = LabeledContent(part.rawValue, value: sizes[part]?.fileSize ?? "…")
+        switch part {
+        case .projects: NavigationLink { ProjectStorageView() } label: { row }
+        case .sdks: NavigationLink { SDKStorageView() } label: { row }
+        case .compiled: NavigationLink { CompiledStorageView() } label: { row }
+        case .ipas, .macros: row
+        }
     }
 
     /// Looks for a newer version, and turns into the way to get it.
@@ -117,11 +117,11 @@ struct SettingsView: View {
     private func measure() async {
         sizes[.projects] = await BuildModel.size(of: [ProjectLibrary.root, SelfUpdate.place])
         sizes[.ipas] = await BuildModel.size(of: [BuildHistory.root])
-        sizes[.compiled] = await BuildModel.savedSize()
+        let prepared = await BuildModel.preparedSize()
+        sizes[.sdks] = prepared + (await BuildModel.size(of: Platform.allCases.map { ProjectLibrary.sdkFolder(for: $0) }))
+        sizes[.compiled] = await BuildModel.compiledSize()
         sizes[.macros] = await BuildModel.size(of: MacroKit.place.map { [$0] } ?? [])
     }
-
-    private static func text(_ size: Int) -> String { size == 0 ? "None" : ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file) }
 }
 
 /// Answers to common questions.

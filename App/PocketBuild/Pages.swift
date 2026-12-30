@@ -248,14 +248,15 @@ struct AppRow: View {
     var body: some View {
         HStack(spacing: 14) {
             AppIcon(image: image, size: 44)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 1) {
-                    if let platform {
-                        Image(systemName: platform == .appleTV ? "appletv" : "iphone").font(.title3).foregroundStyle(.secondary).accessibilityLabel(platform.name)
-                    }
-                    Text(title).lineLimit(1)
+            // The logo is next to the name, and the text starts where the name does.
+            HStack(alignment: .firstTextBaseline, spacing: 1) {
+                if let platform {
+                    Image(systemName: platform == .appleTV ? "appletv" : "iphone").font(.title3).foregroundStyle(.secondary).accessibilityLabel(platform.name)
                 }
-                Text(text).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).lineLimit(1)
+                    Text(text).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
             }
         }
         // Lines go all the way, not only under the text.
@@ -284,10 +285,10 @@ struct ExternalLink: View {
 
     var body: some View {
         Link(destination: address) {
-            HStack {
+            HStack(spacing: 4) {
                 Text(title)
+                Image(systemName: "arrow.up.right").font(.footnote).foregroundStyle(.secondary)
                 Spacer()
-                Image(systemName: "arrow.up.right").foregroundStyle(.secondary)
             }
         }
     }
@@ -335,6 +336,11 @@ struct StepRow: View {
             }
         }
     }
+}
+
+extension String {
+    /// A version with a v in front, such as "v1.2". Without a version it stays empty.
+    var withV: String { isEmpty || lowercased().hasPrefix("v") ? self : "v" + self }
 }
 
 extension Date {

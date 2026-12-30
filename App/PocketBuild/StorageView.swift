@@ -1,0 +1,155 @@
+import ProjectBuilder
+import ProjectImporter
+import SwiftUI
+
+/// Something that takes up space.
+private struct StorageRow: View {
+    let title: String
+    var text = ""
+    let size: Int
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                if !text.isEmpty { Text(text).font(.caption).foregroundStyle(.secondary) }
+            }
+            Spacer()
+            Text(size.fileSize).foregroundStyle(.secondary)
+        }
+    }
+}
+
+extension Int {
+    /// Such as "12 MB".
+    var fileSize: String { self == 0 ? "None" : ByteCountFormatter.string(fromByteCount: Int64(self), countStyle: .file) }
+}
+
+/// What each project takes up.
+struct ProjectStorageView: View {
+    @EnvironmentObject private var library: ProjectLibrary
+    private struct Item: Identifiable {
+        let id: String, title: String
+        let code: Int, packages: Int
+    }
+    @State private var items: [Item]?
+
+    var body: some View {
+        List {
+            if let items, !items.isEmpty {
+                Section {
+                    ForEach(items) { item in
+                        StorageRow(title: item.title, text: item.packages == 0 ? "" : "Code \(item.code.fileSize) · Packages \(item.packages.fileSize)", size: item.code + item.packages)
+                    }
+                } footer: { Text("Packages are downloaded code that a project uses. To free this space, delete the project under Projects.") }
+            }
+        }
+        .overlay {
+            if let items { if items.isEmpty { ContentUnavailableView("No Projects", systemImage: "hammer", description: nil) } } else { ProgressView() }
+        }
+        .navigationTitle("Project Files")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await load() }
+    }
+
+    private func load() async {
+        var found: [Item] = []
+        for (folder, id, title) in library.projects.map({ ($0.folder, $0.id, $0.title) }) + [(SelfUpdate.place, "/update", "PocketBuild's own update")] {
+            let all = await BuildModel.size(of: [folder]), packages = await BuildModel.size(of: [folder.appendingPathComponent(PackageDownloader.folderName)])
+            if all > 0 { found.append(Item(id: id, title: title, code: all - packages, packages: packages)) }
+        }
+        items = found.sorted { $0.code + $0.packages > $1.code + $1.packages }
+    }
+}
+
+/// Apple's SDKs, and what the compiler made of them.
+struct SDKStorageView: View {
+    @EnvironmentObject private var library: ProjectLibrary
+    @State private var sizes: [Platform: Int] = [:]
+    @State private var prepared: [(name: String, size: Int)]?
+    @State private var asksToClear = false
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(Platform.allCases, id: \.self) { platform in
+                    StorageRow(title: "\(platform.name) SDK", text: library.sdkVersions[platform].map { "\(platform.system) \($0)" } ?? "Not added", size: sizes[platform] ?? 0)
+                }
+            } header: { Text("Apple's SDKs") } footer: { Text("To delete or replace one, go back to Settings.") }
+            if let prepared, !prepared.isEmpty {
+                Section {
+                    ForEach(prepared, id: \.name) { StorageRow(title: $0.name, size: $0.size) }
+                } header: { Text("Prepared for building") } footer: { Text("The compiler makes these from the SDKs, for each oldest version that your apps support. They save up to a minute per build.") }
+                Section { Button("Clear Prepared Parts", role: .destructive) { asksToClear = true }.disabled(BuildModel.isBusy) }
+            }
+        }
+        .navigationTitle("SDKs")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await load() }
+        .alert("Clear prepared parts?", isPresented: $asksToClear) {
+            Button("Clear", role: .destructive) {
+                BuildModel.clearPrepared()
+                Task { await load() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("Your SDKs stay. PocketBuild makes these parts again when it needs them, so the next new build takes longer once.") }
+    }
+
+    private func load() async {
+        for platform in Platform.allCases { sizes[platform] = await BuildModel.size(of: [ProjectLibrary.sdkFolder(for: platform)]) }
+        prepared = await BuildModel.preparedParts()
+    }
+}
+
+/// What was compiled earlier, by project.
+struct CompiledStorageView: View {
+    @State private var parts: [BuildCache.Part]?
+    @State private var asksToClear = false
+    @ObservedObject private var icons = ProjectIcons.shared
+
+    var body: some View {
+        List {
+            if let parts, !parts.isEmpty {
+                ForEach(projects, id: \.self) { project in
+                    let own = parts.filter { $0.project == project }
+                    Section {
+                        ForEach(own) { part in
+                            StorageRow(title: part.name.isEmpty ? "Other parts" : part.name, text: part.platform, size: part.size)
+                                .swipeActions {
+                                    Button("Delete", role: .destructive) {
+                                        BuildModel.deleteCompiled(part)
+                                        Task { await load() }
+                                    }
+                                    .disabled(BuildModel.isBusy)
+                                }
+                        }
+                    } header: { Text("\(project.isEmpty ? "From earlier versions" : icons.titles[project] ?? project) · \(own.reduce(0) { $0 + $1.size }.fileSize)") }
+                }
+                Section { Button("Clear Compiled Parts", role: .destructive) { asksToClear = true }.disabled(BuildModel.isBusy) } footer: {
+                    Text("Builds are quick because these are used again. PocketBuild keeps up to \((BuildCache.standardLimit).fileSize) and removes the ones that weren't used for the longest time.")
+                }
+            }
+        }
+        .overlay {
+            if let parts { if parts.isEmpty { ContentUnavailableView("No Compiled Parts", systemImage: "square.stack.3d.up", description: Text("They show up here after a build.")) } } else { ProgressView() }
+        }
+        .navigationTitle("Compiled Parts")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await load() }
+        .alert("Clear compiled parts?", isPresented: $asksToClear) {
+            Button("Clear", role: .destructive) {
+                BuildModel.clearCompiled()
+                Task { await load() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("Your projects, SDKs and IPAs stay. PocketBuild makes these parts again when it needs them, so the next build of each project takes longer once.") }
+    }
+
+    /// The largest first, and the ones without a name last.
+    private var projects: [String] {
+        let sizes = Dictionary(grouping: parts ?? [], by: \.project).mapValues { $0.reduce(0) { $0 + $1.size } }
+        return sizes.keys.sorted { $0.isEmpty == $1.isEmpty ? (sizes[$0] ?? 0, $1) > (sizes[$1] ?? 0, $0) : $1.isEmpty }
+    }
+
+    private func load() async { parts = await BuildModel.compiledParts() }
+}
