@@ -5,7 +5,9 @@ import SwiftUI
 @MainActor
 final class Navigator: ObservableObject {
     enum Page { case projects, ipas, settings }
-    @Published var page = Page.projects
+    @Published var page = Page.projects { didSet { isSelecting = false } }
+    /// Whether the open page is for choosing several things at once. That ends when someone goes to another page.
+    @Published var isSelecting = false
     /// The project that's open, if there is one.
     @Published var path: [SavedProject] = []
 
@@ -46,10 +48,13 @@ struct PageHeader<Buttons: View>: View {
 
 /// Buttons in one glass capsule, like in the Files app.
 struct HeaderButtons<Content: View>: View {
+    /// Words need less room than icons.
+    var isText = false
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        let row = HStack(spacing: 20) { content() }.font(.title3).tint(.primary).padding(.horizontal, 16).frame(height: 44)
+        let row = HStack(spacing: isText ? 16 : 20) { content() }.font(isText ? .subheadline : .title3).lineLimit(1).tint(.primary)
+            .padding(.horizontal, isText ? 14 : 16).frame(height: isText ? 34 : 44)
         if #available(iOS 26.0, *) {
             row.glassEffect(.regular.interactive(), in: Capsule())
         } else {
@@ -104,7 +109,14 @@ struct AppIcon: View {
 struct BigButtonLabel: View {
     let title: String, icon: String
 
-    var body: some View { Label(title, systemImage: icon).bold().frame(maxWidth: .infinity).padding(.vertical, 4) }
+    // A label would line up with the ones in other rows instead of being in the middle.
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon)
+            Text(title)
+        }
+        .bold().frame(maxWidth: .infinity).padding(.vertical, 4)
+    }
 }
 
 extension View {
@@ -112,6 +124,61 @@ extension View {
     func bigButton() -> some View {
         buttonStyle(.borderedProminent).controlSize(.large).buttonBorderShape(.capsule)
             .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+    }
+}
+
+/// An app in a list.
+struct AppRow: View {
+    let image: UIImage?
+    let title: String, text: String
+    /// What it's for, if that isn't clear from the rest.
+    var platform: Platform?
+
+    var body: some View {
+        HStack(spacing: 14) {
+            AppIcon(image: image, size: 44)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(title).lineLimit(1)
+                    if let platform {
+                        Image(systemName: platform == .appleTV ? "appletv" : "iphone").font(.caption).foregroundStyle(.secondary).accessibilityLabel(platform.name)
+                    }
+                }
+                Text(text).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        // Lines go all the way, not only under the text.
+        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+    }
+}
+
+/// Stops something that takes a while.
+struct CancelSection: View {
+    let title: String
+    let isCancelling: Bool
+    let onCancel: () -> Void
+
+    var body: some View {
+        Section {
+            Button(role: .destructive) { onCancel() } label: { BigButtonLabel(title: isCancelling ? "Stopping…" : title, icon: "xmark") }
+                .buttonStyle(.bordered).controlSize(.large).buttonBorderShape(.capsule).tint(.red).disabled(isCancelling)
+                .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+        } footer: { if isCancelling { Text("It finishes the part it's working on first.") } }
+    }
+}
+
+/// A link that leaves the app.
+struct ExternalLink: View {
+    let title: String, address: URL
+
+    var body: some View {
+        Link(destination: address) {
+            HStack {
+                Text(title)
+                Spacer()
+                Image(systemName: "arrow.up.right").foregroundStyle(.secondary)
+            }
+        }
     }
 }
 
@@ -176,11 +243,17 @@ extension Double {
     }
 }
 
-/// The icons of the projects. Finding one means reading the project, so each is kept.
+extension SavedProject {
+    /// Its name as the person who made it writes it.
+    @MainActor var title: String { ProjectIcons.shared.titles[name] ?? name }
+}
+
+/// The icons and names of the projects. Finding those means reading the project, so each is kept.
 @MainActor
 final class ProjectIcons: ObservableObject {
     static let shared = ProjectIcons()
     @Published private(set) var images: [String: UIImage] = [:]
+    @Published private(set) var titles = UserDefaults.standard.dictionary(forKey: "Project titles") as? [String: String] ?? [:]
     private var known: Set<String> = []
     private var isLooking = false
 
@@ -194,6 +267,9 @@ final class ProjectIcons: ObservableObject {
         for project in projects where !known.contains(project.name) {
             // A build needs all the memory it can get.
             guard !BuildModel.isBusy else { return }
+            if titles[project.name] == nil, let found = await Task.detached(priority: .utility, operation: { ProjectImporter.findProjects(in: project.folder).first }).value {
+                setTitle(from: found, for: project.name)
+            }
             let file = Self.file(project.name)
             let data = await Task.detached(priority: .utility) { () -> Data? in
                 // An empty file means that there's none.
@@ -209,6 +285,15 @@ final class ProjectIcons: ObservableObject {
         }
     }
 
+    /// GitHub names are often in small letters, so this uses the Xcode project's name if it's the same apart from that.
+    func setTitle(from file: URL, for name: String) {
+        func plain(_ text: String) -> String { text.lowercased().filter { $0.isLetter || $0.isNumber } }
+        let own = file.deletingPathExtension().lastPathComponent, title = plain(own) == plain(name) ? own : name
+        guard titles[name] != title else { return }
+        titles[name] = title
+        UserDefaults.standard.set(titles, forKey: "Project titles")
+    }
+
     func set(_ data: Data?, for name: String) {
         known.insert(name)
         images[name] = data.flatMap { UIImage(data: $0) }
@@ -219,6 +304,8 @@ final class ProjectIcons: ObservableObject {
     func forget(_ name: String) {
         known.remove(name)
         images[name] = nil
+        titles[name] = nil
+        UserDefaults.standard.set(titles, forKey: "Project titles")
         try? FileManager.default.removeItem(at: Self.file(name))
     }
 }

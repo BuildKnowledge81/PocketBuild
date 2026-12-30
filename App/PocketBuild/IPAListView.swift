@@ -20,26 +20,26 @@ final class IPALibrary: ObservableObject {
     static let shared = IPALibrary()
     @Published private(set) var ipas: [SavedIPA] = []
     @Published private(set) var isLoaded = false
+    /// The newest build of each project, also if it failed.
+    @Published private(set) var latest: [String: BuildRecord] = [:]
 
     func load() async {
         let found = await Task.detached(priority: .userInitiated) {
-            BuildHistory.names.flatMap { name in
+            let all = BuildHistory.names.map { ($0, BuildHistory(project: $0).records) }
+            let latest = Dictionary(uniqueKeysWithValues: all.compactMap { name, records in records.first.map { (name, $0) } })
+            return (latest, all.flatMap { name, records in
                 let history = BuildHistory(project: name)
-                return history.records.compactMap { record -> (String, BuildRecord, AppSummary, Data?, URL)? in
+                return records.compactMap { record -> (String, BuildRecord, AppSummary, Data?, URL)? in
                     guard let file = history.ipa(of: record) else { return nil }
                     let details = history.app(of: record)
                     let app = details?.app ?? AppSummary(name: file.deletingPathExtension().lastPathComponent, version: record.version, bundleID: "", platform: .iPhone, minimumOS: "")
                     return (name, record, app, details?.icon, file)
                 }
-            }.sorted { $0.1.date > $1.1.date }
+            }.sorted { $0.1.date > $1.1.date })
         }.value
-        ipas = found.map { SavedIPA(project: $0.0, record: $0.1, app: $0.2, icon: $0.3.flatMap { UIImage(data: $0) }, file: $0.4) }
+        latest = found.0
+        ipas = found.1.map { SavedIPA(project: $0.0, record: $0.1, app: $0.2, icon: $0.3.flatMap { UIImage(data: $0) }, file: $0.4) }
         isLoaded = true
-    }
-
-    func pin(_ ipa: SavedIPA, _ isPinned: Bool) throws {
-        defer { Task { await load() } }
-        try BuildHistory(project: ipa.project).pin(ipa.record, isPinned)
     }
 
     /// - Parameter projects: the names of the projects that still exist. Their logs stay in Build History.
@@ -70,7 +70,7 @@ struct IPAListView: View {
     @State private var platform: Platform?
     @State private var search = ""
     @State private var isSearching = false
-    @State private var isSelecting = false
+    @EnvironmentObject private var navigator: Navigator
     @State private var selected: Set<UUID> = []
     @State private var deleting: [SavedIPA] = []
     @State private var asksToDelete = false
@@ -84,11 +84,11 @@ struct IPAListView: View {
                     Section(group.title) { ForEach(group.ipas) { row($0) } }
                 }
             }
-            .environment(\.editMode, .constant(isSelecting ? EditMode.active : EditMode.inactive))
+            .environment(\.editMode, .constant(navigator.isSelecting ? EditMode.active : EditMode.inactive))
             .overlay { empty }
             .safeAreaInset(edge: .top, spacing: 0) { header }
             .safeAreaInset(edge: .bottom) {
-                if isSelecting {
+                if navigator.isSelecting {
                     Button(role: .destructive) { ask(toDelete: shown.filter { selected.contains($0.id) }) } label: {
                         Text(selected.isEmpty ? "Delete" : "Delete \(count(selected.count))").bold().frame(maxWidth: .infinity)
                     }
@@ -113,8 +113,8 @@ struct IPAListView: View {
     private var header: some View {
         VStack(spacing: 0) {
             PageHeader(title: "IPAs", icon: "shippingbox") {
-                if isSelecting {
-                    HeaderButtons {
+                if navigator.isSelecting {
+                    HeaderButtons(isText: true) {
                         Button(selected.count == shown.count ? "None" : "All") { selected = selected.count == shown.count ? [] : Set(shown.map(\.id)) }
                         Button("Done") { setSelecting(false) }.bold()
                     }
@@ -149,10 +149,10 @@ struct IPAListView: View {
     }
 
     @ViewBuilder private func row(_ ipa: SavedIPA) -> some View {
-        if isSelecting { IPARow(ipa: ipa) } else {
+        if navigator.isSelecting { row(for: ipa) } else {
             NavigationLink { IPADetailView(ipa: ipa) } label: {
                 HStack {
-                    IPARow(ipa: ipa)
+                    row(for: ipa)
                     Spacer()
                     // Without a style of its own, tapping anywhere in the row would share.
                     ShareLink(item: ipa.file) { Label("Share IPA", systemImage: "square.and.arrow.up").labelStyle(.iconOnly) }
@@ -162,6 +162,10 @@ struct IPAListView: View {
             .navigationLinkIndicatorVisibility(.hidden)
             .swipeActions { Button("Delete") { ask(toDelete: [ipa]) }.tint(.red) }
         }
+    }
+
+    private func row(for ipa: SavedIPA) -> some View {
+        AppRow(image: ipa.icon, title: ipa.app.name, text: [ipa.app.version, ipa.record.date.short, ipa.size].filter { !$0.isEmpty }.joined(separator: " · "), platform: ipa.app.platform)
     }
 
     private var shown: [SavedIPA] {
@@ -182,25 +186,7 @@ struct IPAListView: View {
     private func ask(toDelete chosen: [SavedIPA]) { (deleting, asksToDelete) = (chosen, true) }
 
     private func setSelecting(_ value: Bool) {
-        withAnimation { (selected, isSelecting) = ([], value) }
-    }
-}
-
-private struct IPARow: View {
-    let ipa: SavedIPA
-
-    var body: some View {
-        HStack(spacing: 14) {
-            AppIcon(image: ipa.icon, size: 44)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 5) {
-                    Text(ipa.app.name).lineLimit(1)
-                    if ipa.record.isPinned { Image(systemName: "pin.fill").font(.caption).foregroundStyle(.orange) }
-                }
-                Text([ipa.app.version, ipa.app.platform.name, ipa.record.date.short, ipa.size].filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-        }
+        withAnimation { (selected, navigator.isSelecting) = ([], value) }
     }
 }
 
@@ -229,17 +215,11 @@ struct IPADetailView: View {
             }
             Section {
                 if let project = library.projects.first(where: { $0.name == ipa.project }) {
-                    Button { navigator.open(project) } label: { LabeledContent("Open Project", value: project.name) }
+                    Button { navigator.open(project) } label: { LabeledContent("Open Project", value: project.title) }
                 }
                 NavigationLink("Build Log") { LogView(name: ipa.project, record: ipa.record) }
-                Button(ipa.record.isPinned ? "Unpin" : "Pin") {
-                    do {
-                        try IPALibrary.shared.pin(ipa, !ipa.record.isPinned)
-                        if let new = BuildHistory(project: ipa.project).records.first(where: { $0.id == ipa.id }) { ipa.record = new }
-                    } catch { problem = error.localizedDescription }
-                }
                 Button("Delete IPA", role: .destructive) { asksToDelete = true }
-            } footer: { Text("PocketBuild keeps the last \(BuildHistory.ipaLimit) IPAs of each project. Pinned ones stay until you delete them.") }
+            } footer: { Text("PocketBuild keeps the last \(BuildHistory.ipaLimit) IPAs of each project.") }
         }
         .navigationTitle(ipa.app.name)
         .navigationBarTitleDisplayMode(.inline)

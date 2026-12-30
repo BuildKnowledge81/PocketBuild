@@ -859,6 +859,27 @@ final class BuilderTests: XCTestCase {
         XCTAssertNotNil(program.range(of: Data("_NSExtensionMain\0".utf8)))
     }
 
+    func testStopsWhenAsked() throws {
+        guard let engine = ProcessInfo.processInfo.environment["BUILD_ENGINE"] else { throw XCTSkip("The compiler isn't set up") }
+        var builder = ProjectBuilder(engine: try BuildEngine(library: URL(fileURLWithPath: engine)), sdk: miniSDK, swiftResources: folder, moduleCache: folder)
+        let output = folder.appendingPathComponent("App.ipa"), scratch = folder.appendingPathComponent("scratch")
+        for word in ["Compiling", "Linking"] {
+            var log = ""
+            let progress = BuildProgress()
+            builder.progress = progress
+            XCTAssertThrowsError(try builder.build(plan(), importedFolder: folder, scratch: scratch, output: output) { text in
+                log += text
+                if text.hasPrefix(word) { progress.cancel() }
+            })
+            XCTAssertTrue(log.contains(word))
+            XCTAssertFalse(log.contains(word == "Compiling" ? "Linking" : "Packaging"), log)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+        }
+        builder.progress = BuildProgress()
+        try builder.build(plan(), importedFolder: folder, scratch: scratch, output: output) { _ in }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: output.path))
+    }
+
     /// Compares the result with what Apple's kind of assembler makes of the same file.
     func testAssembly() throws {
         guard let engine = ProcessInfo.processInfo.environment["BUILD_ENGINE"] else { throw XCTSkip("The compiler isn't set up") }

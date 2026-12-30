@@ -151,7 +151,11 @@ struct UpdateRow: View {
 
     var body: some View {
         if model.update == .installing {
-            HStack { Text(model.progress.isEmpty ? "Updating…" : model.progress).foregroundStyle(.secondary); Spacer(); ProgressView() }
+            HStack {
+                Text(model.progress.isEmpty ? "Updating…" : model.progress).foregroundStyle(.secondary)
+                Spacer()
+                Button("Cancel") { model.cancel() }.buttonStyle(.borderless).disabled(model.isCancelling)
+            }
         } else if case .available(let commit) = model.update {
             Button {
                 edited = RepositoryImporter.editedFiles(in: model.project.folder)

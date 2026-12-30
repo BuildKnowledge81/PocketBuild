@@ -29,6 +29,10 @@ final class BuildModel: ObservableObject {
     /// Whether that was a build. Downloading packages has no steps and isn't in Build History.
     @Published private(set) var didBuild = false
 
+    /// Whether someone asked to stop it. That can take a moment.
+    @Published private(set) var isCancelling = false
+    private var stop: (() -> Void)?
+
     @Published private(set) var icon: UIImage?
 
     /// All Xcode projects in the folder, with the one that's built first.
@@ -144,6 +148,13 @@ final class BuildModel: ObservableObject {
         }
     }
 
+    /// Stops a build or a download.
+    func cancel() {
+        guard isBuilding, let stop else { return }
+        isCancelling = true
+        stop()
+    }
+
     /// Chooses one of the apps in the project.
     func select(_ number: Int) {
         guard !isBuilding, number != selected else { return }
@@ -178,6 +189,7 @@ final class BuildModel: ObservableObject {
             })
         }.value
         (projectFiles, source) = (result.0, result.1)
+        if let file = result.0.first { ProjectIcons.shared.setTitle(from: file, for: project.name) }
         switch result.2 {
         case .success(let found): (plans, problem) = (found, nil)
         case .failure(let error): (plans, problem) = ([], "\(error)")
@@ -243,23 +255,26 @@ final class BuildModel: ObservableObject {
         (isBuilding, update, updateProblem, progress) = (true, .installing, nil, "")
         let folder = project.folder, token = ProjectKey.saved(for: project.name), source = new
         do {
-            let notes = try await Task.detached(priority: .userInitiated) { [weak self] in
+            let work = Task.detached(priority: .userInitiated) { [weak self] in
                 let place = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
                 defer { try? FileManager.default.removeItem(at: place) }
                 let new = place.appendingPathComponent("Project")
                 let notes = try await RepositoryImporter.download(source, to: new, token: token) { text in Task { @MainActor in self?.progress = text } }
                 guard !ProjectImporter.findProjects(in: new).isEmpty else { throw ImportError("The new version has no Xcode project in it, so the old one was kept") }
+                try Task.checkCancellation()
                 try RepositoryImporter.replace(folder, with: new)
                 return notes
-            }.value
+            }
+            stop = work.cancel
+            let notes = try await work.value
             update = .current
             clear()
             if !notes.isEmpty { updateProblem = notes.joined(separator: "\n") }
         } catch {
             update = .available(commit)
-            updateProblem = (error as? ImportError).map { "\($0)" } ?? error.localizedDescription
+            if !isCancelling { updateProblem = (error as? ImportError).map { "\($0)" } ?? error.localizedDescription }
         }
-        (isBuilding, progress) = (false, "")
+        (isBuilding, progress, isCancelling, stop) = (false, "", false, nil)
         await load()
     }
 
@@ -267,26 +282,30 @@ final class BuildModel: ObservableObject {
     func download() async {
         guard !isBuilding else { return }
         isBuilding = true
-        defer { isBuilding = false }
+        defer { (isBuilding, isCancelling, stop) = (false, false, nil) }
         clear()
         (phase, progress) = (.downloading, "")
         let folder = project.folder, number = selected, token = ProjectKey.saved(for: project.name)
         do {
-            try await Task.detached(priority: .userInitiated) { [weak self] in
+            let work = Task.detached(priority: .userInitiated) { [weak self] in
                 try await PackageDownloader.run(importedFolder: folder, token: token, log: { text in Task { @MainActor in self?.log += text } },
                                                 progress: { text in Task { @MainActor in self?.progress = text } }) {
                     guard let file = ProjectImporter.findProjects(in: folder).first else { throw ImportError("The Xcode project is missing") }
                     let plans = try ProjectImporter.plans(for: file, importedFolder: folder)
                     return plans.indices.contains(number) ? plans[number].downloads : []
                 }
-            }.value
+            }
+            stop = work.cancel
+            try await work.value
             await Task.yield()
             log += "Finished downloading\n"
             phase = .idle
         } catch {
             await Task.yield()
-            log += "\((error as? ImportError).map { "\($0)" } ?? error.localizedDescription)\n"
-            (phase, failure) = (.failed, BuildProblem(log: log))
+            if isCancelling { clear() } else {
+                log += "\((error as? ImportError).map { "\($0)" } ?? error.localizedDescription)\n"
+                (phase, failure) = (.failed, BuildProblem(log: log))
+            }
         }
         await load()
     }
@@ -295,18 +314,19 @@ final class BuildModel: ObservableObject {
         guard !isBuilding else { return }
         if let other = Self.building {
             clear()
-            log = "\(other.project.name) is still being built. Wait until it's finished.\n"
+            log = "\(other.project.title) is still being built. Wait until it's finished.\n"
             (phase, failure) = (.failed, BuildProblem(log: log))
             return
         }
         isBuilding = true
         Self.building = self
-        BackgroundBuild.shared.start("Building \(project.name)")
+        BackgroundBuild.shared.start("Building \(project.title)")
         clear()
         (phase, fraction, didBuild) = (.building, 0, true)
         var savedIcon: Data?
         let start = Date()
         let tracker = BuildProgress()
+        stop = tracker.cancel
         let updates = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
@@ -322,12 +342,14 @@ final class BuildModel: ObservableObject {
             updates.cancel()
             (fraction, seconds) = (ipa == nil ? nil : 1, Date().timeIntervalSince(start))
             (phase, failure) = ipa == nil ? (.failed, BuildProblem(log: log)) : (.finished, nil)
-            isBuilding = false
+            let wasCancelled = isCancelling && ipa == nil
+            (isBuilding, isCancelling, stop) = (false, false, nil)
             Self.building = nil
-            BackgroundBuild.shared.finish(ipa != nil)
-            do {
+            BackgroundBuild.shared.finish(ipa != nil, isCancelled: wasCancelled)
+            // What was compiled is used again next time, but there's nothing to look back at.
+            if wasCancelled { clear() } else { do {
                 try BuildHistory.save(project: project.name, date: start, version: currentVersion ?? plan?.settings["MARKETING_VERSION"] ?? "", log: log, ipa: ipa, icon: savedIcon)
-            } catch { log += "This build couldn't be saved in Build History: \(error.localizedDescription)\n" }
+            } catch { log += "This build couldn't be saved in Build History: \(error.localizedDescription)\n" } }
             refresh()
             try? FileManager.default.removeItem(at: unfinishedLog)
             Task { await IPALibrary.shared.load() }

@@ -15,7 +15,7 @@ struct ProjectListView: View {
     @State private var search = ""
     @State private var isSearching = false
     @AppStorage("welcomed") private var isWelcomed = false
-    @State private var isSelecting = false
+    @ObservedObject private var ipas = IPALibrary.shared
     @State private var selected: Set<String> = []
     @State private var asksToDelete = false
     @State private var deleting: [SavedProject] = []
@@ -23,11 +23,11 @@ struct ProjectListView: View {
     var body: some View {
         NavigationStack(path: $navigator.path) {
             list
-                .environment(\.editMode, .constant(isSelecting ? EditMode.active : EditMode.inactive))
+                .environment(\.editMode, .constant(navigator.isSelecting ? EditMode.active : EditMode.inactive))
                 .overlay { status }
                 .safeAreaInset(edge: .top, spacing: 0) { header }
                 .safeAreaInset(edge: .bottom) {
-                    if isSelecting {
+                    if navigator.isSelecting {
                         Button(role: .destructive) { ask(toDelete: library.projects.filter { selected.contains($0.id) }) } label: {
                             Text(selected.isEmpty ? "Delete" : "Delete \(selection)").bold().frame(maxWidth: .infinity)
                         }
@@ -38,7 +38,7 @@ struct ProjectListView: View {
                 .navigationTitle("Projects")
                 .toolbar(.hidden, for: .navigationBar)
                 .navigationDestination(for: SavedProject.self) { ProjectView(project: $0) }
-                .alert("Delete \(deleting.count == 1 ? deleting[0].name : "\(deleting.count) projects")?", isPresented: $asksToDelete) {
+                .alert("Delete \(deleting.count == 1 ? deleting[0].title : "\(deleting.count) projects")?", isPresented: $asksToDelete) {
                     if hasBuilds {
                         Button("Delete Everything", role: .destructive) { deleteChosen(keepingBuilds: false) }
                         Button("Keep IPAs") { deleteChosen(keepingBuilds: true) }
@@ -66,6 +66,7 @@ struct ProjectListView: View {
                     }
                 }
                 .task(id: library.projects) { await icons.look(for: library.projects) }
+                .onAppear { Task { await ipas.load() } }
                 .task { await ProjectKey.moveShared(to: library.projects) }
                 // A zip shared to PocketBuild from another app.
                 .onOpenURL { url in
@@ -81,19 +82,18 @@ struct ProjectListView: View {
 
     private var list: some View {
         List(selection: $selected) {
-            ForEach(shown) { project in
-                NavigationLink(value: project) {
-                    HStack(spacing: 14) {
-                        AppIcon(image: icons.images[project.name], size: 36)
-                        Text(project.name)
+            if !shown.isEmpty {
+                Section("Your Projects") {
+                    ForEach(shown) { project in
+                        NavigationLink(value: project) { AppRow(image: icons.images[project.name], title: project.title, text: lastBuild(of: project)) }
+                            // With onDelete, selecting would show red delete buttons before the check marks.
+                            .swipeActions {
+                                if !navigator.isSelecting { Button("Delete") { ask(toDelete: [project]) }.tint(.red) }
+                            }
                     }
                 }
-                    // With onDelete, selecting would show red delete buttons before the check marks.
-                    .swipeActions {
-                        if !isSelecting { Button("Delete") { ask(toDelete: [project]) }.tint(.red) }
-                    }
             }
-            if !library.waitingZips.isEmpty && !isSelecting {
+            if !library.waitingZips.isEmpty && !navigator.isSelecting {
                 Section("Ready to import") {
                     ForEach(library.waitingZips, id: \.self) { zip in
                         Button { add([zip]) } label: { Label(zip.lastPathComponent, systemImage: "doc.zipper") }
@@ -108,13 +108,18 @@ struct ProjectListView: View {
         }
     }
 
-    private var shown: [SavedProject] { library.projects.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) } }
+    private func lastBuild(of project: SavedProject) -> String {
+        guard let record = ipas.latest[project.name] else { return "Not built yet" }
+        return [record.worked ? record.version : "Failed", record.date.short].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private var shown: [SavedProject] { library.projects.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) } }
 
     private var header: some View {
         VStack(spacing: 0) {
             PageHeader(title: "Projects", icon: "hammer") {
-                HeaderButtons {
-                    if isSelecting {
+                HeaderButtons(isText: navigator.isSelecting) {
+                    if navigator.isSelecting {
                         Button(selected.count == shown.count ? "None" : "All") { selected = selected.count == shown.count ? [] : Set(shown.map(\.id)) }
                         Button("Done") { setSelecting(false) }.bold()
                     } else {
@@ -177,7 +182,7 @@ struct ProjectListView: View {
     private func setSelecting(_ value: Bool) {
         withAnimation {
             selected = []
-            isSelecting = value
+            navigator.isSelecting = value
         }
     }
 
@@ -190,7 +195,7 @@ struct ProjectListView: View {
 
     private func deleteChosen(keepingBuilds: Bool) {
         attempt { try library.delete(deleting, keepingBuilds: keepingBuilds) }
-        if isSelecting { setSelecting(false) }
+        if navigator.isSelecting { setSelecting(false) }
     }
 
     /// Such as "1 project" or "3 projects".

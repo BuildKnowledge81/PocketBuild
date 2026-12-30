@@ -15,7 +15,7 @@ struct ProjectView: View {
 
     var body: some View {
         List {
-            Section { AppHero(image: model.icon, title: model.project.name, text: summary, fraction: model.phase == .building || model.phase == .finished ? model.fraction : nil) }
+            Section { AppHero(image: model.icon, title: model.project.title, text: summary, fraction: model.phase == .building || model.phase == .finished ? model.fraction : nil) }
             if let problem = deleteProblem ?? model.problem {
                 Section { Label(problem, systemImage: "xmark.octagon").foregroundStyle(.red) }
             }
@@ -24,6 +24,9 @@ struct ProjectView: View {
             if let plan = model.plan {
                 if model.phase == .finished { shareButton } else if !model.isBuilding { buildButton(plan) }
                 if model.phase != .idle { StepsSection(model: model, plan: plan) }
+            }
+            if model.phase == .building || model.phase == .downloading {
+                CancelSection(title: model.phase == .building ? "Cancel Build" : "Cancel Download", isCancelling: model.isCancelling) { model.cancel() }
             }
             LogSection(model: model, showsLog: $showsLog)
             if model.phase == .finished {
@@ -43,7 +46,7 @@ struct ProjectView: View {
                     .toolbar { Button("Done") { showsKey = false } }
             }
         }
-        .alert("Delete \(model.project.name)?", isPresented: $asksToDelete) {
+        .alert("Delete \(model.project.title)?", isPresented: $asksToDelete) {
             if model.lastBuild != nil {
                 Button("Delete Everything", role: .destructive) { delete(keepingBuilds: false) }
                 Button("Keep IPAs") { delete(keepingBuilds: true) }
@@ -69,7 +72,8 @@ struct ProjectView: View {
         case .failed: return "It stopped before it was finished"
         case .idle:
             let version = model.plan?.settings["MARKETING_VERSION"] ?? ""
-            return [version.contains("$") ? "" : version, model.plan?.platform.name ?? "", model.lastBuild.map { "Last build: " + $0.date.short } ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+            let app = [version.contains("$") ? "" : version, model.plan?.platform.name ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+            return [app, model.lastBuild.map { "Last build: " + $0.date.short } ?? "Not built yet"].filter { !$0.isEmpty }.joined(separator: "\n")
         }
     }
 
@@ -139,7 +143,7 @@ struct ProjectView: View {
                 if let problem = model.updateProblem { Text(problem).font(.callout).foregroundStyle(.red) }
                 NavigationLink { GitHubView(model: model) } label: { LabeledContent("GitHub", value: model.update == .current ? "Up to date" : "") }
             }
-            NavigationLink { BuildHistoryView(name: model.project.name) } label: { LabeledContent("Build History", value: model.lastBuild?.date.short ?? "None") }
+            NavigationLink { BuildHistoryView(name: model.project.name) } label: { LabeledContent("Build History", value: model.lastBuild.map { $0.version.isEmpty ? $0.date.short : $0.version } ?? "None") }
             NavigationLink { FolderView(folder: model.project.folder) } label: { Text("Files") }
             if let plan = model.plan { NavigationLink { AppDetailsView(plan: plan) } label: { Text("App Details") } }
         }

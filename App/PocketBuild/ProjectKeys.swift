@@ -110,7 +110,7 @@ struct KeyInstructions: View {
     var body: some View {
         Section {
             Text("1. Open GitHub's token page below.\n2. Under Repository access, choose Only select repositories and pick the project.\n3. Under Permissions, give Contents read-only access.\n4. Generate the token, copy it and paste it here.")
-            Link("Open GitHub", destination: URL(string: "https://github.com/settings/personal-access-tokens/new")!)
+            ExternalLink(title: "Open GitHub", address: URL(string: "https://github.com/settings/personal-access-tokens/new")!)
         } header: { Text("How to get a key") } footer: {
             Text("For someone else's project, ask them to do this and to send you the key privately. They can cancel it at any time.")
         }

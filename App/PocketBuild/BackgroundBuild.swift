@@ -70,12 +70,12 @@ final class BackgroundBuild: ObservableObject {
         report()
     }
 
-    func finish(_ worked: Bool) {
+    func finish(_ worked: Bool, isCancelled: Bool = false) {
         isBuilding = false
         if #available(iOS 26.0, *) {
             if let task = task as? BGContinuedProcessingTask {
                 if worked { task.progress.completedUnitCount = task.progress.totalUnitCount }
-                task.updateTitle(title, subtitle: worked ? "Finished" : "Stopped with an error")
+                task.updateTitle(title, subtitle: worked ? "Finished" : isCancelled ? "Cancelled" : "Stopped with an error")
                 task.setTaskCompleted(success: worked)
             } else {
                 BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.identifier)

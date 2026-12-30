@@ -134,6 +134,7 @@ public struct ProjectBuilder {
         }
         func make(_ name: String, _ work: () throws -> Void) throws {
             guard made[name] == nil else { return }
+            try progress.checkCancellation()
             let before = products.objects.count
             try work()
             made[name] = Array(products.objects[before...])
@@ -200,12 +201,14 @@ public struct ProjectBuilder {
                 extensions[part.target] = program
                 embedded += own.embedded.filter { !embedded.contains($0) }
             } catch {
+                try progress.checkCancellation()
                 log("\(error)\n")
                 leftOut.append(part.target)
             }
         }
 
         embedded = try completed(embedded, for: [program] + extensions.sorted { $0.key < $1.key }.map(\.value), log: log)
+        try progress.checkCancellation()
         log("Packaging\n")
         if ownCompiler != nil, OwnCompiler.isNeeded(by: plan) { log("Copying this PocketBuild's compiler into the new version\n") }
         let skipped = try Self.timed(log) {
@@ -236,6 +239,7 @@ public struct ProjectBuilder {
     /// Joins everything that was compiled for the app or an extension into a program.
     private func link(_ plan: BuildPlan, _ products: Products, minimumOS: String, importedFolder: URL, to program: URL, log: (String) -> Void,
                       tidy: @escaping (String) -> Void) throws {
+        try progress.checkCancellation()
         log("Linking\n")
         final class Text: @unchecked Sendable { var text = "" }
         var arguments = [

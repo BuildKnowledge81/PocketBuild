@@ -61,7 +61,7 @@ struct SettingsView: View {
                         Text(SelfUpdate.current).foregroundStyle(.secondary)
                     }
                     if let problem = update.problem, !update.isWorking { Text(problem).font(.callout).foregroundStyle(.red) }
-                    Link("PocketBuild on GitHub", destination: SelfUpdate.page)
+                    ExternalLink(title: "PocketBuild on GitHub", address: SelfUpdate.page)
                 }
             }
             .safeAreaInset(edge: .top, spacing: 0) { PageHeader(title: "Settings", icon: "gearshape") {} }
@@ -165,7 +165,7 @@ struct HelpView: View {
         ]),
         ("Installing", [
             Answer(question: "Why can't I just install the IPA?", text: "iOS only installs signed apps. Send the IPA to a signing app or service first."),
-            Answer(question: "Where are my IPAs?", text: "Under IPAs, at the bottom of the screen. PocketBuild keeps the last 3 of each project, and you can pin one to keep it. The logs are in each project's Build History. The newest IPA is also in the Files app, under On My iPhone → PocketBuild. Deleting PocketBuild deletes them all, so copy the ones you want to keep."),
+            Answer(question: "Where are my IPAs?", text: "Under IPAs, at the bottom of the screen. PocketBuild keeps the last 3 of each project. To keep one longer, share it to the Files app. The logs are in each project's Build History. The newest IPA is also in the Files app, under On My iPhone → PocketBuild. Deleting PocketBuild deletes them all, so copy the ones you want to keep."),
             Answer(question: "Why does the app close when I open it?", text: "Sign it again and check that the signing service supports what it uses. If that doesn't help, use Build Everything Again."),
             Answer(question: "Why don't notifications, iCloud or sharing between apps work?", text: "Those depend on the certificate the app is signed with. Many signing services don't include them."),
             Answer(question: "Can I put an app in the App Store?", text: "Not with an IPA from PocketBuild. Apple only accepts apps built with Xcode."),

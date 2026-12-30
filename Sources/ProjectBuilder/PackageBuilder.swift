@@ -217,6 +217,7 @@ extension ProjectBuilder {
     /// - Returns: whether it worked, and a fingerprint of the code and everything it uses.
     func compileSwift(_ arguments: [String], sources: [String], context: [String], outputs: [String], object: String, willCompile: () -> Void = {},
                       log: @escaping (String) -> Void) -> (worked: Bool, key: String) {
+        guard !progress.isCancelled else { return (false, "") }
         guard let memory else { return (engine.swift(arguments, log: log), "") }
         return progress.run(BuildProgress.swift(sources)) {
             memory.run(arguments, sources: sources, context: context, outputs: [object, Self.intentValues(object: object)] + outputs, object: object,
@@ -228,7 +229,8 @@ extension ProjectBuilder {
     /// - Parameter context: fingerprints of the files that it can include.
     func compile(_ file: URL, minimumOS: String, object: String, arc: Bool, extra: [String], context: [String] = [], willCompile: () -> Void = {},
                  log: @escaping (String) -> Void) -> Bool {
-        progress.run(BuildProgress.clang(file.path)) {
+        guard !progress.isCancelled else { return false }
+        return progress.run(BuildProgress.clang(file.path)) {
             compileOrReuse(file, minimumOS: minimumOS, object: object, arc: arc, extra: extra, context: context, willCompile: willCompile, log: log)
         }
     }

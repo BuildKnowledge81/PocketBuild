@@ -17,6 +17,8 @@ final class SelfUpdate: ObservableObject {
     @Published private(set) var problem: String?
     @Published private(set) var model: BuildModel?
     private var commit = ""
+    private var download: Task<Void, Error>?
+    private var isCancelled = false
 
     static let current = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
     static let page = URL(string: location)!
@@ -48,10 +50,10 @@ final class SelfUpdate: ObservableObject {
     func start() async {
         guard state == .available, !isWorking else { return }
         guard !BuildModel.isBusy else { (stage, problem) = (.failed, "Another project is being built. Wait until it's finished, and try again."); return }
-        (stage, problem, progress, model) = (.downloading, nil, "", nil)
+        (stage, problem, progress, model, isCancelled) = (.downloading, nil, "", nil, false)
         do {
             let folder = Self.folder, source = ProjectSource(location: Self.location, branch: Self.branch, commit: commit)
-            try await Task.detached(priority: .userInitiated) { [weak self] in
+            let work = Task.detached(priority: .userInitiated) { [weak self] in
                 let files = FileManager.default
                 try files.createDirectory(at: Self.place, withIntermediateDirectories: true)
                 // It can be downloaded again.
@@ -63,15 +65,26 @@ final class SelfUpdate: ObservableObject {
                 defer { try? files.removeItem(at: temporary) }
                 let new = temporary.appendingPathComponent("Project")
                 _ = try await RepositoryImporter.download(source, to: new, token: nil) { text in Task { @MainActor in self?.progress = text } }
+                try Task.checkCancellation()
                 if files.fileExists(atPath: folder.path) { try RepositoryImporter.replace(folder, with: new) } else { try files.moveItem(at: new, to: folder) }
-            }.value
+            }
+            download = work
+            try await work.value
             let model = BuildModel.model(for: SavedProject(folder: folder))
             (self.model, stage) = (model, .building)
             await model.build()
-            stage = model.ipa == nil ? .failed : .ready
+            stage = model.ipa != nil ? .ready : isCancelled ? .waiting : .failed
+        } catch where isCancelled {
+            stage = .waiting
         } catch {
             (stage, problem) = (.failed, Self.describe(error))
         }
+    }
+
+    func cancel() {
+        isCancelled = true
+        download?.cancel()
+        model?.cancel()
     }
 
     private static func describe(_ error: Error) -> String { (error as? ImportError).map { "\($0)" } ?? error.localizedDescription }
@@ -94,6 +107,7 @@ struct UpdateView: View {
                             StepRow(title: "Build it on this iPhone", state: .waiting)
                             StepRow(title: "Share it to your signing app", state: .waiting)
                         }
+                        if update.stage == .downloading { CancelSection(title: "Cancel Update", isCancelling: false) { update.cancel() } }
                         if update.stage == .failed {
                             Section { Button { Task { await update.start() } } label: { BigButtonLabel(title: "Try Again", icon: "arrow.clockwise") }.bigButton() }
                         }
@@ -105,6 +119,8 @@ struct UpdateView: View {
             .toolbar { Button(update.isWorking ? "Hide" : "Done") { dismiss() } }
         }
         .task { if update.stage == .waiting { await update.start() } }
+        // Only after cancelling, because it starts by itself.
+        .onChange(of: update.stage) { _, stage in if stage == .waiting { dismiss() } }
     }
 }
 
@@ -128,6 +144,7 @@ private struct UpdateSteps: View {
                         state: update.stage == .ready ? .done : update.stage == .failed ? .failed : .working)
                 StepRow(title: "Share it to your signing app", text: update.stage == .ready ? "Then install it over this one" : "", state: .waiting)
             } footer: { if update.stage == .building { BackgroundNote() } }
+            if update.stage == .building { CancelSection(title: "Cancel Update", isCancelling: model.isCancelling) { update.cancel() } }
             if let ipa = model.ipa, update.stage == .ready {
                 Section {
                     ShareLink(item: ipa) { BigButtonLabel(title: "Share Update", icon: "square.and.arrow.up") }.bigButton()

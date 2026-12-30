@@ -375,13 +375,36 @@ public struct PackageDownloader {
     /// Downloads a file while reporting how far it is.
     private func receive(_ url: URL, as file: URL, name: String) async throws -> URLResponse? {
         progress("\(name): connecting")
-        return try await withCheckedThrowingContinuation { continuation in
-            let receiver = Receiver(file: file, continuation: continuation) { [progress] received, expected in
-                progress("\(name): " + Self.describe(received: received, expected: expected))
+        let running = Running()
+        let response = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let receiver = Receiver(file: file, continuation: continuation) { [progress] received, expected in
+                    progress("\(name): " + Self.describe(received: received, expected: expected))
+                }
+                let session = URLSession(configuration: .default, delegate: receiver, delegateQueue: nil)
+                let task = session.downloadTask(with: Self.request(url, token: token))
+                task.resume()
+                running.set(task)
+                session.finishTasksAndInvalidate()
             }
-            let session = URLSession(configuration: .default, delegate: receiver, delegateQueue: nil)
-            session.downloadTask(with: Self.request(url, token: token)).resume()
-            session.finishTasksAndInvalidate()
+        } onCancel: { running.cancel() }
+        try Task.checkCancellation()
+        return response
+    }
+
+    /// A download that can be stopped, also if that's asked before it has started.
+    private final class Running: @unchecked Sendable {
+        private let lock = NSLock()
+        private var task: URLSessionTask?, isCancelled = false
+
+        func set(_ new: URLSessionTask) {
+            let stops = lock.withLock { task = new; return isCancelled }
+            if stops { new.cancel() }
+        }
+
+        func cancel() {
+            let task = lock.withLock { isCancelled = true; return self.task }
+            task?.cancel()
         }
     }
 

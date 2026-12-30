@@ -20,7 +20,8 @@ extension ProjectBuilder {
         let store = macroFolder ?? scratch.appendingPathComponent("Macros")
         defer { Self.trimMacros(in: store, keeping: macros.count) }
         return try macros.enumerated().map { number, macro in
-            try progress.run(Self.seconds(for: macro, url: url)) {
+            try progress.checkCancellation()
+            return try progress.run(Self.seconds(for: macro, url: url)) {
                 let place = store.appendingPathComponent(try Self.fingerprint(of: macro, kit: kit, url: url))
                 let library = place.appendingPathComponent("lib\(macro.name).\(Self.libraryType)")
                 if FileManager.default.fileExists(atPath: library.path) {

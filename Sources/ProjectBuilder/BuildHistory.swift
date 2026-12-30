@@ -12,7 +12,7 @@ public struct BuildRecord: Codable, Identifiable, Hashable, Sendable {
     /// The name of the IPA. Nothing if the build failed, or if the IPA was removed to save space.
     public fileprivate(set) var ipa: String?
     public fileprivate(set) var size: Int
-    /// Pinned builds are only removed by hand.
+    /// Before 0.21.1, a build could be pinned. Those are still only removed by hand.
     public fileprivate(set) var isPinned = false
 }
 
@@ -95,13 +95,6 @@ public struct BuildHistory: Sendable {
     }
 
     public func delete(_ record: BuildRecord) throws { try FileManager.default.removeItem(at: place(of: record)) }
-
-    public func pin(_ record: BuildRecord, _ isPinned: Bool) throws {
-        var record = record
-        record.isPinned = isPinned
-        try save(record)
-        trim()
-    }
 
     public var size: Int { records.map(\.size).reduce(0, +) }
 

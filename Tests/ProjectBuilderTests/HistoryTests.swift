@@ -14,7 +14,9 @@ final class HistoryTests: XCTestCase {
         }
         let first = try add(1)
         XCTAssertEqual(history.ipa(of: first)?.lastPathComponent, "My App 1.1.ipa")
-        try history.pin(first, true)
+        // One that was pinned before 0.21.1.
+        let details = history.logFile(of: first).deletingLastPathComponent().appendingPathComponent("build.json")
+        try Data(String(contentsOf: details, encoding: .utf8).replacingOccurrences(of: "\"isPinned\":false", with: "\"isPinned\":true").utf8).write(to: details)
         for day in 2...5 { _ = try add(day) }
         _ = try add(6, works: false)
         var records = history.records

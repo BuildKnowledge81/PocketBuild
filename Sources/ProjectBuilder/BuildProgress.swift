@@ -8,7 +8,7 @@ public final class BuildProgress: @unchecked Sendable {
     private var total = 0.0, done = 0.0, current = 0.0
     private var started = Date.distantPast
     private var highest = 0.0
-    private var isFinished = false
+    private var isFinished = false, isStopped = false
 
     static let finishing = 4.0
     /// Everything before the end leaves a bit of room.
@@ -55,6 +55,11 @@ public final class BuildProgress: @unchecked Sendable {
         defer { lock.withLock { (done, current) = (done + seconds, 0) } }
         return try work()
     }
+
+    /// Asks the build to stop. The compiler can't be stopped halfway, so it finishes the part it's working on first.
+    public func cancel() { lock.withLock { isStopped = true } }
+    public var isCancelled: Bool { lock.withLock { isStopped } }
+    func checkCancellation() throws { if isCancelled { throw CancellationError() } }
 
     func finish() { lock.withLock { isFinished = true } }
 

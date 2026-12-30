@@ -32,7 +32,6 @@ struct BuildRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
                     Text(record.version.isEmpty ? (record.worked ? "Finished" : "Failed") : record.version)
-                    if record.isPinned { Image(systemName: "pin.fill").font(.caption).foregroundStyle(.orange) }
                 }
                 Text(details).font(.caption).foregroundStyle(.secondary)
             }
@@ -65,13 +64,12 @@ struct BuildHistoryView: View {
                         NavigationLink { BuildDetailView(name: name, record: record) } label: { BuildRow(record: record) }
                             .swipeActions {
                                 Button("Delete", role: .destructive) { change { try history.delete(record) } }
-                                Button(record.isPinned ? "Unpin" : "Pin") { change { try history.pin(record, !record.isPinned) } }
                             }
                     }
                 }
             }
             Section {} footer: {
-                Text("The last \(BuildHistory.ipaLimit) IPAs and \(BuildHistory.logLimit) logs are kept. Pinned builds stay until you delete them. Swipe to pin or delete.")
+                Text("The last \(BuildHistory.ipaLimit) IPAs and \(BuildHistory.logLimit) logs are kept. Swipe to delete one.")
             }
         }
         .overlay { if records.isEmpty { ContentUnavailableView("No Builds Yet", systemImage: "clock", description: Text("Builds show up here when they finish.")) } }
