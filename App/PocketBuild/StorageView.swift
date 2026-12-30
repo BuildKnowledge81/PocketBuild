@@ -127,20 +127,20 @@ struct SDKStorageView: View {
             if let prepared, !prepared.isEmpty {
                 Section {
                     ForEach(prepared, id: \.name) { StorageRow(title: $0.name, size: $0.size) }
-                } header: { Text("Prepared for building") } footer: { Text("The compiler makes these from the SDKs, for each oldest version that your apps support. They save up to a minute per build.") }
-                Section { Button("Clear Prepared Parts", role: .destructive) { asksToClear = true }.disabled(BuildModel.isBusy) }
+                } header: { Text("Saved SDK files") } footer: { Text("The compiler makes these from the SDKs, for each oldest version that your apps support. They save up to a minute per build.") }
+                Section { Button("Clear Saved SDK Files", role: .destructive) { asksToClear = true }.disabled(BuildModel.isBusy) }
             }
         }
         .navigationTitle("SDKs")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
-        .alert("Clear prepared parts?", isPresented: $asksToClear) {
+        .alert("Clear the saved SDK files?", isPresented: $asksToClear) {
             Button("Clear", role: .destructive) {
                 BuildModel.clearPrepared()
                 Task { await load() }
             }
             Button("Cancel", role: .cancel) {}
-        } message: { Text("Your SDKs stay. PocketBuild makes these parts again when it needs them, so the next new build takes longer once.") }
+        } message: { Text("Your SDKs stay. PocketBuild makes these files again when it needs them, so the next new build takes longer once.") }
     }
 
     private func load() async {
@@ -162,7 +162,7 @@ struct CompiledStorageView: View {
                     let own = parts.filter { $0.project == project }
                     Section {
                         ForEach(own) { part in
-                            StorageRow(title: part.name.isEmpty ? "Other parts" : part.name, text: part.platform, size: part.size)
+                            StorageRow(title: part.name.isEmpty ? "Other files" : part.name, text: part.platform, size: part.size)
                                 .swipeActions {
                                     Button("Delete", role: .destructive) {
                                         BuildModel.deleteCompiled(part)
@@ -173,24 +173,24 @@ struct CompiledStorageView: View {
                         }
                     } header: { Text("\(project.isEmpty ? "From earlier versions" : icons.titles[project] ?? project) · \(own.reduce(0) { $0 + $1.size }.fileSize)") }
                 }
-                Section { Button("Clear Compiled Parts", role: .destructive) { asksToClear = true }.disabled(BuildModel.isBusy) } footer: {
+                Section { Button("Clear Saved Build Files", role: .destructive) { asksToClear = true }.disabled(BuildModel.isBusy) } footer: {
                     Text("Builds are quick because these are used again. PocketBuild keeps up to \((BuildCache.standardLimit).fileSize) and removes the ones that weren't used for the longest time.")
                 }
             }
         }
         .overlay {
-            if let parts { if parts.isEmpty { ContentUnavailableView("No Compiled Parts", systemImage: "square.stack.3d.up", description: Text("They show up here after a build.")) } } else { ProgressView() }
+            if let parts { if parts.isEmpty { ContentUnavailableView("No Saved Build Files", systemImage: "square.stack.3d.up", description: Text("They show up here after a build.")) } } else { ProgressView() }
         }
-        .navigationTitle("Compiled Parts")
+        .navigationTitle("Saved Build Files")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
-        .alert("Clear compiled parts?", isPresented: $asksToClear) {
+        .alert("Clear the saved build files?", isPresented: $asksToClear) {
             Button("Clear", role: .destructive) {
                 BuildModel.clearCompiled()
                 Task { await load() }
             }
             Button("Cancel", role: .cancel) {}
-        } message: { Text("Your projects, SDKs and IPAs stay. PocketBuild makes these parts again when it needs them, so the next build of each project takes longer once.") }
+        } message: { Text("Your projects, SDKs and IPAs stay. PocketBuild makes these files again when it needs them, so the next build of each project takes longer once.") }
     }
 
     /// The largest first, and the ones without a name last.

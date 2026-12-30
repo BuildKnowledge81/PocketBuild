@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.22.2 (30 December 2026)
+- Clearer names, such as Clean Build, Saved Build Files and Before You Build
+
 ## 0.22.1 (30 December 2026)
 - Queue only appears at the bottom of the screen when something is in it
 

@@ -15,7 +15,7 @@ struct SettingsView: View {
     private static let sizeKey = "Storage sizes"
     @State private var showsUpdate = false
 
-    private enum Part: String, CaseIterable { case projects = "Project files", ipas = "IPAs", sdks = "SDKs", compiled = "Compiled parts", macros = "Macros" }
+    private enum Part: String, CaseIterable { case projects = "Project files", ipas = "IPAs", sdks = "SDKs", compiled = "Saved build files", macros = "Macros" }
 
     var body: some View {
         NavigationStack {
@@ -142,7 +142,7 @@ struct HelpView: View {
             Answer(question: "Is my code sent anywhere?", text: "No. The compiler runs on this iPhone."),
         ]),
         ("Building", [
-            Answer(question: "Why is the Build button gray?", text: "The reason is in small text under it, and in Things to know. Usually the SDK or some packages are missing. If there's a Download packages button, tap that first."),
+            Answer(question: "Why is the Build button gray?", text: "The reason is in small text under it, and in Before You Build. Usually the SDK or some packages are missing. If there's a Download packages button, tap that first."),
             Answer(question: "What if a library isn't in the project?", text: "Some projects use a library that a script makes on a computer, so it's in neither the project nor its packages. If the app can do without it, turn on Build without it on the project page. The parts that need it won't work. Otherwise, add the finished .a file to the project where its settings expect it."),
             Answer(question: "What are the tools for macros?", text: "Macros are small programs in some packages that write code while your app is being built. PocketBuild comes with the most common ones and makes the others itself. For that it needs some tools, which it downloads once for all projects. A finished macro is also shared, so the next project that has it doesn't wait again. None of this makes your apps larger."),
             Answer(question: "Why did the build stop with an error?", text: "The project page shows the first error, with its file and line number. Tap Show Log for the rest, or Share Log to send it, for example to ask an AI about it. You can fix the file under Files, and then build again."),
@@ -150,7 +150,7 @@ struct HelpView: View {
             Answer(question: "How long does a build take?", text: "Small apps take seconds and large ones a few minutes. The next time, only the parts that changed are compiled again."),
             Answer(question: "Can I leave PocketBuild during a build?", text: "Yes, on iOS 26 or later. The project page says so once iOS allows it, and iOS shows the progress on the Lock Screen. Swiping PocketBuild away in the app switcher stops the build. If iOS needs the memory or the iPhone gets hot, it can also stop or pause it. The parts that were done are used again next time."),
             Answer(question: "How do I build several apps?", text: "Hold Build on a project's page and add it to the queue, for iPhone, Apple TV or both. Queue then appears at the bottom of the screen. Add more in the same way, or with Add under Queue. Then tap Start. Build on a project's page starts the queue too, with that app first."),
-            Answer(question: "Why doesn't my change show up?", text: "Open the project, tap the ••• button at the top and choose Build Everything Again."),
+            Answer(question: "Why doesn't my change show up?", text: "Open the project, tap the ••• button at the top and choose Clean Build."),
             Answer(question: "What does the note about Metal shaders mean?", text: "Shaders are small programs for the graphics chip. Xcode translates them while building. PocketBuild puts them in the app, and iOS translates them when the app starts. That works for most of them."),
         ]),
         ("GitHub", [
@@ -164,7 +164,7 @@ struct HelpView: View {
         ("Installing", [
             Answer(question: "Why can't I just install the IPA?", text: "iOS only installs signed apps. Send the IPA to a signing app or service first."),
             Answer(question: "Where are my IPAs?", text: "Under IPAs, at the bottom of the screen. PocketBuild keeps the last 3 of each project. To keep one longer, share it to the Files app. The logs are in each project's Build History. The newest IPA is also in the Files app, under On My iPhone → PocketBuild. Deleting PocketBuild deletes them all, so copy the ones you want to keep."),
-            Answer(question: "Why does the app close when I open it?", text: "Sign it again and check that the signing service supports what it uses. If that doesn't help, use Build Everything Again."),
+            Answer(question: "Why does the app close when I open it?", text: "Sign it again and check that the signing service supports what it uses. If that doesn't help, use Clean Build."),
             Answer(question: "Why don't notifications, iCloud or sharing between apps work?", text: "Those depend on the certificate the app is signed with. Many signing services don't include them."),
             Answer(question: "Can I put an app in the App Store?", text: "Not with an IPA from PocketBuild. Apple only accepts apps built with Xcode."),
         ]),

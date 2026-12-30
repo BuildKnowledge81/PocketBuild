@@ -35,7 +35,7 @@ struct ProjectView: View {
             }
             if model.phase != .building, model.phase != .downloading { details }
             if let plan = model.plan, !model.isBuilding, model.phase != .finished, !plan.issues.isEmpty {
-                Section("Things to know") { ForEach(Array(plan.issues.enumerated()), id: \.offset) { IssueRow(issue: $0.element) } }
+                Section("Before You Build") { ForEach(Array(plan.issues.enumerated()), id: \.offset) { IssueRow(issue: $0.element) } }
             }
         }
         .navigationTitle("")
@@ -186,7 +186,7 @@ struct ProjectView: View {
 
     private var menu: some View {
         Menu {
-            Button("Build Everything Again", systemImage: "arrow.counterclockwise") {
+            Button("Clean Build", systemImage: "arrow.counterclockwise") {
                 BuildModel.forgetEarlierBuilds()
                 build()
             }
@@ -194,7 +194,7 @@ struct ProjectView: View {
             if let last = model.lastBuild, !model.isBuilding {
                 ShareLink(item: BuildHistory(project: model.project.name).logFile(of: last)) { Label("Share Last Log", systemImage: "square.and.arrow.up") }
             }
-            Button("Key for Private Code", systemImage: "key") { showsKey = true }.disabled(model.isBuilding)
+            Button("GitHub Key", systemImage: "key") { showsKey = true }.disabled(model.isBuilding)
             Button("Delete Project", systemImage: "trash", role: .destructive) { asksToDelete = true }.disabled(model.isBuilding)
         } label: { Label("More", systemImage: "ellipsis") }
     }
@@ -218,7 +218,7 @@ private struct AppDetailsView: View {
             LabeledContent("Needs \(plan.platform.system)", value: plan.minimumOS.isEmpty ? "Same as the SDK" : plan.minimumOS)
             LabeledContent("Swift files", value: "\(plan.swiftFiles.count)")
             LabeledContent("Packages", value: "\(plan.packageModules.count)")
-            LabeledContent("Resources", value: "\(plan.resources.count)")
+            LabeledContent("Pictures and other files", value: "\(plan.resources.count)")
         }
         .navigationTitle("App Details")
         .navigationBarTitleDisplayMode(.inline)
