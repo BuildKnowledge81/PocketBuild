@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.23.3 (30 December 2026)
+- Packages in Objective-C can find their own pictures and files, such as the one in KeePassium
+- A project's page fits on the screen during a build, and starts at the top
+- Projects are read faster
+- No more empty page after downloading packages, and projects show up right away when you open them again
+- The welcome guide only scrolls when it has to
+- Choose both SDKs at once
+- Start Fresh in Settings deletes everything and shows the welcome guide
+
 ## 0.23.2 (30 December 2026)
 - Update is right under the Build button when a project has a newer version
 - Updating a project also builds it

@@ -172,11 +172,25 @@ extension ProjectBuilder {
         for path in module.options.headerFolders { extra += ["-I", url(module.folder).appendingPathComponent(path).standardizedFileURL.path] }
         extra += module.options.clangDefines.map { "-D" + $0 }
         let flags = Self.clangFlags(module.options.clangFlags ?? []), plusFlags = Self.clangFlags(module.options.cPlusPlusFlags ?? [])
+        // Like Xcode, only Objective-C gets the way to find the package's resources, because it's no use to C.
+        func isObjectiveC(_ path: String) -> Bool { ["m", "mm"].contains(url(path).pathExtension.lowercased()) }
+        var bundle: [String] = []
+        if module.hasBundle, module.clangFiles.contains(where: isObjectiveC) {
+            let code = Self.bundleCode(module.bundle, module: module.name)
+            let header = folder.appendingPathComponent("PocketBuildBundle.h"), file = folder.appendingPathComponent("PocketBuildBundle.m"), object = folder.appendingPathComponent("bundle.o").path
+            try Data(code.header.utf8).write(to: header)
+            try Data(code.source.utf8).write(to: file)
+            guard engine.clang(clangArguments(file, minimumOS: minimumOS, object: object, arc: true, extra: ["-w"]), log: log) else {
+                throw ImportError("The resources of the package \(module.name) can't be used")
+            }
+            products.objects.append(object)
+            bundle = ["-include", header.path]
+        }
         let context = context(for: url(module.folder), with: products)
         for (index, path) in module.clangFiles.enumerated() {
             let file = url(path), object = folder.appendingPathComponent("\(index).o").path
             let own = Self.isCPlusPlus(file) ? plusFlags : flags
-            guard compile(file, minimumOS: minimumOS, object: object, arc: own.arc ?? true, extra: extra + own.arguments, context: context, log: log) else {
+            guard compile(file, minimumOS: minimumOS, object: object, arc: own.arc ?? true, extra: (isObjectiveC(path) ? bundle : []) + extra + own.arguments, context: context, log: log) else {
                 throw ImportError("\(file.lastPathComponent) in the package \(module.name) didn't compile")
             }
             products.objects.append(object)
@@ -199,6 +213,45 @@ extension ProjectBuilder {
         }
 
         """
+    }
+
+    /// The same for a package in Objective-C, which calls it SWIFTPM_MODULE_BUNDLE.
+    static func bundleCode(_ bundle: String, module: String) -> (header: String, source: String) {
+        let name = String(module.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "_" }) + "_SWIFTPM_MODULE_BUNDLE"
+        let header = """
+        #pragma once
+        #if __has_include(<Foundation/Foundation.h>)
+        #import <Foundation/Foundation.h>
+        #else
+        @class NSBundle;
+        #endif
+        #ifdef __cplusplus
+        extern "C"
+        #endif
+        NSBundle *PocketBuild_\(name)(void);
+        #define SWIFTPM_MODULE_BUNDLE PocketBuild_\(name)()
+
+        """
+        // Only what it needs, so that it doesn't have to read all of Foundation.
+        let source = """
+        __attribute__((objc_root_class)) @interface NSObject
+        @end
+        @interface NSString : NSObject
+        @end
+        @interface NSURL : NSObject
+        - (NSURL *)URLByAppendingPathComponent:(NSString *)name;
+        @end
+        @interface NSBundle : NSObject
+        + (NSBundle *)mainBundle;
+        + (NSBundle *)bundleWithURL:(NSURL *)url;
+        - (NSURL *)resourceURL;
+        @end
+        NSBundle *PocketBuild_\(name)(void) {
+            return [NSBundle bundleWithURL:[[[NSBundle mainBundle] resourceURL] URLByAppendingPathComponent:@\(String(reflecting: bundle))]];
+        }
+
+        """
+        return (header, source)
     }
 
     /// Describes a C module to Swift, using the header with the module's name if there is one.

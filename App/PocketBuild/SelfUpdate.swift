@@ -107,6 +107,9 @@ final class SelfUpdate: ObservableObject {
         }
     }
 
+    /// For when its files are gone.
+    func forget() { if !isWorking { (stage, model, problem, progress) = (.waiting, nil, nil, "") } }
+
     func cancel() {
         isCancelled = true
         download?.cancel()
@@ -198,6 +201,7 @@ private struct UpdateSteps: View {
             ReleaseSections(releases: update.newReleases)
             LogSection(model: model, showsLog: $showsLog)
         }
+        .appPage()
     }
 
     private var text: String {

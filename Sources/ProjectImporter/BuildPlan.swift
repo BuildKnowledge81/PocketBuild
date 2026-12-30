@@ -226,6 +226,39 @@ public struct BuildPlan: Codable {
     }
 }
 
+/// What was found in Swift files. Several apps in a project often share their files, and a project is read many times, so a file is only
+/// read again after it changed.
+private struct SwiftFacts {
+    let imports: Set<String>, macros: Set<String>, permissions: Set<Int>, usesShaders: Bool
+
+    private struct Stamp: Equatable { let size: Int, date: Date, number: Int }
+    private final class Store: @unchecked Sendable {
+        private let lock = NSLock()
+        private var known: [String: (stamp: Stamp, facts: SwiftFacts)] = [:]
+
+        func facts(for path: String, _ stamp: Stamp) -> SwiftFacts? { lock.withLock { known[path].flatMap { $0.stamp == stamp ? $0.facts : nil } } }
+        func save(_ facts: SwiftFacts, for path: String, _ stamp: Stamp) {
+            lock.withLock {
+                if known.count > 20_000 { known = [:] }
+                known[path] = (stamp, facts)
+            }
+        }
+    }
+    private static let store = Store()
+
+    static func of(_ file: URL) -> SwiftFacts? {
+        // Asked before reading, so that a change in between is noticed the next time.
+        let values = try? FileManager.default.attributesOfItem(atPath: file.path)
+        let stamp = (values?[.modificationDate] as? Date).map { Stamp(size: (values?[.size] as? NSNumber)?.intValue ?? 0, date: $0, number: (values?[.systemFileNumber] as? NSNumber)?.intValue ?? 0) }
+        if let stamp, let known = store.facts(for: file.path, stamp) { return known }
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        let text = String(decoding: data, as: UTF8.self), found = SourceScanner.scan(text)
+        let facts = SwiftFacts(imports: found.imports, macros: found.macros, permissions: found.permissions, usesShaders: text.contains("makeDefaultLibrary") && Shaders.areUsed(in: text))
+        if let stamp { store.save(facts, for: file.path, stamp) }
+        return facts
+    }
+}
+
 public enum ProjectImporter {
     private static let choiceFile = ".pocketbuild-project"
 
@@ -394,10 +427,8 @@ public enum ProjectImporter {
             switch ext {
             case "swift":
                 plan.swiftFiles.append(path)
-                if let data = try? Data(contentsOf: file) {
-                    let text = String(decoding: data, as: UTF8.self)
-                    let found = SourceScanner.scan(text)
-                    usesShaders = usesShaders || text.contains("makeDefaultLibrary") && Shaders.areUsed(in: text)
+                if let found = SwiftFacts.of(file) {
+                    usesShaders = usesShaders || found.usesShaders
                     imports.formUnion(found.imports)
                     macros.formUnion(found.macros)
                     permissions.formUnion(found.permissions)

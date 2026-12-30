@@ -191,14 +191,23 @@ public struct XcodeProject {
                 .map { folder.appendingPathComponent($0.key).standardizedFileURL.path }
             let exceptions = sets.flatMap { $0["membershipExceptions"]?.strings ?? [] }
                 .map { folder.appendingPathComponent($0).standardizedFileURL.path }
-            func excepted(_ file: URL) -> Bool {
-                exceptions.contains { file.path == $0 || file.path.hasPrefix($0 + "/") }
+            let excepted = Set(exceptions), left = Set(elsewhere)
+            /// Whether a file or one of the folders that it's in is one of these.
+            func isIn(_ paths: Set<String>, _ file: URL) -> Bool {
+                guard !paths.isEmpty else { return false }
+                var path = file.path[...]
+                while !path.isEmpty {
+                    if paths.contains(String(path)) { return true }
+                    guard let slash = path.lastIndex(of: "/") else { return false }
+                    path = path[..<slash]
+                }
+                return false
             }
             // Exceptions remove files from the owning target, and add them to any other target.
             let isOwner = owned.contains(id)
             if isOwner || !exceptions.isEmpty {
                 result += Self.walk(folder).filter { file in
-                    excepted(file) != isOwner && !elsewhere.contains { file.path == $0 || file.path.hasPrefix($0 + "/") }
+                    isIn(excepted, file) != isOwner && !isIn(left, file)
                 }
             }
         }

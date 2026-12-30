@@ -15,29 +15,11 @@ struct ProjectView: View {
     init(project: SavedProject) { _model = StateObject(wrappedValue: BuildModel.model(for: project)) }
 
     var body: some View {
-        List {
-            Section { AppHero(image: model.icon, title: model.project.title, text: summary, fraction: model.phase == .building || model.phase == .finished ? model.fraction : nil) }
-            if let problem = deleteProblem ?? model.problem {
-                Section { Label(problem, systemImage: "xmark.octagon").foregroundStyle(.red) }
-            }
-            if model.phase == .failed { FailureSection(model: model) }
-            if !model.isBuilding { choices }
-            if let plan = model.plan {
-                if model.phase == .finished { shareButton } else if !model.isBuilding { buildButton(plan) }
-                if model.phase != .idle { StepsSection(model: model, plan: plan) }
-            }
-            if model.phase == .building || model.phase == .downloading {
-                CancelSection(title: model.phase == .building ? "Cancel Build" : "Cancel Download", isCancelling: model.isCancelling) { model.cancel() }
-            }
-            LogSection(model: model, showsLog: $showsLog)
-            if model.phase == .finished {
-                Section { Button("Build Again") { build() }.disabled(model.isBuilding || model.obstacle != nil || queue.state(of: model.plan, in: model.project) != nil) }
-            }
-            if model.update == .installing { Section { UpdateRow(model: model) } footer: { Text("The new version is built after this.") } }
-            if model.phase != .building, model.phase != .downloading { details }
-            if let plan = model.plan, !model.isBuilding, model.phase != .finished, !plan.issues.isEmpty {
-                Section("Before You Build") { ForEach(Array(plan.issues.enumerated()), id: \.offset) { IssueRow(issue: $0.element) } }
-            }
+        ScrollViewReader { place in
+            page
+                .appPage()
+                // What's shown after this is different, so someone starts at the top of it again, unless they're reading the log.
+                .onChange(of: model.phase) { if !showsLog { withAnimation { place.scrollTo("top", anchor: .top) } } }
         }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
@@ -65,6 +47,36 @@ struct ProjectView: View {
         }
         // At the same time, so that it doesn't have to wait until the project is read.
         .task { if model.update == .unknown { await model.checkForUpdate(isQuiet: true) } }
+    }
+
+    private var page: some View {
+        List {
+            Section { AppHero(image: model.icon, title: model.project.title, text: summary, fraction: model.phase == .building || model.phase == .finished ? model.fraction : nil).id("top") }
+            if let problem = deleteProblem ?? model.problem {
+                Section { Label(problem, systemImage: "xmark.octagon").foregroundStyle(.red) }
+            }
+            if model.plan == nil, model.problem == nil, !model.isBuilding {
+                Section { HStack { Text("Reading the project…").foregroundStyle(.secondary); Spacer(); ProgressView() } }
+            }
+            if model.phase == .failed { FailureSection(model: model) }
+            if !model.isBuilding { choices }
+            if let plan = model.plan {
+                if model.phase == .finished { shareButton } else if !model.isBuilding { buildButton(plan) }
+                if model.phase != .idle { StepsSection(model: model, plan: plan) }
+            }
+            if model.phase == .building || model.phase == .downloading {
+                CancelSection(title: model.phase == .building ? "Cancel Build" : "Cancel Download", isCancelling: model.isCancelling) { model.cancel() }
+            }
+            LogSection(model: model, showsLog: $showsLog)
+            if model.phase == .finished {
+                Section { Button("Build Again") { build() }.disabled(model.isBuilding || model.obstacle != nil || queue.state(of: model.plan, in: model.project) != nil) }
+            }
+            if model.update == .installing { Section { UpdateRow(model: model) } footer: { Text("The new version is built after this.") } }
+            if model.phase != .building, model.phase != .downloading { details }
+            if let plan = model.plan, !model.isBuilding, model.phase != .finished, !plan.issues.isEmpty {
+                Section("Before You Build") { ForEach(Array(plan.issues.enumerated()), id: \.offset) { IssueRow(issue: $0.element) } }
+            }
+        }
     }
 
     private var summary: String {

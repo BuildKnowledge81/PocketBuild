@@ -236,6 +236,11 @@ struct BigButtonLabel: View {
 }
 
 extension View {
+    /// For pages about one app. There's less space between the parts, so that a build fits on the screen, and then the page doesn't move.
+    func appPage() -> some View {
+        listSectionSpacing(14).contentMargins(.top, 4, for: .scrollContent).scrollBounceBehavior(.basedOnSize)
+    }
+
     /// For the large blue button, which isn't in a box like other rows.
     func bigButton() -> some View {
         buttonStyle(.borderedProminent).controlSize(.large).buttonBorderShape(.capsule)
@@ -306,7 +311,8 @@ struct AppHero: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            AppIcon(image: image, size: 92).padding(.bottom, 6)
+            // The steps need more of the screen than the icon.
+            AppIcon(image: image, size: fraction == nil ? 92 : 76).padding(.bottom, 6)
             Text(title).font(.title2.bold()).multilineTextAlignment(.center)
             Text(text).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).multilineTextAlignment(.center)
             // iOS cuts off the corners at the bottom, so the bar has to stay away from them.
@@ -431,6 +437,8 @@ final class ProjectIcons: ObservableObject {
         try? FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
         try? (data ?? Data()).write(to: Self.file(name))
     }
+
+    func forgetAll() { (known, images, titles) = ([], [:], [:]) }
 
     func forget(_ name: String) {
         known.remove(name)

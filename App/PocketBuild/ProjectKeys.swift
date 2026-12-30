@@ -37,6 +37,8 @@ enum ProjectKey {
         return status == errSecSuccess ? nil : "iOS didn't save the key (error \(status))"
     }
 
+    static func deleteAll() { for place in [kind, shared] { SecItemDelete(place as CFDictionary) } }
+
     /// Gives the key from before 0.17 to the projects that need it.
     static func moveShared(to projects: [SavedProject]) async {
         guard let key = read(shared) else { return }

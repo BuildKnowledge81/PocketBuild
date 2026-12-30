@@ -138,6 +138,20 @@ final class BuildModel: ObservableObject {
         }.value
     }
     static func clearMacros() { if !isBusy { try? FileManager.default.removeItem(at: macroFolder) } }
+    /// The keys of every project, and everything that PocketBuild keeps, except for its own compiler, which it's using.
+    nonisolated static func deleteEverything() {
+        let files = FileManager.default, compiler = "Compiler"
+        for folder in [URL.documentsDirectory, .applicationSupportDirectory, .cachesDirectory, files.temporaryDirectory] {
+            for file in (try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] {
+                // iOS keeps a few things of its own there.
+                let name = file.lastPathComponent
+                if name == compiler && folder == .applicationSupportDirectory || name.hasPrefix("com.apple.") || name == Bundle.main.bundleIdentifier { continue }
+                try? files.removeItem(at: file)
+            }
+        }
+        ProjectKey.deleteAll()
+        prepareMacroTools()
+    }
     static func deleteMacroTools() { if !isBusy, let place = MacroKit.place { try? FileManager.default.removeItem(at: place) } }
 
     /// Whether the next build compiles everything in the project again. What the compiler made of the SDKs stays, and so do other projects.
@@ -159,6 +173,15 @@ final class BuildModel: ObservableObject {
     private final class Weak { weak var model: BuildModel? }
     /// The ones in use. A project's page and the queue share the same one.
     private static var inUse: [String: Weak] = [:]
+
+    /// What the projects had in them the last time, so that a page isn't empty while it reads the project again.
+    private static var lastRead: [String: (plans: [BuildPlan], files: [URL])] = [:]
+    /// Whether that's what the project has now.
+    private(set) var hasRead = false
+    static func forget(_ project: SavedProject) { lastRead[project.folder.path] = nil }
+    static func forgetAll() { (lastRead, inUse) = ([:], [:]) }
+    /// Whether any project is being built, updated or getting its packages.
+    static var isAnyBusy: Bool { isBusy || inUse.values.contains { $0.model?.isBuilding == true } }
 
     static func model(for project: SavedProject) -> BuildModel {
         let key = project.folder.path
@@ -183,6 +206,7 @@ final class BuildModel: ObservableObject {
     init(project: SavedProject) {
         self.project = project
         source = ProjectSource.read(from: project.folder)
+        if let last = Self.lastRead[project.folder.path] { (plans, projectFiles) = (last.plans, last.files) }
         unfinishedLog = URL.cachesDirectory.appendingPathComponent("Unfinished \(project.name).txt")
         if let text = try? String(contentsOf: unfinishedLog, encoding: .utf8) {
             log = text + "\nPocketBuild closed before this build finished.\n"
@@ -252,6 +276,8 @@ final class BuildModel: ObservableObject {
         case .success(let found): (plans, problem) = (found, nil)
         case .failure(let error): (plans, problem) = ([], "\(error)")
         }
+        hasRead = true
+        Self.lastRead[folder.path] = (plans, projectFiles)
         if !plans.indices.contains(selected) { selected = 0 }
         loadIcon()
     }
@@ -360,6 +386,9 @@ final class BuildModel: ObservableObject {
             }
             stop = work.cancel
             let notes = try await work.value
+            // The page keeps showing the update until the new version is read, and isn't empty in between.
+            progress = "Reading the project"
+            await load()
             update = .current
             ProjectUpdates.shared.set(nil, for: project.name)
             clear()
@@ -369,7 +398,6 @@ final class BuildModel: ObservableObject {
             if !isCancelling { updateProblem = (error as? ImportError).map { "\($0)" } ?? error.localizedDescription }
         }
         (isBuilding, progress, isCancelling, stop) = (false, "", false, nil)
-        await load()
     }
 
     /// Gets the packages this project needs. After that, it builds offline.
@@ -393,6 +421,8 @@ final class BuildModel: ObservableObject {
             try await work.value
             await Task.yield()
             log += "Finished downloading\n"
+            progress = "Reading the project"
+            await load()
             phase = .idle
         } catch {
             await Task.yield()
@@ -400,8 +430,8 @@ final class BuildModel: ObservableObject {
                 log += "\((error as? ImportError).map { "\($0)" } ?? error.localizedDescription)\n"
                 (phase, failure) = (.failed, BuildProblem(log: log))
             }
+            await load()
         }
-        await load()
     }
 
     func build() async {

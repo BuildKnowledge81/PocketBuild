@@ -15,6 +15,8 @@ struct SettingsView: View {
     private static let sizeKey = "Storage sizes"
     @State private var showsUpdate = false
     @State private var speed = BuildModel.speed
+    @State private var asksToStartFresh = false
+    @State private var isDeleting = false
 
     private enum Part: String, CaseIterable { case projects = "Project files", ipas = "IPAs", sdks = "SDKs", compiled = "Saved build files", macros = "Macros" }
 
@@ -26,8 +28,8 @@ struct SettingsView: View {
                         LabeledContent("\(platform.name) SDK", value: library.sdkVersions[platform].map { "\(platform.system) \($0)" } ?? "Not added")
                             .swipeActions { if library.sdkVersions[platform] != nil { Button("Delete", role: .destructive) { toDelete = platform }.disabled(library.isImporting) } }
                     }
-                    Button("Add or Replace an SDK") { isPicking = true }.disabled(library.isImporting)
-                    if library.isImporting { HStack { Text("Importing…").foregroundStyle(.secondary); Spacer(); ProgressView() } }
+                    Button("Add or Replace SDKs") { isPicking = true }.disabled(library.isImporting)
+                    if library.isImporting, !isDeleting { HStack { Text("Importing \(library.importProgress)…".replacingOccurrences(of: " …", with: "…")).foregroundStyle(.secondary); Spacer(); ProgressView() } }
                     if let problem { Text(problem).foregroundStyle(.red) }
                 }
                 Section {
@@ -64,13 +66,22 @@ struct SettingsView: View {
                     NavigationLink("What's New") { WhatsNewView() }
                     ExternalLink(title: "PocketBuild on GitHub", address: SelfUpdate.page)
                 }
+                Section {
+                    Button(isDeleting ? "Deleting…" : "Start Fresh", role: .destructive) {
+                        if library.canStartFresh { asksToStartFresh = true } else { problem = "Something is still being built or downloaded. Wait until it's finished, and try again." }
+                    }
+                    .disabled(isDeleting)
+                } footer: { Text("Deletes everything and shows the welcome guide, like the first time you opened PocketBuild.") }
             } }
             .navigationTitle("Settings")
+            .alert("Delete everything?", isPresented: $asksToStartFresh) {
+                Button("Delete Everything", role: .destructive) { startFresh() }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text("This deletes your projects, IPAs, SDKs, keys and settings, and everything in PocketBuild's folder in the Files app. It can't be undone. Keep your SDK zips somewhere else first, because you need them again.") }
             .sheet(isPresented: $isPicking) {
                 DocumentPicker(kind: .zip) { urls in
-                    guard let zip = urls.first else { return }
                     problem = nil
-                    Task { problem = await library.addSDK(zip) }
+                    Task { problem = await library.addSDKs(urls) }
                 }
                 .ignoresSafeArea()
             }
@@ -83,6 +94,17 @@ struct SettingsView: View {
                 Task { await measure() }
                 if update.state == .unknown { Task { await update.check(isQuiet: true) } }
             }
+        }
+    }
+
+    private func startFresh() {
+        isDeleting = true
+        Task {
+            await library.startFresh()
+            (isDeleting, speed, problem, sizes) = (false, BuildModel.speed, nil, [:])
+            navigator.path = []
+            navigator.page = .projects
+            isWelcomed = false
         }
     }
 
@@ -152,6 +174,7 @@ struct HelpView: View {
             Answer(question: "How do I get the iPhone SDK?", sdk: .iPhone),
             Answer(question: "How do I get the Apple TV SDK?", sdk: .appleTV),
             Answer(question: "How do I import a project?", text: "Tap + and choose a zip, a folder or a GitHub link. The project needs its .xcodeproj file. Loose Swift files aren't enough."),
+            Answer(question: "How do I start over?", text: "Tap Start Fresh at the bottom of Settings. It deletes your projects, IPAs, SDKs, keys and settings, and shows the welcome guide. Keep your SDK zips somewhere else first."),
             Answer(question: "Does it need the internet?", text: "Only to import from GitHub, check for updates and download packages. After that, building works offline."),
             Answer(question: "Is my code sent anywhere?", text: "No. The compiler runs on this iPhone."),
         ]),

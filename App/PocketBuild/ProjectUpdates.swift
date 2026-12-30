@@ -10,6 +10,7 @@ final class ProjectUpdates: ObservableObject {
     @Published private(set) var isChecking = false
     private var lastCheck = Date.distantPast
 
+    func forgetAll() { (available, lastCheck) = ([:], .distantPast) }
     func set(_ commit: String?, for project: String) { if available[project] != commit { available[project] = commit } }
 
     /// Asks for each project that came from GitHub. Being offline isn't a problem.

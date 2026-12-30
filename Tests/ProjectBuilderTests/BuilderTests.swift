@@ -299,11 +299,16 @@ final class BuilderTests: XCTestCase {
             ("Kit/include/Counter.h", "#pragma once\n__attribute__((objc_root_class)) @interface Counter\n+ (int)count;\n@end\n"),
             ("Kit/include/Inner.h", "#import \"Counter.h\"\n@interface Counter (Inner)\n+ (int)inner;\n@end\n"),
             ("Kit/Counter.m", "#import \"Counter.h\"\n#import \"Inner.h\"\n@implementation Counter\n+ (int)count { return [self inner]; }\n@end\n"),
+            // Its resources, the way that Xcode offers them to Objective-C.
+            ("Kit/Words.m", "NSBundle *words(void) { return SWIFTPM_MODULE_BUNDLE; }\n"),
+            ("Kit/Words.mm", "NSBundle *moreWords() { return SWIFTPM_MODULE_BUNDLE; }\n"),
+            ("Kit/plain.c", "#ifdef SWIFTPM_MODULE_BUNDLE\n#error Not for C\n#endif\nint plain(void) { return 1; }\n"),
         ] { try Data(text.utf8).write(to: folder.appendingPathComponent(path)) }
         let builder = ProjectBuilder(engine: try BuildEngine(library: URL(fileURLWithPath: engine)), sdk: sdk,
                                      swiftResources: URL(fileURLWithPath: library).appendingPathComponent("resources"), moduleCache: folder.appendingPathComponent("cache"))
         var module = PackageModule(name: "Kit", package: "Kit", folder: "Kit")
-        (module.clangFiles, module.headers) = (["Kit/Counter.m"], "Kit/include")
+        (module.clangFiles, module.headers) = (["Kit/Counter.m", "Kit/Words.m", "Kit/Words.mm", "Kit/plain.c"], "Kit/include")
+        (module.resources, module.bundle) = (["Kit/words.json"], "My Kit_Kit.bundle")
         let kit = module
         var log = "", failed = ""
         try await ProjectBuilder.runWithLargeStack {

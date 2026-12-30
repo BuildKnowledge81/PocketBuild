@@ -25,6 +25,7 @@ final class BuildQueue: ObservableObject {
     func move(from places: IndexSet, to place: Int) { list.moveWaiting(from: places, to: place) }
     func retry(_ app: QueuedApp) { list.retry(app.id) }
     func removeFinished() { list.removeFinished() }
+    func removeAll() { if !isRunning { list = BuildList() } }
 
     func start() {
         guard !isRunning, !list.waiting.isEmpty else { return }
@@ -76,7 +77,7 @@ final class BuildQueue: ObservableObject {
         // It may be getting an update or its packages.
         while model.isBuilding, !isStopping { try? await Task.sleep(for: .milliseconds(300)) }
         BackgroundBuild.shared.start("Building \(model.project.title)")
-        if model.plans.isEmpty { await model.load() }
+        if !model.hasRead { await model.load() }
         guard !isStopping else { return list.putBack(app.id) }
         guard model.select(app.target, app.platform) else { return fail(model.problem ?? "\(app.target) isn't in the project anymore") }
         if model.plan?.downloads.isEmpty == false {

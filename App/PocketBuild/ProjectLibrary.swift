@@ -56,6 +56,7 @@ final class ProjectLibrary: ObservableObject {
             ProjectKey.save("", for: project.name)
             ProjectIcons.shared.forget(project.name)
             ProjectUpdates.shared.set(nil, for: project.name)
+            BuildModel.forget(project)
             BuildQueue.shared.remove(projects: [project.name])
             let history = BuildHistory(project: project.name)
             if keepingBuilds {
@@ -94,16 +95,41 @@ final class ProjectLibrary: ObservableObject {
         if !queue.isEmpty { Task { _ = await add([]) } }
     }
 
-    /// Adds Apple's SDK from its zip.
+    /// Adds Apple's SDKs from their zips, one after another. One that fails doesn't stop the others.
     /// - Returns: what went wrong, if anything did.
-    func addSDK(_ zip: URL) async -> String? {
+    func addSDKs(_ zips: [URL]) async -> String? {
         guard !isImporting else { return "Something else is being imported. Try again in a moment." }
         isImporting = true
-        defer { finishImport() }
-        do {
-            try await add(zip, isSDK: true)
-            return nil
-        } catch { return (error as? ImportError).map { "\($0)" } ?? error.localizedDescription }
+        defer { importProgress = ""; finishImport() }
+        var problems: [String] = []
+        for (number, zip) in zips.enumerated() {
+            importProgress = zips.count > 1 ? "\(number + 1) of \(zips.count)" : ""
+            do { try await add(zip, isSDK: true) } catch {
+                let reason = (error as? ImportError).map { "\($0)" } ?? error.localizedDescription
+                problems.append(zips.count > 1 ? "\(zip.lastPathComponent): \(reason)" : reason)
+            }
+            reload()
+        }
+        return problems.isEmpty ? nil : problems.joined(separator: "\n\n")
+    }
+
+    /// Whether something is going on that needs the files.
+    var canStartFresh: Bool { !isImporting && !BuildModel.isAnyBusy && !BuildQueue.shared.isRunning && !SelfUpdate.shared.isWorking }
+
+    /// Deletes everything, so that PocketBuild is like it was the first time it opened.
+    func startFresh() async {
+        guard canStartFresh else { return }
+        isImporting = true
+        await Task.detached(priority: .userInitiated) { BuildModel.deleteEverything() }.value
+        if let name = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: name) }
+        BuildQueue.shared.removeAll()
+        BuildModel.forgetAll()
+        ProjectIcons.shared.forgetAll()
+        ProjectUpdates.shared.forgetAll()
+        SelfUpdate.shared.forget()
+        await IPALibrary.shared.load()
+        isImporting = false
+        reload()
     }
 
     /// Downloads a project from GitHub.

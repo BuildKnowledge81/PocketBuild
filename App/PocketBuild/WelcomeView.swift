@@ -17,20 +17,14 @@ struct WelcomeView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    Image(systemName: picture)
-                        .font(.system(size: 56)).foregroundStyle(.tint)
-                        .frame(maxWidth: .infinity).padding(.top, 12)
-                    Text(title).font(.largeTitle.bold()).multilineTextAlignment(.center).frame(maxWidth: .infinity)
-                    content
-                }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 12)
+            // Only a step that doesn't fit on the screen can be scrolled.
+            ViewThatFits(in: .vertical) {
+                page
+                ScrollView { page }
             }
-            // Each step starts at the top, and the ones that fit on the screen don't move.
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            // Each step starts at the top.
             .id(step)
-            .scrollBounceBehavior(.basedOnSize)
             .safeAreaInset(edge: .bottom) { buttons }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -42,14 +36,25 @@ struct WelcomeView: View {
             }
             .sheet(isPresented: $isPicking) {
                 DocumentPicker(kind: .zip) { urls in
-                    guard let zip = urls.first else { return }
                     problem = nil
-                    Task { problem = await library.addSDK(zip) }
+                    Task { problem = await library.addSDKs(urls) }
                 }
                 .ignoresSafeArea()
             }
         }
         .interactiveDismissDisabled()
+    }
+
+    private var page: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Image(systemName: picture)
+                .font(.system(size: 48)).foregroundStyle(.tint)
+                .frame(maxWidth: .infinity).padding(.top, 4)
+            Text(title).font(.title.bold()).multilineTextAlignment(.center).frame(maxWidth: .infinity)
+            content
+        }
+        .padding(.horizontal, 24)
+        .padding(.bottom, 12)
     }
 
     private var picture: String {
@@ -78,7 +83,7 @@ struct WelcomeView: View {
             row("hammer", "Build", "The compiler runs on this iPhone. Your code isn't sent anywhere.")
             row("square.and.arrow.up", "Share", "You get an IPA file, ready to sign and install.")
         case .sdk:
-            Text("An SDK is Apple's description of everything an app can use. There's one for iPhone and one for Apple TV. You add each of them once, and you only need the ones you build for.")
+            Text("An SDK is Apple's description of everything an app can use. There's one for iPhone and one for Apple TV. You only need the ones you build for, and you can choose both zips at once.")
             ForEach(Platform.allCases, id: \.self) { platform in
                 if let version = library.sdkVersions[platform] {
                     Label("\(platform.name) SDK \(version) is ready", systemImage: "checkmark.circle.fill").foregroundStyle(.green).bold()
@@ -87,9 +92,9 @@ struct WelcomeView: View {
                 }
             }
             if library.isImporting {
-                HStack { ProgressView(); Text("Adding the SDK. This can take a minute…") }
+                HStack { ProgressView(); Text("Adding \(library.importProgress.isEmpty ? "the SDK" : library.importProgress). This can take a minute…") }
             } else if library.sdkVersions.count < Platform.allCases.count {
-                Button { isPicking = true } label: { Label("Choose an SDK Zip", systemImage: "doc.zipper").frame(maxWidth: .infinity) }
+                Button { isPicking = true } label: { Label(library.sdkVersions.isEmpty ? "Choose SDK Zips" : "Choose the Other SDK Zip", systemImage: "doc.zipper").frame(maxWidth: .infinity) }
                     .buttonStyle(.bordered).controlSize(.large)
             }
             if let problem { Text(problem).foregroundStyle(.red) }
@@ -98,11 +103,11 @@ struct WelcomeView: View {
                 SDKInstructions(platform: platform).id(platform)
             }
         case .signing:
-            Text("iOS only installs apps that are signed. PocketBuild makes unsigned IPAs, so you need a signing app or service, or your own certificate from Apple.")
+            Text("iOS only installs apps that are signed. PocketBuild's IPAs aren't signed, so you need a signing app or service.")
             row("1.circle", "Build", "PocketBuild makes the IPA.")
             row("2.circle", "Share", "Tap Share IPA and send it to your signing app.")
             row("3.circle", "Install", "Sign it there and install it on your iPhone or Apple TV.")
-            row("memorychip", "Building large projects", "PocketBuild can use \(memory) of memory now. If a large project makes it close, sign PocketBuild again with Increased Memory Limit turned on.")
+            row("memorychip", "Building large projects", "PocketBuild can use \(memory) of memory. If it closes during a build, sign it with Increased Memory Limit turned on.")
         case .example:
             Text("Try the small example first. It shows that everything works, and it builds in seconds.")
             if library.sdkVersions.isEmpty {
