@@ -94,9 +94,12 @@ These were built on a real iPhone:
 | [SyncUps](https://github.com/pointfreeco/syncups) by Point-Free | Macros, and package versions that fit together |
 | [Feeds4U](https://github.com/EvgenyKarkan/Feeds4U) by Evgeny Karkan | Making the macros of packages on the phone |
 | [KeePassium](https://github.com/keepassium/KeePassium) by KeePassium Labs | A large app with parts in several Xcode projects |
+| [Diffuse](https://github.com/hoangsonww/Diffuse-Native-Apps) by hoangsonww | The first app with only a `project.yml` |
+| [Swiftmazing](https://github.com/HelioMesquita/Swiftmazing) by Hélio Mesquita | Packages with translations, and apps with their own `Text` |
 | [AppleTVApp](https://github.com/halilozel1903/AppleTVApp) by halilozel1903 | The first Apple TV app by someone else |
 | [V2exOS](https://github.com/isaced/V2exOS) by isaced | Packages and layered icons on Apple TV |
 | [Cronica](https://github.com/eggerco/cronica) by eggerco | A large Apple TV app, and ready-made libraries |
+| [Corner](https://github.com/oguzhankayan/DVDLogoBounce) by oguzhankayan | An Apple TV app with only a `project.yml` |
 
 <details>
 <summary>74 more projects that were used to check how PocketBuild reads Xcode projects</summary>
