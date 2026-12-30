@@ -33,6 +33,18 @@ final class BuildQueue: ObservableObject {
         Task { await run() }
     }
 
+    /// Gets the newer version of a project from GitHub, and then builds the app that was chosen.
+    func update(_ model: BuildModel, to commit: String) async {
+        let app = model.plan
+        await model.install(commit)
+        // It may have been cancelled, or have failed. The project's page says why.
+        guard model.update == .current, !model.isBuilding, let app, model.select(app.target, app.platform), let plan = model.plan else { return }
+        // The queue downloads missing packages first, and those can be what's in the way.
+        guard !plan.downloads.isEmpty || model.obstacle == nil else { return }
+        add(plan, of: model.project, isNext: true)
+        start()
+    }
+
     /// The one that's being built goes back to the ones that are waiting.
     func stop() {
         guard isRunning else { return }

@@ -114,6 +114,7 @@ struct GitHubImportView: View {
 /// Where a project came from, and whether there's a newer version.
 struct GitHubView: View {
     @ObservedObject var model: BuildModel
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         List {
@@ -130,7 +131,8 @@ struct GitHubView: View {
                     case .checking: HStack { Text("Checking…").foregroundStyle(.secondary); Spacer(); ProgressView() }
                     case .current: Button { Task { await model.checkForUpdate() } } label: { Label("Up to date", systemImage: "checkmark.circle") }
                     case .available(let commit):
-                        UpdateRow(model: model)
+                        // The project's page shows how it's going.
+                        UpdateRow(model: model) { dismiss() }
                         NavigationLink("What Changed") { ChangesView(model: model, commit: commit) }
                     case .installing: UpdateRow(model: model)
                     }
@@ -146,9 +148,10 @@ struct GitHubView: View {
     }
 }
 
-/// Replaces the project with the newer version on GitHub.
+/// Replaces the project with the newer version on GitHub, and builds that.
 struct UpdateRow: View {
     @ObservedObject var model: BuildModel
+    var onStart: () -> Void = {}
     @State private var edited: [String] = []
     @State private var asksToReplace = false
 
@@ -162,15 +165,20 @@ struct UpdateRow: View {
         } else if case .available(let commit) = model.update {
             Button {
                 edited = RepositoryImporter.editedFiles(in: model.project.folder)
-                if edited.isEmpty { Task { await model.install(commit) } } else { asksToReplace = true }
+                if edited.isEmpty { start(commit) } else { asksToReplace = true }
             } label: { Label("Update to \(model.newest ?? "the newest version")", systemImage: "arrow.down.circle.fill").bold() }
                 .disabled(model.isBuilding)
                 .alert("Replace your changes?", isPresented: $asksToReplace) {
-                    Button("Update", role: .destructive) { Task { await model.install(commit) } }
+                    Button("Update", role: .destructive) { start(commit) }
                     Button("Cancel", role: .cancel) {}
                 } message: {
                     Text("You edited \(edited.prefix(3).joined(separator: ", "))\(edited.count > 3 ? " and \(edited.count - 3) more" : "") on this iPhone. Updating replaces that with the version from GitHub.")
                 }
         }
+    }
+
+    private func start(_ commit: String) {
+        Task { await BuildQueue.shared.update(model, to: commit) }
+        onStart()
     }
 }

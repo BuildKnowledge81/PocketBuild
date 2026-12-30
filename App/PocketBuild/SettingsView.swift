@@ -168,7 +168,7 @@ struct HelpView: View {
             Answer(question: "What does the note about Metal shaders mean?", text: "Shaders are small programs for the graphics chip. Xcode translates them while building. PocketBuild puts them in the app, and iOS translates them when the app starts. That works for most of them."),
         ]),
         ("GitHub", [
-            Answer(question: "How do I update a project?", text: "Projects from GitHub with a newer version have Update next to their name. Open one, see What Changed and tap Update there. Projects from a zip can't be updated this way."),
+            Answer(question: "How do I update a project?", text: "Projects from GitHub with a newer version have Update next to their name. Open one and tap Update under the Build button. That gets the new version and builds it. What Changed shows what's different. Projects from a zip can't be updated this way."),
             Answer(question: "How do I import a private project?", text: "Paste its link. When GitHub can't find it, PocketBuild asks for a key and shows how to make one. Each project keeps its own key, which you can change on the project page under GitHub → Key."),
             Answer(question: "How do I import someone else's private project?", text: "Ask them for a key that can only read that project. They can cancel it at any time. Or ask for a zip of the project, which needs no key."),
             Answer(question: "Why can't my project be found?", text: "Check the link. If the project is private, its key may have expired. Replace it on the project page under GitHub → Key."),

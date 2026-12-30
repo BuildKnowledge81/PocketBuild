@@ -33,6 +33,7 @@ struct ProjectView: View {
             if model.phase == .finished {
                 Section { Button("Build Again") { build() }.disabled(model.isBuilding || model.obstacle != nil || queue.state(of: model.plan, in: model.project) != nil) }
             }
+            if model.update == .installing { Section { UpdateRow(model: model) } footer: { Text("The new version is built after this.") } }
             if model.phase != .building, model.phase != .downloading { details }
             if let plan = model.plan, !model.isBuilding, model.phase != .finished, !plan.issues.isEmpty {
                 Section("Before You Build") { ForEach(Array(plan.issues.enumerated()), id: \.offset) { IssueRow(issue: $0.element) } }
@@ -130,7 +131,17 @@ struct ProjectView: View {
 
     @ViewBuilder private var shareButton: some View {
         if let ipa = model.ipa {
-            Section { ShareLink(item: ipa) { BigButtonLabel(title: "Share IPA", icon: "square.and.arrow.up") }.bigButton() }
+            Section {
+                ShareLink(item: ipa) { BigButtonLabel(title: "Share IPA", icon: "square.and.arrow.up") }.bigButton()
+                updateText
+            }
+        }
+    }
+
+    /// Under the large button, when there's a newer version on GitHub.
+    @ViewBuilder private var updateText: some View {
+        if model.source != nil, case .available = model.update {
+            UpdateRow(model: model).frame(maxWidth: .infinity).listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
         }
     }
 
@@ -146,6 +157,7 @@ struct ProjectView: View {
             } else {
                 mainButton("Download Packages", icon: "arrow.down.circle") { Task { await model.download() } }
             }
+            updateText
         } footer: {
             if let obstacle, plan.downloads.isEmpty { Text("Can't build yet. \(obstacle)") }
             else if state == nil || !queue.isRunning {
@@ -164,10 +176,8 @@ struct ProjectView: View {
         Section {
             if model.source != nil {
                 if case .available(let commit) = model.update {
-                    UpdateRow(model: model)
                     NavigationLink("What Changed") { ChangesView(model: model, commit: commit) }
                 }
-                if model.update == .installing { UpdateRow(model: model) }
                 if let problem = model.updateProblem { Text(problem).font(.callout).foregroundStyle(.red) }
                 NavigationLink { GitHubView(model: model) } label: { LabeledContent("GitHub", value: model.isChecking ? "Checking for update…" : model.update == .current ? "Up to date" : "") }
             }

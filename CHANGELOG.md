@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.23.2 (30 December 2026)
+- Update is right under the Build button when a project has a newer version
+- Updating a project also builds it
+
 ## 0.23.1 (30 December 2026)
 - New versions of PocketBuild show up at the top of Projects
 - Projects with a newer version only have Update next to their name
