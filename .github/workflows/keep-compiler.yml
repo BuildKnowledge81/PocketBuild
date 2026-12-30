@@ -1,0 +1,34 @@
+name: Keep the compiler
+# GitHub deletes the files of a run after 90 days, but not those of a release. This copies the compiler to one, once.
+on:
+  push:
+    branches: [phone-compiler-next]
+    paths: [.github/workflows/keep-compiler.yml]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  keep:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: compiler-6.4.0
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          gh run download 52277877788 -n swift-for-iphone -D files &
+          gh run download 52347817125 -n engine -D engine &
+          gh run download 52347817125 -n stdlib -D stdlib &
+          for job in $(jobs -p); do wait "$job"; done
+          gzip -t files/swift-for-iphone.tar.gz
+          tar czf files/engine.tar.gz engine
+          tar czf files/stdlib.tar.gz stdlib
+          cp App/Compiler/Licenses.txt files/
+          (cd files && sha256sum -- * > /tmp/checksums.txt && mv /tmp/checksums.txt . && cat checksums.txt)
+          gh release create "$TAG" files/* --prerelease --target "$GITHUB_SHA" --title "Swift 6.4 compiler for iPhone" \
+            --notes "The compiler that PocketBuild has inside, kept here so that GitHub doesn't delete it. You don't need these files to use PocketBuild."
+      - name: Check the copy
+        run: |
+          mkdir copy && gh release download "$TAG" -D copy
+          cd copy && sha256sum -c checksums.txt

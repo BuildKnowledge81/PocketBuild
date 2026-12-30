@@ -3,7 +3,10 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  actions: read
+env:
+  GH_TOKEN: ${{ github.token }}
+  # The release with the finished compiler, made by keep-compiler.yml.
+  COMPILER: compiler-6.4.0
 jobs:
   # Macs can take hours to get, so one is only asked for when the engine's code has changed.
   engine-ready:
@@ -11,8 +14,7 @@ jobs:
     outputs:
       same: ${{ steps.compare.outputs.same }}
     env:
-      # A run of this workflow whose engine can be used again, and the code it was made from.
-      ENGINE_RUN: 52347817125
+      # The code that the release's engine was made from.
       ENGINE_CODE: e78b592b7a08e549b779b130ea16bb4b2cf21549
     steps:
       - uses: actions/checkout@v7
@@ -24,12 +26,7 @@ jobs:
           if git diff --quiet "$ENGINE_CODE" HEAD -- Engine/Engine.cpp Engine/build.sh; then same=true; else same=false; fi
           echo "same=$same" >> "$GITHUB_OUTPUT"
       - if: steps.compare.outputs.same == 'true'
-        uses: actions/download-artifact@v8
-        with:
-          name: engine
-          path: engine
-          run-id: ${{ env.ENGINE_RUN }}
-          github-token: ${{ github.token }}
+        run: gh release download "$COMPILER" -p engine.tar.gz && tar xzf engine.tar.gz
       - if: steps.compare.outputs.same == 'true'
         uses: actions/upload-artifact@v7
         with:
@@ -40,9 +37,6 @@ jobs:
     if: needs.engine-ready.outputs.same != 'true'
     runs-on: macos-26
     timeout-minutes: 60
-    env:
-      # The run of swift-compiler.yml that made the compiler. GitHub keeps its files for 90 days.
-      COMPILER_RUN: 52277877788
     steps:
       - uses: actions/checkout@v7
       - id: cache
@@ -51,11 +45,7 @@ jobs:
           path: engine
           key: engine-52277877788-${{ hashFiles('Engine/Engine.*', 'Engine/build.sh') }}
       - if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/download-artifact@v8
-        with:
-          name: swift-for-iphone
-          run-id: ${{ env.COMPILER_RUN }}
-          github-token: ${{ github.token }}
+        run: gh release download "$COMPILER" -p swift-for-iphone.tar.gz
       - if: steps.cache.outputs.cache-hit != 'true'
         run: |
           mkdir compiler && tar xzf swift-for-iphone.tar.gz -C compiler
