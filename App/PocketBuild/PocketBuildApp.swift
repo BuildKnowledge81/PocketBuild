@@ -18,6 +18,7 @@ struct PocketBuildApp: App {
     init() {
         ClosingReason.startSaving()
         BackgroundBuild.register()
+        BuildModel.prepareMacroTools()
     }
 
     var body: some Scene {

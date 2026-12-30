@@ -6,6 +6,7 @@ Build Xcode projects into IPAs on an iPhone, without a Mac.
 - `Sources/ProjectImporter`: reads Xcode projects, converts asset catalogs and packages IPAs.
 - `Sources/ProjectBuilder`: compiles and links an imported project.
 - `Engine`: the Swift compiler, Clang and LLD as an iPhone library (`build.sh`), and the files describing Swift's standard library (`build-stdlib.sh`). `MiniSDK` describes the few system functions the examples use.
+- `Engine/MacroServer`, `MacroLinker` and `MacroKit`: how the phone makes the macros of packages and runs them as WebAssembly. The finished libraries are in `App/Compiler`, so a PocketBuild that builds PocketBuild adds them.
 - `SwiftCompiler`: builds the Swift compiler for iPhone. Takes hours, so its result is reused.
 
 It builds iPhone apps written in Swift, Objective-C, C and C++, with storyboards, asset catalogs, Core Data and Core ML

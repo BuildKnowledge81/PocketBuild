@@ -218,6 +218,32 @@ final class PackageCodeTests: XCTestCase {
         XCTAssertEqual(known.downloads, [])
         XCTAssertEqual(known.notes, ["PerceptionMacros is from version 2.0.12 of P"])
         XCTAssertEqual(PackageResolver(products: ["Own"], importedFolder: folder).problems.count, 1)
+        // With the tools for it, PocketBuild makes the others itself. Those are the same for all projects, so they're only downloaded once.
+        try write("App/P/Package.swift", #"""
+        let package = Package(name: "P", products: [.library(name: "Own", targets: ["Own"])], dependencies: [.package(url: "https://github.com/swiftlang/swift-syntax", from: "600.0.0")], targets: [
+            .target(name: "Own", dependencies: ["OwnMacros", "Shared"]), .target(name: "Shared"),
+            .macro(name: "OwnMacros", dependencies: ["Shared", "Other-Macros", .product(name: "SwiftCompilerPlugin", package: "swift-syntax")]),
+            .macro(name: "Other-Macros", dependencies: ["SwiftSyntax"])])
+        """#)
+        try write("App/P/Sources/Shared/A.swift")
+        try write("App/P/Sources/Other-Macros/A.swift")
+        MacroKit.folder = folder.appendingPathComponent("Tools")
+        defer { MacroKit.folder = nil }
+        var own = PackageResolver(products: ["Own"], importedFolder: folder)
+        XCTAssertEqual(own.problems, [])
+        XCTAssertEqual(own.modules.map(\.name), ["Shared", "Own"])
+        XCTAssertEqual(own.modules.last?.dependencies, ["Shared"])
+        XCTAssertEqual(own.macros.map(\.name), ["OwnMacros"])
+        XCTAssertEqual(own.macros.first?.modules.map(\.name), ["Shared", "Other_Macros", "OwnMacros"])
+        XCTAssertEqual(own.downloads, [MacroKit.download])
+        XCTAssertEqual(own.missing, ["the tools for macros"])
+        try write("Tools/Kit \(MacroKit.version)/version.txt")
+        try write("Tools/Kit 0/version.txt")
+        MacroKit.removeOldKits()
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.appendingPathComponent("Tools").path), ["Kit \(MacroKit.version)"])
+        own = PackageResolver(products: ["Own"], importedFolder: folder)
+        XCTAssertEqual(own.downloads, [])
+        XCTAssertEqual(own.missing, [])
         // The code that the build script works out, for files in alphabetical order.
         let files = ["b", "a"].map { folder.appendingPathComponent($0) }
         try write("a", "1234")

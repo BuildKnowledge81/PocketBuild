@@ -44,6 +44,8 @@ var folder = input
 var temporary: URL?
 func cleanUp() { if let temporary { try? FileManager.default.removeItem(at: temporary) } }
 
+MacroKit.folder = ProcessInfo.processInfo.environment["POCKETBUILD_MACROS"].map { URL(fileURLWithPath: $0) }
+
 do {
     if !isDirectory.boolValue {
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("pocketbuild-" + UUID().uuidString)

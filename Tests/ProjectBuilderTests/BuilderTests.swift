@@ -554,6 +554,117 @@ final class BuilderTests: XCTestCase {
         XCTAssertTrue(log.contains("FAILED: The Swift code didn't compile"), log)
     }
 
+    /// Also needs the output of Engine/MacroKit/build.sh, and the libraries from Engine/MacroServer and Engine/MacroLinker next to the engine.
+    func testMakesMacrosOfPackages() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let engine = environment["BUILD_ENGINE"], environment["SWIFT_FRONTEND"] != nil, let library = environment["SWIFT_LIBRARY"], let kit = environment["MACRO_KIT"] else {
+            throw XCTSkip("The tools for macros aren't set up")
+        }
+        let folder = self.folder!, files = FileManager.default, stdlib = URL(fileURLWithPath: library)
+        try files.removeItem(at: folder.appendingPathComponent("Hello"))
+        try files.copyItem(at: repo.appendingPathComponent("Examples/HelloSwift"), to: folder.appendingPathComponent("Hello"))
+        func write(_ path: String, _ text: String) throws {
+            let file = folder.appendingPathComponent(path)
+            try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: file)
+        }
+        let projectFile = folder.appendingPathComponent("Hello/HelloSwift.xcodeproj/project.pbxproj")
+        try Data(String(contentsOf: projectFile, encoding: .utf8)
+            .replacingOccurrences(of: "dependencies = ();", with: "dependencies = (); packageProductDependencies = (KIT, );")
+            .replacingOccurrences(of: "objects = {", with: "objects = { KIT = { isa = XCSwiftPackageProductDependency; productName = Kit; };").utf8).write(to: projectFile)
+        try write("Hello/Kit/Package.swift", """
+        let package = Package(name: "Kit", products: [.library(name: "Kit", targets: ["Kit"])], dependencies: [.package(url: "https://github.com/swiftlang/swift-syntax", from: "600.0.0")], targets: [
+            .target(name: "Kit", dependencies: ["KitMacros"]), .target(name: "Words"),
+            .macro(name: "KitMacros", dependencies: ["Words", .product(name: "SwiftSyntaxMacros", package: "swift-syntax"), .product(name: "SwiftCompilerPlugin", package: "swift-syntax")])])
+        """)
+        try write("Hello/Kit/Sources/Kit/Kit.swift", """
+        @freestanding(expression) public macro length(_ text: StaticString) -> Int = #externalMacro(module: "KitMacros", type: "Length")
+        @attached(member, names: arbitrary) public macro Names() = #externalMacro(module: "KitMacros", type: "Names")
+        @Names public enum Two { case one, two }
+        public let four = #length("four")
+        """)
+        try write("Hello/Kit/Sources/Words/Words.swift", "public func count(_ text: String) -> Int { text.count }")
+        let plugin = """
+        import Foundation
+        import SwiftCompilerPlugin
+        import SwiftSyntax
+        import SwiftSyntaxMacros
+        import Words
+
+        struct Length: ExpressionMacro {
+            static func expansion(of node: some FreestandingMacroExpansionSyntax, in context: some MacroExpansionContext) throws -> ExprSyntax {
+                guard let text = node.arguments.first?.expression.as(StringLiteralExprSyntax.self)?.representedLiteralValue else { throw Problem.noText }
+                return "\\(raw: count(text.trimmingCharacters(in: .whitespaces)))"
+            }
+        }
+        struct Names: MemberMacro {
+            static func expansion(of node: AttributeSyntax, providingMembersOf declaration: some DeclGroupSyntax, conformingTo protocols: [TypeSyntax],
+                                  in context: some MacroExpansionContext) throws -> [DeclSyntax] {
+                guard declaration.is(EnumDeclSyntax.self) else { throw Problem.noEnum }
+                let names = declaration.memberBlock.members.compactMap { $0.decl.as(EnumCaseDeclSyntax.self) }.flatMap(\\.elements).map(\\.name.text)
+                return names.map { "public static let \\(raw: $0)Name: StaticString = \\"\\(raw: $0.capitalized)\\"" }
+            }
+        }
+        enum Problem: Error, CustomStringConvertible {
+            case noText, noEnum
+            var description: String { self == .noText ? "It needs a text" : "It only works on an enum" }
+        }
+        @main struct Plugin: CompilerPlugin { let providingMacros: [Macro.Type] = [Length.self, Names.self] }
+        """
+        try write("Hello/Kit/Sources/KitMacros/Plugin.swift", plugin)
+        try write("Hello/HelloSwift/Extra.swift", """
+        import Kit
+        let checks: [Int] = [#length(" abc "), four]
+        let names: [StaticString] = [Two.oneName, Two.twoName]
+        """)
+        MacroKit.folder = folder.appendingPathComponent("Tools")
+        defer { MacroKit.folder = nil }
+        try files.createDirectory(at: folder.appendingPathComponent("Tools"), withIntermediateDirectories: true)
+        try files.createSymbolicLink(at: XCTUnwrap(MacroKit.place), withDestinationURL: URL(fileURLWithPath: kit))
+        let sdk = folder.appendingPathComponent("SDK")
+        try files.copyItem(at: miniSDK, to: sdk)
+        try files.copyItem(at: stdlib.appendingPathComponent("lib"), to: sdk.appendingPathComponent("usr/lib/swift"))
+        var builder = ProjectBuilder(engine: try BuildEngine(library: URL(fileURLWithPath: engine)), sdk: sdk,
+                                     swiftResources: stdlib.appendingPathComponent("resources"), moduleCache: folder.appendingPathComponent("cache"))
+        let store = folder.appendingPathComponent("Made")
+        builder.macroFolder = store
+        let output = folder.appendingPathComponent("Hello.ipa"), scratch = folder.appendingPathComponent("scratch")
+        final class Text: @unchecked Sendable { var value = "" }
+        func build() throws -> String {
+            let text = Text()
+            do {
+                try builder.build(try plan(), importedFolder: folder, scratch: scratch, output: output) { text.value += $0 }
+            } catch { text.value += "FAILED: \(error)" }
+            return text.value
+        }
+        var log = try build()
+        XCTAssertTrue(log.contains("Done in"), log)
+        XCTAssertTrue(log.contains("Macro KitMacros (1 of 1)"), log)
+        let program = try Data(contentsOf: scratch.appendingPathComponent("program"))
+        for text in ["One", "Two"] { XCTAssertNotNil(program.range(of: Data((text + "\0").utf8)), text) }
+        // Nothing of the macro goes in the app, and the next project with the same one doesn't make it again.
+        XCTAssertNil(program.range(of: Data("It only works on an enum".utf8)))
+        log = try build()
+        XCTAssertTrue(log.contains("Done in") && !log.contains("Macro KitMacros"), log)
+        // What a macro says about wrong code has the place in the project.
+        try write("Hello/HelloSwift/Wrong.swift", "import Kit\n@Names struct Wrong {}")
+        log = try build()
+        XCTAssertTrue(log.contains("Hello/HelloSwift/Wrong.swift:2:1: error: It only works on an enum"), log)
+        try files.removeItem(at: folder.appendingPathComponent("Hello/HelloSwift/Wrong.swift"))
+        // A new version of a macro is another macro.
+        try write("Hello/Kit/Sources/KitMacros/Plugin.swift", plugin.replacingOccurrences(of: "$0.capitalized", with: "$0.uppercased()"))
+        log = try build()
+        XCTAssertTrue(log.contains("Done in") && log.contains("Macro KitMacros"), log)
+        XCTAssertNotNil(try Data(contentsOf: scratch.appendingPathComponent("program")).range(of: Data("TWO\0".utf8)))
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: store.path).count, 2)
+        ProjectBuilder.trimMacros(in: store, keeping: 1, limit: 0)
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: store.path).count, 1)
+        // One that crashes stops the build with an explanation, and not PocketBuild.
+        try write("Hello/Kit/Sources/KitMacros/Plugin.swift", plugin.replacingOccurrences(of: "throw Problem.noText", with: "fatalError()").replacingOccurrences(of: "guard let text", with: "guard false, let text"))
+        log = try build()
+        XCTAssertTrue(log.contains("Hello/Kit/Sources/Kit/Kit.swift:4:19: error: The macro KitMacros stopped") && log.contains("FAILED"), log)
+    }
+
     func testSystemMessagesAreLeftOut() {
         let noise = "2026-12-28 15:32:15.073 PocketBuild[10511:805606] IAPAppRegisterClient: capabilities 0x8020\n"
         let real = "a.swift:1:2: error: wrong [see note]\n    let x = 1\n        ^\n"

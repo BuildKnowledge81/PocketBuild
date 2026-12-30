@@ -83,6 +83,8 @@ final class BuildMemory: @unchecked Sendable {
     private let places: [(path: String, name: String)]
     private let project: URL, downloads: URL, scratch: URL, skipped: Set<String>
     private(set) var reused = 0
+    /// The finished macros of the project's packages. Their folders have names that change with what's in them.
+    var macros: [URL] = []
 
     /// - Parameter places: the most specific folders first.
     init(cache: BuildCache?, project: URL, downloads: URL, scratch: URL, places: [(path: String, name: String)]) {

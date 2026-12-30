@@ -25,6 +25,8 @@ public struct ProjectBuilder {
     public var leftOutLibraries: Set<String> = []
     /// A folder with parts of Swift that apps need inside them on older versions of iOS.
     public var swiftLibraries: URL?
+    /// Where to keep finished macros of packages, for every project that uses them.
+    public var macroFolder: URL?
 
     public init(engine: BuildEngine, sdk: URL, swiftResources: URL, moduleCache: URL) {
         self.engine = engine
@@ -133,6 +135,10 @@ public struct ProjectBuilder {
             made[name] = Array(products.objects[before...])
         }
 
+        var macros: [PackageMacro] = []
+        for macro in ([plan] + plan.extensions).flatMap(\.packageMacros) where !macros.contains(where: { $0.name == macro.name }) { macros.append(macro) }
+        memory.macros = try makeMacros(macros, url: url, scratch: scratch, log: log, tidy: tidy)
+
         // The app's code for Siri can be in a different part of the project than the file that describes it.
         let hasIntents = plan.resources.contains { $0.hasSuffix(".intentdefinition") }
         let intentCode = !hasIntents ? [] : ([plan] + plan.frameworks).flatMap(\.swiftFiles).compactMap { try? String(contentsOf: url($0), encoding: .utf8) }.filter { $0.contains("Intent") }
@@ -214,7 +220,7 @@ public struct ProjectBuilder {
     }
 
     /// Says how long something took, if that was long enough to notice.
-    private static func timed<Result>(_ log: (String) -> Void, _ work: () throws -> Result) rethrows -> Result {
+    static func timed<Result>(_ log: (String) -> Void, _ work: () throws -> Result) rethrows -> Result {
         let start = Date()
         defer {
             let time = Date().timeIntervalSince(start)
@@ -536,6 +542,7 @@ public struct ProjectBuilder {
             "-O", "-enable-objc-interop", "-diagnostic-style", "llvm", "-no-color-diagnostics",
         ]
         if let version = PhoneSDK.version(of: sdk) { arguments += ["-target-sdk-version", version] }
+        for macro in memory?.macros ?? [] { arguments += ["-load-plugin-library", macro.path] }
         // Only main.swift may have code outside functions.
         if !files.contains(where: { $0.hasSuffix("/main.swift") }) { arguments.append("-parse-as-library") }
         for module in ["_Concurrency", "_StringProcessing"] where !Self.hasModule(module, in: sdk) {

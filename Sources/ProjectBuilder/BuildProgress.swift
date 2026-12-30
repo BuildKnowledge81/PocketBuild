@@ -42,6 +42,7 @@ public final class BuildProgress: @unchecked Sendable {
         }
         // Packages and frameworks that an extension shares with the app are compiled once.
         for program in [plan] + plan.extensions {
+            for macro in program.packageMacros where names.insert("Macro " + macro.name).inserted { seconds += ProjectBuilder.seconds(for: macro, url: url) }
             for module in program.packageModules where names.insert("Package " + module.name).inserted { add(module.swiftFiles, module.clangFiles) }
             for framework in program.frameworks where names.insert("Framework " + framework.target).inserted { add(framework.swiftFiles, framework.clangFiles) }
             add(program.swiftFiles, program.clangFiles)

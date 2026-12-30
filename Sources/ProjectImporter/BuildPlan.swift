@@ -84,6 +84,8 @@ public struct BuildPlan: Codable {
     public var packages: [String] = []
     /// Package modules that came with the project, in the order they need compiling.
     public var packageModules: [PackageModule] = []
+    /// Macros of packages, which are made before anything else.
+    public var packageMacros: [PackageMacro] = []
     /// The project's own frameworks, in the order they need compiling. They become part of the app's program.
     /// Their packages, resources and libraries are listed with the app's.
     public var frameworks: [BuildPlan] = []
@@ -115,7 +117,7 @@ public struct BuildPlan: Codable {
 
     private enum CodingKeys: String, CodingKey {
         case project, target, bundleID, minimumOS, swiftVersion, swiftFiles, clangFiles, resources, shaders
-        case infoPlist, entitlements, imports, macros, packageProducts, packages, packageModules, frameworks, publicHeaders, pod, fileFlags, resourceBundles, intentsWithoutCode, downloads, extensions, extensionFolder, linkerArguments, libraries, headerFolders, issues
+        case infoPlist, entitlements, imports, macros, packageProducts, packages, packageModules, packageMacros, frameworks, publicHeaders, pod, fileFlags, resourceBundles, intentsWithoutCode, downloads, extensions, extensionFolder, linkerArguments, libraries, headerFolders, issues
     }
 
     /// The app's asset catalogs, converted.
@@ -455,6 +457,10 @@ public enum ProjectImporter {
             }, traits: Dictionary(project.packages.map { (PackageDownload(location: $0.location).identity, $0.traits ?? ["default"]) }) { $0 + $1 }, importedFolder: importedFolder)
             plan.downloads = resolved.downloads
             plan.packageModules = resolved.modules
+            plan.packageMacros = resolved.macros
+            if !resolved.macros.isEmpty {
+                add(.note, "Macros of packages", "PocketBuild makes these itself: \(list(resolved.macros.map(\.name))). That's only needed once, also for other projects that use them.")
+            }
             if !resolved.missing.isEmpty {
                 add(.blocked, "Packages to download", "Not included in the project: \(list(resolved.missing)).")
             }

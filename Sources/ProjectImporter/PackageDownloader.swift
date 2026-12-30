@@ -72,6 +72,8 @@ public struct PackageDownload: Codable, Equatable {
     /// Where to put a package or a single file, when that isn't up to its name.
     public var folder: String?
     public var file: String?
+    /// For the tools that make macros, which every project shares.
+    public var isMacroKit: Bool?
 
     /// Different things can come from the same address, such as two versions.
     var key: String { [location, folder ?? "", libraryFolder ?? "", file ?? ""].joined(separator: "\n") }
@@ -156,6 +158,7 @@ public struct PackageDownloader {
     private func download(_ package: PackageDownload) async throws {
         if let library = package.libraryFolder { return try await downloadLibrary(package, to: library) }
         if let file = package.file { return try await downloadFile(package, to: file) }
+        if package.isMacroKit == true { return try await downloadMacroKit(package) }
         guard let repository = Repository(package.location) else {
             throw ImportError("Packages can only be downloaded from GitHub and GitLab, not \(package.location)")
         }
@@ -271,6 +274,16 @@ public struct PackageDownloader {
         let target = folder.deletingLastPathComponent().appendingPathComponent(path)
         try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: target, options: .atomic)
+    }
+
+    private func downloadMacroKit(_ package: PackageDownload) async throws {
+        guard let place = MacroKit.place, let url = URL(string: package.location) else { return }
+        // Another project may have downloaded it by now.
+        if MacroKit.isInstalled { return }
+        log("Downloading the tools for macros. Every project uses these, so this only happens once\n")
+        try FileManager.default.createDirectory(at: place.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try await fetch(url, to: place, name: "Tools for macros", checksum: package.checksum, dropFirstFolder: false)
+        MacroKit.removeOldKits()
     }
 
     private func downloadLibrary(_ package: PackageDownload, to path: String) async throws {

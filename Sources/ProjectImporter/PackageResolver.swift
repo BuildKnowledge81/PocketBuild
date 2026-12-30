@@ -41,6 +41,8 @@ struct PackageResolver {
     private(set) var problems: [String] = []
     /// Macros that come with PocketBuild and differ from the ones in the project.
     private(set) var notes: [String] = []
+    /// Macros that PocketBuild has to make itself.
+    private(set) var macros: [PackageMacro] = []
     /// Programs that packages run while building, which iOS can't.
     private(set) var plugins: [String] = []
     /// Packages with code that couldn't be followed, which may not matter.
@@ -52,6 +54,8 @@ struct PackageResolver {
     private var packages: [Package] = []
     private var visited: Set<String> = []
     private var unreadable: [String] = []
+    /// Whether this is about code that runs while compiling, and not in the app.
+    private var isInMacro = false
 
     /// - Parameters:
     ///   - sources: the packages that the project itself lists.
@@ -132,7 +136,8 @@ struct PackageResolver {
         }
         switch target.kind {
         case .target, .executableTarget: break
-        case .macro: addMacro(target, in: package); return
+        case .macro:
+            if !isInMacro { addMacro(target, in: package); return }
         case .plugin: report("\(name) is a build plugin, which has to run while compiling"); return
         case .binaryTarget: addLibrary(target, in: package); return
         case .systemLibrary: addSystemLibrary(target, in: package); return
@@ -144,6 +149,10 @@ struct PackageResolver {
             report("\(package.name): can't fully read the \(part)")
         }
         for dependency in target.dependencies {
+            if isInMacro, dependency.name.hasPrefix("Swift"), dependency.package?.lowercased() == "swift-syntax" || MacroKit.products.contains(dependency.name) {
+                if !MacroKit.products.contains(dependency.name) { report("\(package.name): its macros need \(dependency.name), which PocketBuild doesn't have") }
+                continue
+            }
             if dependency.package == nil, package.manifest.targets.contains(where: { $0.name == dependency.name }) {
                 addTarget(dependency.name, in: package)
             } else {
@@ -177,13 +186,32 @@ struct PackageResolver {
 
     private mutating func addMacro(_ target: PackageManifest.Target, in package: Package) {
         guard let macros = PackageMacros.ready[target.name] else {
-            report("\(package.name) has macros of its own (\(target.name)). iOS can't run those, and PocketBuild doesn't come with them")
-            return
+            guard MacroKit.folder != nil else {
+                report("\(package.name) has macros of its own (\(target.name)). iOS can't run those, and PocketBuild doesn't come with them")
+                return
+            }
+            return addOwnMacro(target, in: package)
         }
         var code = PackageModule(name: target.name, package: package.name)
         if let folder = sourceFolder(of: target, in: package) { collect(target, in: folder, into: &code) }
         if !macros.match(code.swiftFiles.map { URL(fileURLWithPath: base).appendingPathComponent($0) }) {
             notes.append("\(target.name) is from version \(macros.version) of \(package.name)")
+        }
+    }
+
+    /// The macro and what it uses are compiled separately from the app's code, even if the app has some of the same modules.
+    private mutating func addOwnMacro(_ target: PackageManifest.Target, in package: Package) {
+        let app = (modules, visited)
+        (modules, visited, isInMacro) = ([], [], true)
+        addTarget(target.name, in: package)
+        let parts = modules
+        (modules, visited, isInMacro) = (app.0, app.1.union([package.folder.path + "\n" + target.name]), false)
+        for part in parts where !part.clangFiles.isEmpty || part.library != nil { report("\(package.name): its macros use code that isn't Swift (\(part.name))") }
+        guard parts.last?.name == Self.moduleName(target.name) else { return }
+        macros.append(PackageMacro(name: Self.moduleName(target.name), modules: parts))
+        if !MacroKit.isInstalled, !downloads.contains(MacroKit.download) {
+            downloads.append(MacroKit.download)
+            missing.append("the tools for macros")
         }
     }
 

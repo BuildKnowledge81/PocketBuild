@@ -8,6 +8,7 @@ struct SettingsView: View {
     @State private var asksToDelete = false
     @State private var problem: String?
     @State private var savedSize: Int?
+    @State private var hasMacroTools = MacroKit.isInstalled
     let onShowWelcome: () -> Void
 
     var body: some View {
@@ -30,9 +31,15 @@ struct SettingsView: View {
                         savedSize = 0
                     }
                     .disabled(savedSize == nil || savedSize == 0)
+                    if hasMacroTools {
+                        Button("Delete Tools for Macros", role: .destructive) {
+                            if let place = MacroKit.place { try? FileManager.default.removeItem(at: place) }
+                            hasMacroTools = MacroKit.isInstalled
+                        }
+                    }
                     NavigationLink { SavedBuildsView() } label: { Label("Saved Builds", systemImage: "clock") }
                 } header: { Text("Storage") } footer: {
-                    Text("These make the next builds faster. After clearing them, each project takes longer once.")
+                    Text("These make the next builds faster. After clearing them, each project takes longer once." + (hasMacroTools ? " The tools for macros are shared by all projects. If you delete them, projects that need them download them again." : ""))
                 }
                 Section("Help") {
                     NavigationLink { HelpView() } label: { Label("Questions and Problems", systemImage: "questionmark.circle") }
@@ -73,7 +80,7 @@ struct HelpView: View {
     private static let topics: [(name: String, answers: [Answer])] = [
         ("Getting started", [
             Answer(question: "What can PocketBuild build?", text: "iPhone apps from Xcode projects, written in Swift, Objective-C, C or C++. Widgets and other extensions, Swift packages and CocoaPods work too."),
-            Answer(question: "What can't it build?", text: "Apple Watch apps, App Clips, Mac and Apple TV apps, and apps made with React Native, Expo or Flutter. Packages with their own macros only work if PocketBuild comes with those macros."),
+            Answer(question: "What can't it build?", text: "Apple Watch apps, App Clips, Mac and Apple TV apps, and apps made with React Native, Expo or Flutter."),
             Answer(question: "How do I import a project?", text: "Tap + and choose a zip, a folder or a GitHub link. The project needs its .xcodeproj file. Loose Swift files aren't enough."),
             Answer(question: "Does it need the internet?", text: "Only to import from GitHub, check for updates and download packages. After that, building works offline."),
             Answer(question: "Is my code sent anywhere?", text: "No. The compiler runs on this iPhone."),
@@ -81,6 +88,7 @@ struct HelpView: View {
         ("Building", [
             Answer(question: "The Build button is gray", text: "The reason is in small text under it, and in Things to know. Usually the SDK or some packages are missing. If there's a Download packages button, tap that first."),
             Answer(question: "A library isn't in the project", text: "Some projects use a library that a script makes on a computer, so it's in neither the project nor its packages. If the app can do without it, turn on Build without it on the project page. The parts that need it won't work. Otherwise, add the finished .a file to the project where its settings expect it."),
+            Answer(question: "What are the tools for macros?", text: "Macros are small programs in some packages that write code while your app is being built. PocketBuild comes with the most common ones and makes the others itself. For that it needs some tools, which it downloads once for all projects. A finished macro is also shared, so the next project that has it doesn't wait again. None of this makes your apps larger."),
             Answer(question: "The build stopped with an error", text: "Look for the first line with the word error. It has the file and the line number. Hold the log to select and copy it, for example to ask an AI about it. You can fix the file under Files, and then build again."),
             Answer(question: "PocketBuild closes during a build", text: "It probably ran out of memory. Close other apps and try again. For large projects, sign PocketBuild with Increased Memory Limit turned on, if your signing service offers it."),
             Answer(question: "How long does a build take?", text: "Small apps take seconds and large ones a few minutes. The next time, only the parts that changed are compiled again."),

@@ -39,6 +39,21 @@ final class BuildModel: ObservableObject {
         try BuildEngine(library: Bundle.main.bundleURL.appendingPathComponent("Frameworks/BuildEngine.framework/BuildEngine"))
     }
 
+    /// Finished macros of packages, for all projects.
+    private nonisolated static var macroFolder: URL { URL.cachesDirectory.appendingPathComponent("Macros") }
+
+    /// A copy of PocketBuild without the linker for macros can't make any, so then it doesn't offer to download the tools either.
+    nonisolated static func prepareMacroTools() {
+        guard FileManager.default.fileExists(atPath: Bundle.main.bundleURL.appendingPathComponent("Frameworks/libSwiftMacroLinker.dylib").path) else { return }
+        var folder = URL.applicationSupportDirectory.appendingPathComponent("Macros")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // They can be downloaded again.
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? folder.setResourceValues(values)
+        MacroKit.folder = folder
+    }
+
     private nonisolated static var cacheFolder: URL { URL.cachesDirectory.appendingPathComponent("Built") }
 
     /// What was compiled before. It's only used again with the same PocketBuild, compiler and SDK.
@@ -55,7 +70,7 @@ final class BuildModel: ObservableObject {
     static func savedSize() async -> Int {
         await Task.detached {
             var total = 0
-            for folder in [cacheFolder, URL.cachesDirectory.appendingPathComponent("Modules")] {
+            for folder in [cacheFolder, macroFolder, URL.cachesDirectory.appendingPathComponent("Modules")] {
                 let found = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.fileSizeKey])
                 while let file = found?.nextObject() as? URL { total += (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 }
             }
@@ -66,6 +81,7 @@ final class BuildModel: ObservableObject {
     /// Makes the next build compile everything.
     static func forgetEarlierBuilds() {
         try? FileManager.default.removeItem(at: cacheFolder)
+        try? FileManager.default.removeItem(at: macroFolder)
         try? FileManager.default.removeItem(at: URL.cachesDirectory.appendingPathComponent("Modules"))
     }
 
@@ -265,6 +281,7 @@ final class BuildModel: ObservableObject {
                                          swiftResources: Bundle.main.bundleURL.appendingPathComponent("SwiftResources"),
                                          moduleCache: URL.cachesDirectory.appendingPathComponent("Modules"))
             builder.cache = Self.cache
+            builder.macroFolder = Self.macroFolder
             builder.progress = tracker
             if isLeavingOut { builder.leftOutLibraries = Set(missingLibraries) }
             builder.ownCompiler = OwnCompiler(app: Bundle.main.bundleURL)
