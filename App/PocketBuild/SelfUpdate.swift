@@ -22,6 +22,8 @@ final class SelfUpdate: ObservableObject {
     var newReleases: [Release] { releases.filter { $0.isNewer(than: Self.current) } }
     @Published private(set) var model: BuildModel?
     private var commit = ""
+    private var lastCheck = Date.distantPast
+    private var isChecking = false
     private var download: Task<Void, Error>?
     private var isCancelled = false
 
@@ -34,8 +36,12 @@ final class SelfUpdate: ObservableObject {
 
     /// - Parameter isQuiet: for when nobody asked, so that being offline isn't a problem.
     func check(isQuiet: Bool = false) async {
-        guard state != .checking, !isWorking else { return }
-        (state, problem) = (.checking, nil)
+        guard !isChecking, !isWorking else { return }
+        isChecking = true
+        defer { isChecking = false }
+        let before = state
+        // An update that was already found stays on the screen, and so does the reason if it stopped.
+        if !isQuiet || before != .available { (state, problem) = (.checking, nil) }
         do {
             let found = try await RepositoryImporter.branches(of: Self.location, token: nil)
             guard let commit = found.branches.first(where: { $0.name == Self.branch })?.commit else { throw ImportError("PocketBuild's page has no branch named \(Self.branch)") }
@@ -43,7 +49,10 @@ final class SelfUpdate: ObservableObject {
             guard let version = await RepositoryImporter.appVersion(of: source, project: "App/PocketBuild.xcodeproj", target: "PocketBuild", token: nil) else {
                 throw ImportError("GitHub didn't say which version is the newest. Try again later")
             }
-            if commit != self.commit { stage = .waiting }
+            // It may have been started in the meantime.
+            guard !isWorking else { return }
+            lastCheck = Date()
+            if commit != self.commit { (stage, problem) = (.waiting, nil) }
             (self.commit, newest) = (commit, version)
             state = version.compare(Self.current, options: .numeric) == .orderedDescending ? .available : .current
             if releases.first?.version != version, let data = await RepositoryImporter.file("CHANGELOG.md", of: source, token: nil) {
@@ -52,9 +61,16 @@ final class SelfUpdate: ObservableObject {
                 UserDefaults.standard.set(text, forKey: Self.changelogKey)
             }
         } catch {
-            state = .unknown
+            guard !isWorking else { return }
+            state = isQuiet ? before : .unknown
             if !isQuiet { problem = Self.describe(error) }
         }
+    }
+
+    /// Checks when PocketBuild is opened, but not again and again. One that's ready to install isn't replaced.
+    func checkSometimes() async {
+        guard stage != .ready, Date().timeIntervalSince(lastCheck) > 15 * 60 else { return }
+        await check(isQuiet: true)
     }
 
     func start() async {

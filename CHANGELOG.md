@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.23.1 (30 December 2026)
+- New versions of PocketBuild show up at the top of Projects
+- Projects with a newer version only have Update next to their name
+
 ## 0.23.0 (30 December 2026)
 - When a library is missing, How to Get It shows where to find it and adds it to the project
 - Build Speed in Settings: Automatic, Steady or Fast

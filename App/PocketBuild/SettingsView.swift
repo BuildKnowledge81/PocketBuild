@@ -168,7 +168,7 @@ struct HelpView: View {
             Answer(question: "What does the note about Metal shaders mean?", text: "Shaders are small programs for the graphics chip. Xcode translates them while building. PocketBuild puts them in the app, and iOS translates them when the app starts. That works for most of them."),
         ]),
         ("GitHub", [
-            Answer(question: "How do I update a project?", text: "Projects from GitHub with a newer version have Update next to their name. Tap Update at the top of the list to update them all and add them to the queue, or open one, see What Changed and tap Update there. Projects from a zip can't be updated this way."),
+            Answer(question: "How do I update a project?", text: "Projects from GitHub with a newer version have Update next to their name. Open one, see What Changed and tap Update there. Projects from a zip can't be updated this way."),
             Answer(question: "How do I import a private project?", text: "Paste its link. When GitHub can't find it, PocketBuild asks for a key and shows how to make one. Each project keeps its own key, which you can change on the project page under GitHub → Key."),
             Answer(question: "How do I import someone else's private project?", text: "Ask them for a key that can only read that project. They can cancel it at any time. Or ask for a zip of the project, which needs no key."),
             Answer(question: "Why can't my project be found?", text: "Check the link. If the project is private, its key may have expired. Replace it on the project page under GitHub → Key."),
@@ -183,7 +183,7 @@ struct HelpView: View {
             Answer(question: "Can I put an app in the App Store?", text: "Not with an IPA from PocketBuild. Apple only accepts apps built with Xcode."),
         ]),
         ("SDK and updates", [
-            Answer(question: "How do I update PocketBuild?", text: "Open Settings and look at Version. If there's a new one, tap Update. PocketBuild downloads it and builds it on this iPhone, which takes a minute or two. Then share it to your signing app and install it over this one. Your projects stay."),
+            Answer(question: "How do I update PocketBuild?", text: "When there's a new version, Update PocketBuild shows up at the top of Projects. It's also in Settings, next to Version. PocketBuild downloads it and builds it on this iPhone, which takes a minute or two. Then share it to your signing app and install it over this one. Your projects stay."),
             Answer(question: "Does my SDK have to match my iOS version?", text: "No. An older SDK is fine. You only need a newer one to use Apple's newest features."),
             Answer(question: "Why does nothing build after I changed the SDK?", text: "The new SDK may need a newer PocketBuild. Go back to your old SDK in Settings until there's an update."),
         ]),

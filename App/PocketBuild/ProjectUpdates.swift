@@ -8,8 +8,6 @@ final class ProjectUpdates: ObservableObject {
     /// The newest version of each project that isn't up to date.
     @Published private(set) var available: [String: String] = [:]
     @Published private(set) var isChecking = false
-    /// What's being updated now, if anything is.
-    @Published private(set) var progress: String?
     private var lastCheck = Date.distantPast
 
     func set(_ commit: String?, for project: String) { if available[project] != commit { available[project] = commit } }
@@ -17,7 +15,7 @@ final class ProjectUpdates: ObservableObject {
     /// Asks for each project that came from GitHub. Being offline isn't a problem.
     /// - Parameter isForced: also asks if that was just done.
     func check(_ projects: [SavedProject], isForced: Bool = false) async {
-        guard !isChecking, progress == nil, isForced || Date().timeIntervalSince(lastCheck) > 15 * 60 else { return }
+        guard !isChecking, isForced || Date().timeIntervalSince(lastCheck) > 15 * 60 else { return }
         isChecking = true
         defer { isChecking = false }
         var isOnline = false
@@ -36,29 +34,6 @@ final class ProjectUpdates: ObservableObject {
             }
         }
         if isOnline { lastCheck = Date() }
-    }
-
-    /// Updates all of these and puts them in the queue.
-    /// - Returns: why some of them were left out.
-    func install(_ projects: [SavedProject]) async -> [String] {
-        guard progress == nil else { return [] }
-        defer { progress = nil }
-        var problems: [String] = []
-        for (number, project) in projects.enumerated() {
-            guard let commit = available[project.name] else { continue }
-            progress = "Updating \(project.title)" + (projects.count > 1 ? " (\(number + 1) of \(projects.count))" : "")
-            let edited = await Task.detached(priority: .userInitiated) { RepositoryImporter.editedFiles(in: project.folder) }.value
-            guard edited.isEmpty else { problems.append("\(project.title) has files that you edited. Update it on its own page, where you can choose whether to replace them."); continue }
-            let model = BuildModel.model(for: project)
-            guard !model.isBuilding else { problems.append("\(project.title) is busy. Try again when it's finished."); continue }
-            await model.load()
-            await model.install(commit)
-            guard model.update == .current else { problems.append("\(project.title): \(model.updateProblem ?? "The update was stopped.")"); continue }
-            // The same app for iPhone and Apple TV counts as one.
-            let plans = model.hasBothPlatforms ? model.plans : Array(model.plans.prefix(1))
-            for plan in plans where model.obstacle(for: plan) == nil { BuildQueue.shared.add(plan, of: project) }
-        }
-        return problems
     }
 }
 

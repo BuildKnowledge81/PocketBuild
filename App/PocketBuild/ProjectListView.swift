@@ -20,6 +20,8 @@ struct ProjectListView: View {
     @State private var asksToDelete = false
     @State private var deleting: [SavedProject] = []
     @ObservedObject private var updates = ProjectUpdates.shared
+    @ObservedObject private var ownUpdate = SelfUpdate.shared
+    @State private var showsUpdate = false
 
     var body: some View {
         NavigationStack(path: $navigator.path) {
@@ -79,7 +81,10 @@ struct ProjectListView: View {
                     guard phase == .active else { return }
                     library.reload()
                     Task { await updates.check(library.projects) }
+                    Task { await ownUpdate.checkSometimes() }
                 }
+                .task { await ownUpdate.checkSometimes() }
+                .sheet(isPresented: $showsUpdate) { UpdateView() }
                 .task(id: library.projects) { await updates.check(library.projects) }
                 .alert("PocketBuild", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
                     Button("OK") {}
@@ -124,21 +129,20 @@ struct ProjectListView: View {
         }
     }
 
+    /// Only for PocketBuild itself. Projects have Update next to their name.
     @ViewBuilder private var updateSection: some View {
-        let old = library.projects.filter { updates.available[$0.name] != nil }
-        if let progress = updates.progress {
-            Section { HStack { Text(progress).foregroundStyle(.secondary); Spacer(); ProgressView() } }
-        } else if !old.isEmpty {
+        if ownUpdate.isWorking || ownUpdate.stage == .ready || ownUpdate.state == .available {
             Section {
-                Button { update(old) } label: { Label(old.count == 1 ? "Update \(old[0].title)" : "Update \(old.count) Projects", systemImage: "arrow.down.circle.fill").bold() }
-            } footer: { Text("Gets the newest version from GitHub and adds it to the queue.") }
-        }
-    }
-
-    private func update(_ projects: [SavedProject]) {
-        Task {
-            let problems = await updates.install(projects)
-            if !problems.isEmpty { problem = problems.joined(separator: "\n\n") } else if navigator.path.isEmpty, navigator.page == .projects { navigator.page = .queue }
+                Button { showsUpdate = true } label: {
+                    HStack {
+                        Label(ownUpdate.isWorking ? "Updating PocketBuild…" : ownUpdate.stage == .ready ? "PocketBuild Update Ready" : "Update PocketBuild",
+                              systemImage: ownUpdate.stage == .ready ? "checkmark.circle.fill" : "arrow.down.circle.fill").bold()
+                        if ownUpdate.isWorking { Spacer(); ProgressView() }
+                    }
+                }
+            } footer: {
+                Text(ownUpdate.isWorking ? "Tap to see how far it is." : ownUpdate.stage == .ready ? "Tap to share it to your signing app." : "Version \(ownUpdate.newest) is available. You have \(SelfUpdate.current).")
+            }
         }
     }
 
