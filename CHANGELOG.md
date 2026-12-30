@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.23.5 (30 December 2026)
+- Reads Info.plist files with parts for only some of a project's apps, such as KeePassium's
+- Extensions can use NFC and other Apple frameworks that were refused before
+- An app's own icon stays when the project also lists other icons to choose from
+- Safari extensions keep their folders with languages and pictures
+- Problems with an app's Info.plist or files with the same name show up right away, not after compiling
+- Shorter logs, without a long warning for each unlisted header
+
 ## 0.23.4 (30 December 2026)
 - Builds apps with frameworks from other Xcode projects, in the same workspace or inside the app's project, such as KeePassium
 - Apps can find their frameworks by name, and keep the texts of frameworks that share a file name with the app's

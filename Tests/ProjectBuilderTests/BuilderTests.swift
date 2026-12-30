@@ -751,6 +751,9 @@ final class BuilderTests: XCTestCase {
         let real = "a.swift:1:2: error: wrong [see note]\n    let x = 1\n        ^\n"
         XCTAssertEqual(ProjectBuilder.withoutSystemMessages(noise + real + noise), real)
         XCTAssertEqual(ProjectBuilder.withoutSystemMessages(noise), "")
+        let note = "<module-includes>:1:9: note: in file included from <module-includes>:1:\n#import \"Kit.h\"\n        ^\n"
+        let header = "Kit.h:40:1: warning: umbrella header for module 'Kit' does not include header 'A+B.h'\n\n^\n"
+        XCTAssertEqual(ProjectBuilder.withoutSystemMessages(note + "Kit.h:3:9: warning: careful\n int a;\n     ^\n" + note + header + note + header + real), note + "Kit.h:3:9: warning: careful\n int a;\n     ^\n" + real)
     }
 
     func testSwiftSettings() {

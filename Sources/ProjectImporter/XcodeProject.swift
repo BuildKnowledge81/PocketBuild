@@ -234,7 +234,11 @@ public struct XcodeProject {
             // Exceptions remove files from the owning target, and add them to any other target.
             let isOwner = owned.contains(id)
             if isOwner || !exceptions.isEmpty {
-                result += Self.walk(folder).filter { file in
+                // Some folders are copied as they are, such as the languages of a Safari extension, which all have the same file.
+                let whole = Set((group["explicitFolders"]?.strings ?? []).map { folder.appendingPathComponent($0).standardizedFileURL.path })
+                let files = Self.walk(folder).filter { !isIn(whole, $0) }
+                    + whole.filter { FileManager.default.fileExists(atPath: $0) }.map { URL(fileURLWithPath: $0) }
+                result += files.filter { file in
                     isIn(excepted, file) != isOwner && !isIn(left, file)
                 }
             }

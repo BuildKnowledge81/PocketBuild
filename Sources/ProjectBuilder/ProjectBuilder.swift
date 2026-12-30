@@ -124,6 +124,7 @@ public struct ProjectBuilder {
             log([importedFolder.path + "/", scratch.appendingPathComponent("Prepared").path + "/", scratch.path + "/", sdk.path + "/"]
                 .reduce(text) { $0.replacingOccurrences(of: $1, with: "") })
         }
+        try IPAPackager.check(plan, importedFolder: importedFolder)
         progress.begin(plan, url: url)
         let minimumOS = plan.minimumOS
         let hasSwift = !plan.swiftFiles.isEmpty || (plan.packageModules.map(\.swiftFiles) + plan.frameworks.map(\.swiftFiles)).contains { !$0.isEmpty }
@@ -400,8 +401,10 @@ public struct ProjectBuilder {
                 extra += ["-emit-objc-header-path", outputs[outputs.count - 1]]
                 search += ["-I", headers.path]
             }
-            if plan.isExtension { extra.append("-application-extension") }
             let texts = sources.compactMap { try? String(contentsOfFile: $0, encoding: .utf8) }
+            // With this, Swift is so strict that it can't use some of Apple's own frameworks, such as CoreNFC. It's only needed for code that
+            // asks for a version of iOS in the way that's just for extensions.
+            if plan.isExtension, texts.contains(where: { $0.contains("ApplicationExtension") }) { extra.append("-application-extension") }
             if texts.contains(where: { $0.contains("AppIntents") }) { extra += try intentArguments(object: object) }
             if !isFramework {
                 products.hasMain = sources.contains { $0.hasSuffix("/main.swift") } || texts.contains { $0.contains(#/(?m)^[ \t]*@main\b/#) }
@@ -522,6 +525,9 @@ public struct ProjectBuilder {
     /// iOS writes its own messages to the same place as the compiler, such as
     /// "2026-01-31 10:20:30.123 PocketBuild[12:345] …", so those lines are left out.
     static func withoutSystemMessages(_ text: String) -> String {
+        // Packages often have headers that aren't in their list, and there's a long warning for each. It doesn't matter for building.
+        let headers = #"(?:^<module-includes>:\d+:\d+: note: in file included from <module-includes>:\d+:\n[^\n]*\n[^\n]*\n)?^[^\n]*: warning: umbrella header for module '[^\n]*' does not include header '[^\n]*\n[^\n]*\n *\^\n?"#
+        let text = text.contains("umbrella header for module") ? text.replacingOccurrences(of: "(?m)" + headers, with: "", options: .regularExpression) : text
         let pattern = #"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+[^ ]* [^\n\[]+\[\d+:\d+\][^\n]*(\n|$)"#
         guard let expression = try? NSRegularExpression(pattern: pattern, options: .anchorsMatchLines) else { return text }
         return expression.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "")

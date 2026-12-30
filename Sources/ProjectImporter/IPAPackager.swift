@@ -55,7 +55,7 @@ public enum IPAPackager {
         guard let program = try? Data(contentsOf: executable) else { throw ImportError("Can't read the compiled program") }
         try checkProgram(program, for: plan.platform)
         var assets = try plan.assets(importedFolder: importedFolder), skipped = plan.draw(&assets, importedFolder: importedFolder, with: pictures)
-        var info = try infoPlist(for: plan, importedFolder: importedFolder).merging(assets.infoPlist) { mine, _ in mine }
+        var info = try infoPlist(for: plan, importedFolder: importedFolder).merging(assets.infoPlist, uniquingKeysWith: combined)
         guard let name = info["CFBundleExecutable"] as? String, isSafeName(name) else {
             throw ImportError("The app's program name isn't usable")
         }
@@ -201,10 +201,10 @@ public enum IPAPackager {
         var info: [String: Any] = [:]
         if let path = plan.infoPlist {
             let file = path.hasPrefix("/") ? URL(fileURLWithPath: path) : importedFolder.appendingPathComponent(path)
-            guard let data = try? Data(contentsOf: file),
-                  let source = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
-                throw ImportError("\(path) can't be read")
-            }
+            guard let data = try? Data(contentsOf: file) else { throw ImportError("\(path) can't be read") }
+            let ready: Data
+            do { ready = try PlistPreprocessor.text(of: file, data: data, settings: settings) ?? data } catch { throw ImportError("\(path) can't be read. \(error)") }
+            guard let source = try? PropertyListSerialization.propertyList(from: ready, format: nil) as? [String: Any] else { throw ImportError("\(path) can't be read") }
             info = source.mapValues { expand($0, settings) }
         }
         if settings["GENERATE_INFOPLIST_FILE"] == "YES" {
@@ -243,6 +243,29 @@ public enum IPAPackager {
         info["MinimumOSVersion"] = plan.minimumOS.isEmpty ? "15.0" : plan.minimumOS
         info["UIDeviceFamily"] = plan.platform == .appleTV ? [3] : families.isEmpty ? [1] : families
         return info
+    }
+
+    /// The project can list some icons itself, next to the ones of the asset catalog. Its own go first.
+    static func combined(_ mine: Any, _ other: Any) -> Any {
+        guard let mine = mine as? [String: Any], let other = other as? [String: Any] else { return mine }
+        return mine.merging(other, uniquingKeysWith: combined)
+    }
+
+    /// Finds problems that would stop an app from being put together, before it's compiled.
+    public static func check(_ plan: BuildPlan, importedFolder: URL) throws {
+        for part in [plan] + plan.extensions {
+            _ = try infoPlist(for: part, importedFolder: importedFolder)
+            // Only files that are copied as they are. The others can become several files, or are put together.
+            let changed = ["xcassets", "icon", "xcdatamodeld", "xcdatamodel", "storyboard", "xib", "mlmodel", "mlpackage", "intentdefinition"]
+            var used: [String: String] = [:]
+            for resource in part.resources where !MergedTexts.isText(resource) {
+                let path = resource.split(separator: "/").map(String.init), name = path.last ?? ""
+                guard !changed.contains(URL(fileURLWithPath: name).pathExtension.lowercased()) else { continue }
+                let place = path.count > 1 && path[path.count - 2].hasSuffix(".lproj") ? path[path.count - 2] + "/" + name : name
+                if let other = used[place.lowercased()] { throw ImportError("Two files would both be named \(place) in \(part.target): \(other) and \(resource)") }
+                used[place.lowercased()] = resource
+            }
+        }
     }
 
     private static func expand(_ value: Any, _ settings: [String: String]) -> Any {

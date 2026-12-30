@@ -263,6 +263,73 @@ final class ImporterTests: XCTestCase {
         XCTAssertFalse(p.issues.contains { $0.title == "Files with the same name" })
     }
 
+    /// Xcode can copy a folder as it is, instead of the files in it.
+    func testFoldersThatStayWhole() throws {
+        try writeProject()
+        let file = folder.appendingPathComponent("Demo/Demo.xcodeproj/project.pbxproj"), text = try String(contentsOf: file, encoding: .utf8)
+        try Data(text.replacingOccurrences(of: "path = Demo; sourceTree = \"<group>\";", with: "path = Demo; explicitFolders = (Web/_locales, Gone); sourceTree = \"<group>\";").utf8).write(to: file)
+        for language in ["en", "de"] { try write("Demo/Demo/Web/_locales/\(language)/messages.json", language) }
+        try write("Demo/Demo/Web/page.html")
+        XCTAssertEqual(try plan().resources, ["Demo/Demo/Web/_locales", "Demo/Demo/Web/page.html", "Demo/Demo/logo.png"])
+        try write("Demo/Demo/Info.plist", #"<plist version="1.0"><dict/></plist>"#)
+        let app = try package(program()).app
+        XCTAssertEqual(try String(contentsOf: app.appendingPathComponent("_locales/de/messages.json"), encoding: .utf8), "de")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: app.appendingPathComponent("page.html").path))
+        XCTAssertNoThrow(try IPAPackager.check(plan(), importedFolder: folder))
+        try write("Demo/Demo/Other/Page.html")
+        XCTAssertThrowsError(try IPAPackager.check(plan(), importedFolder: folder)) { XCTAssertTrue("\($0)".hasPrefix("Two files would both be named"), "\($0)") }
+    }
+
+    /// An Info.plist can have parts that are only for some of the project's apps.
+    func testConditionsInThePropertyList() throws {
+        try write("App/Info.plist", """
+        <?xml version="1.0"?>
+        <plist version="1.0"><dict>
+        #include "names.h"
+        #ifdef PRO
+        <key>Kind</key><string>pro</string>
+        #elif defined(FREE) && !defined PRO
+        <key>Kind</key><string>free</string>
+        #else
+        <key>Kind</key><string>other</string>
+        #endif
+        #if 0
+        #if 1
+        <key>Never</key><true/>
+        #else
+        <key>Never2</key><true/>
+        #endif
+        #elif (LEVEL >= 2 && LEVEL != 5) || MISSING
+          <key>Level</key><string>LEVEL of $(TARGET_NAME) https://a.b/LEVELS</string>
+        #endif
+        <key>Text</key><string>FULL</string>
+        </dict></plist>
+        """)
+        try write("App/names.h", "/* one\n#define NO 1 */\n#ifndef LEVEL\n#define LEVEL 3 // three\n#endif\n#define FULL v \\\n LEVEL\n")
+        func info(_ settings: [String: String]) throws -> [String: Any] {
+            var plan = BuildPlan(project: "A", target: "A", bundleID: "a.b", minimumOS: "17.0", swiftVersion: "5")
+            plan.infoPlist = "App/Info.plist"
+            plan.settings = settings.merging(["SRCROOT": folder.path, "INFOPLIST_PREPROCESS": "YES", "TARGET_NAME": "A"]) { $1 }
+            return try IPAPackager.infoPlist(for: plan, importedFolder: folder)
+        }
+        let free = try info(["INFOPLIST_PREPROCESSOR_DEFINITIONS": "FREE"])
+        XCTAssertEqual(free["Kind"] as? String, "free")
+        XCTAssertEqual(free["Level"] as? String, "3 of A https://a.b/LEVELS")
+        XCTAssertEqual(free["Text"] as? String, "v  3")
+        XCTAssertNil(free["Never"])
+        XCTAssertNil(free["Never2"])
+        let pro = try info(["INFOPLIST_PREPROCESSOR_DEFINITIONS": "FREE PRO=1", "INFOPLIST_OTHER_PREPROCESSOR_FLAGS": "-C -DLEVEL=5"])
+        XCTAssertEqual(pro["Kind"] as? String, "pro")
+        XCTAssertNil(pro["Level"])
+        XCTAssertEqual(try info([:])["Kind"] as? String, "other")
+        try write("App/Info.plist", "#if 1\n<plist version=\"1.0\"><dict/></plist>")
+        XCTAssertThrowsError(try info([:])) { XCTAssertEqual("\($0)", "App/Info.plist can't be read. There's an #if without an #endif") }
+        // Icons that the project lists itself are kept next to the ones of the asset catalog.
+        let icons = IPAPackager.combined(["Other": ["a": 1], "Name": "mine"], ["Main": ["b": 2], "Name": "other"]) as? [String: Any]
+        XCTAssertEqual(icons?.keys.sorted(), ["Main", "Name", "Other"])
+        XCTAssertEqual(icons?["Name"] as? String, "mine")
+    }
+
     func testTextsWithTheSameFileName() throws {
         var texts = MergedTexts()
         texts.add("en.lproj/Localizable.strings", Data("/* App */ \"a\" = \"app\";\n".utf8))
