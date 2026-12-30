@@ -1,4 +1,8 @@
 import XCTest
+@testable import ImporterBase
+@testable import ImporterFiles
+@testable import ImporterPictures
+@testable import ImporterScripts
 @testable import ProjectImporter
 
 final class ImporterTests: XCTestCase {
@@ -613,6 +617,13 @@ final class ImporterTests: XCTestCase {
         }
         // PocketBuild itself, which has an ordinary icon.
         let own = try XCTUnwrap(ProjectImporter.plans(for: root.appendingPathComponent("App/PocketBuild.xcodeproj"), importedFolder: root).first)
+        // An update of PocketBuild is only possible if it finds all its parts, each after the ones it uses.
+        let parts = own.packageModules.map(\.name)
+        XCTAssertEqual(Set(parts), ["Catcher", "ImporterBase", "ImporterFiles", "ImporterPictures", "ImporterScripts", "ProjectImporter", "ProjectBuilder"])
+        XCTAssertEqual(parts.suffix(2), ["ProjectImporter", "ProjectBuilder"])
+        for (first, second) in [("Catcher", "ImporterFiles"), ("ImporterBase", "ImporterFiles"), ("ImporterBase", "ImporterPictures"), ("ImporterBase", "ImporterScripts")] {
+            XCTAssertLessThan(try XCTUnwrap(parts.firstIndex(of: first)), try XCTUnwrap(parts.firstIndex(of: second)))
+        }
         let small = try PNGImage(XCTUnwrap(own.icon(importedFolder: root)))
         XCTAssertEqual([small.width, small.height], [180, 180])
         // The layers of an Apple TV icon are put together. The one in the back is opaque.

@@ -1,5 +1,9 @@
 import XCTest
 @testable import ProjectBuilder
+@testable import ImporterBase
+@testable import ImporterFiles
+@testable import ImporterPictures
+@testable import ImporterScripts
 @testable import ProjectImporter
 
 final class ProgressTests: XCTestCase {

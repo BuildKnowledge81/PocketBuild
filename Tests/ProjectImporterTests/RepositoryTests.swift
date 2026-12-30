@@ -1,4 +1,8 @@
 import XCTest
+@testable import ImporterBase
+@testable import ImporterFiles
+@testable import ImporterPictures
+@testable import ImporterScripts
 @testable import ProjectImporter
 
 final class RepositoryTests: XCTestCase {

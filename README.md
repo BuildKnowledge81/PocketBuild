@@ -64,6 +64,7 @@ then zip that example's folder and import it.
 |---|---|
 | `App` | The iPhone app |
 | `Sources/ProjectImporter` | Reads Xcode projects and packages, and makes the IPA |
+| `Sources/Importer…` | The parts of the importer that rarely change, so PocketBuild doesn't have to compile them again: storyboards, data models, pictures, and scripts |
 | `Sources/ProjectBuilder` | Compiles and links a project |
 | `Sources/pocketbuild` | A command-line tool that checks a project: `swift run pocketbuild MyProject.zip` |
 | `Engine` | Turns Swift, Clang and LLD into libraries that run inside an iPhone app, and makes macros work there |
