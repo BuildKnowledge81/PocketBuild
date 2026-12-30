@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.24.0 (30 December 2026)
+- Notifications for new versions of PocketBuild and for updates to your projects. Turn them on in Settings
+
 ## 0.23.5 (30 December 2026)
 - Reads Info.plist files with parts for only some of a project's apps, such as KeePassium's
 - Extensions can use NFC and other Apple frameworks that were refused before

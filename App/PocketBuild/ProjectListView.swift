@@ -21,6 +21,7 @@ struct ProjectListView: View {
     @State private var deleting: [SavedProject] = []
     @ObservedObject private var updates = ProjectUpdates.shared
     @ObservedObject private var ownUpdate = SelfUpdate.shared
+    @ObservedObject private var notices = UpdateNotices.shared
     @State private var showsUpdate = false
 
     var body: some View {
@@ -78,12 +79,19 @@ struct ProjectListView: View {
                     add([url])
                 }
                 .onChange(of: scenePhase) { _, phase in
+                    if phase == .background { notices.leave() }
                     guard phase == .active else { return }
                     library.reload()
                     Task { await updates.check(library.projects) }
                     Task { await ownUpdate.checkSometimes() }
                 }
                 .task { await ownUpdate.checkSometimes() }
+                .task(id: notices.tapped) {
+                    guard let name = notices.tapped else { return }
+                    notices.tapped = nil
+                    navigator.page = .projects
+                    navigator.path = library.projects.filter { $0.name == name }
+                }
                 .sheet(isPresented: $showsUpdate) { UpdateView() }
                 .task(id: library.projects) { await updates.check(library.projects) }
                 .alert("PocketBuild", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {

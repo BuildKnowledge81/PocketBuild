@@ -36,6 +36,7 @@ struct SettingsView: View {
                         storageRow(part)
                     }
                 }
+                NotificationSection()
                 Section("Help") {
                     NavigationLink("FAQ") { HelpView() }
                     Button("Show the Welcome Guide") {
@@ -193,6 +194,7 @@ struct HelpView: View {
         ]),
         ("SDK and updates", [
             Answer(question: "How do I update PocketBuild?", text: "When there's a new version, Update PocketBuild shows up at the top of Projects. It's also in Settings, next to Version. PocketBuild downloads it and builds it on this iPhone, which takes a minute or two. Then share it to your signing app and install it over this one. Your projects stay."),
+            Answer(question: "Can PocketBuild tell me about updates?", text: "Yes. Turn on Notifications in Settings, for new versions of PocketBuild, for your projects from GitHub, or both. PocketBuild only tells you and never updates by itself. iOS decides when it can look, so a notification can come a day or more after the update."),
             Answer(question: "Does my SDK have to match my iOS version?", text: "No. An older SDK is fine. You only need a newer one to use Apple's newest features."),
             Answer(question: "Why does nothing build after I changed the SDK?", text: "The new SDK may need a newer PocketBuild. Go back to your old SDK in Settings until there's an update."),
         ]),

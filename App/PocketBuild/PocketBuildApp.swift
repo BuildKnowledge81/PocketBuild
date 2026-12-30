@@ -18,6 +18,7 @@ struct PocketBuildApp: App {
     init() {
         ClosingReason.startSaving()
         BackgroundBuild.register()
+        UpdateNotices.register()
         BuildModel.prepareMacroTools()
     }
 

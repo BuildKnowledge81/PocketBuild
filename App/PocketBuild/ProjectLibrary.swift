@@ -126,6 +126,7 @@ final class ProjectLibrary: ObservableObject {
         BuildModel.forgetAll()
         ProjectIcons.shared.forgetAll()
         ProjectUpdates.shared.forgetAll()
+        UpdateNotices.shared.schedule()
         SelfUpdate.shared.forget()
         await IPALibrary.shared.load()
         isImporting = false

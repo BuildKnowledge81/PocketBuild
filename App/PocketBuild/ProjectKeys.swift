@@ -32,10 +32,16 @@ enum ProjectKey {
     static func save(_ key: String, for project: String) -> String? {
         SecItemDelete(place(project) as CFDictionary)
         guard !key.isEmpty else { return nil }
-        let item = place(project).merging([kSecValueData: Data(key.utf8), kSecAttrAccessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]) { $1 }
+        let item = place(project).merging([kSecValueData: Data(key.utf8), kSecAttrAccessible: access(inBackground: UpdateNotices.includesProjects)]) { $1 }
         let status = SecItemAdd(item as CFDictionary, nil)
         return status == errSecSuccess ? nil : "iOS didn't save the key (error \(status))"
     }
+
+    /// Looking for updates in the background also happens while the iPhone is locked. Without that, the keys can stay locked too.
+    private static func access(inBackground: Bool) -> CFString {
+        inBackground ? kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly : kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+    }
+    static func allowInBackground(_ isAllowed: Bool) { SecItemUpdate(kind as CFDictionary, [kSecAttrAccessible: access(inBackground: isAllowed)] as CFDictionary) }
 
     static func deleteAll() { for place in [kind, shared] { SecItemDelete(place as CFDictionary) } }
 
