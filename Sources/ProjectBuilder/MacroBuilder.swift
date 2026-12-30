@@ -76,6 +76,7 @@ extension ProjectBuilder {
             }
             objects.append(object)
         }
+        log("  Compiled, now linking\n")
         let c = sdk + "/lib/wasm32-wasip1", swift = resources + "/wasi", finished = scratch.appendingPathComponent("finished").path
         // Foundation is much larger than all the rest, so it's only added for macros that use it.
         let usesFoundation = objects.contains { path in

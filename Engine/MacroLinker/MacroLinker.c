@@ -28,13 +28,19 @@ __attribute__((visibility("default"))) int pb_wasm_link(const char *const *argum
 }
 
 // These are only for files that need optimizing while linking, which PocketBuild doesn't make. They'd bring in most of the compiler.
-#define UNUSED(number, name) __attribute__((visibility("hidden"))) void unused##number(void) __asm__(name); void unused##number(void) { abort(); }
-UNUSED(1, "__ZN3lld4wasm15BitcodeCompilerC1Ev")
-UNUSED(2, "__ZN3lld4wasm15BitcodeCompilerC2Ev")
-UNUSED(3, "__ZN3lld4wasm15BitcodeCompilerD1Ev")
-UNUSED(4, "__ZN3lld4wasm15BitcodeCompilerD2Ev")
+#define HIDDEN __attribute__((visibility("hidden")))
+#define UNUSED(number, name) HIDDEN void unused##number(void) __asm__(name); void unused##number(void) { abort(); }
+// The linker also makes this object, asks it for its files and removes it when there's nothing to optimize. So these have to work:
+// it's an empty object that has no files. On Apple's systems, constructors and destructors return the object.
+#define EMPTY(number, name) HIDDEN void *empty##number(void *) __asm__(name); void *empty##number(void *object) { return object; }
+EMPTY(1, "__ZN3lld4wasm15BitcodeCompilerC1Ev")
+EMPTY(2, "__ZN3lld4wasm15BitcodeCompilerC2Ev")
+EMPTY(3, "__ZN3lld4wasm15BitcodeCompilerD1Ev")
+EMPTY(4, "__ZN3lld4wasm15BitcodeCompilerD2Ev")
+// The list is an llvm::SmallVector<InputFile *, 0>: a pointer and two 32-bit numbers. C++ wants it written to where x8 points.
+HIDDEN __attribute__((naked)) void no_files(void) __asm__("__ZN3lld4wasm15BitcodeCompiler7compileEv");
+void no_files(void) { __asm__("stp xzr, xzr, [x8]\n ret"); }
 UNUSED(5, "__ZN3lld4wasm15BitcodeCompiler3addERNS0_11BitcodeFileE")
-UNUSED(6, "__ZN3lld4wasm15BitcodeCompiler7compileEv")
 UNUSED(7, "__ZN4llvm3lto9InputFile6createENS_15MemoryBufferRefE")
 UNUSED(8, "__ZN4llvm3lto9InputFileD1Ev")
 UNUSED(9, "__ZN4llvm3lto3LTO24getRuntimeLibcallSymbolsERKNS_6TripleE")
