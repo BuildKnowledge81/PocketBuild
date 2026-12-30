@@ -237,6 +237,7 @@ public struct ProjectBuilder {
     private func link(_ plan: BuildPlan, _ products: Products, minimumOS: String, importedFolder: URL, to program: URL, log: (String) -> Void,
                       tidy: @escaping (String) -> Void) throws {
         log("Linking\n")
+        final class Text: @unchecked Sendable { var text = "" }
         var arguments = [
             "-arch", "arm64", "-platform_version", plan.platform.shortName, minimumOS, PhoneSDK.version(of: sdk) ?? "17.0", "-headerpad", "0x1000", "-dead_strip",
             "-syslibroot", sdk.path, "-o", program.path,
@@ -257,7 +258,6 @@ public struct ProjectBuilder {
         }
         if !leftOut.isEmpty {
             // Linking says which functions are missing. Only ones that the project's own headers mention can be from a missing library.
-            final class Text: @unchecked Sendable { var text = "" }
             let messages = Text()
             if engine.link(arguments + ["--error-limit=0"], log: { messages.text += $0 }) { return }
             let declared = Self.declaredNames(in: importedFolder)
@@ -272,7 +272,25 @@ public struct ProjectBuilder {
             }
             log("  Built WITHOUT \(leftOut.map { "lib" + $0.dropFirst(2) }.joined(separator: ", ")). These functions do nothing, so what needs them won't work: \(names.joined(separator: ", "))\n")
         }
-        guard Self.timed(log, { engine.link(arguments, log: tidy) }) else { throw ImportError("The program couldn't be linked") }
+        let worked = Self.timed(log) {
+            let messages = Text()
+            if engine.link(arguments, log: { messages.text += $0 }) { tidy(messages.text); return true }
+            let marks = Self.missingMarks(in: messages.text)
+            guard !marks.isEmpty else { tidy(messages.text); return false }
+            // Libraries that were made with Xcode can ask for its extra files with fixes for older versions of iOS, by using a name that's only
+            // there for that. The fixes themselves aren't needed to run, so it's enough that the name exists.
+            let source = program.deletingLastPathComponent().appendingPathComponent("PocketBuildMarks.c"), object = source.deletingPathExtension().appendingPathExtension("o").path
+            let code = marks.enumerated().map { "void mark\($0)(void) __asm__(\"\($1)\");\nvoid mark\($0)(void) {}\n" }.joined()
+            guard (try? Data(code.utf8).write(to: source)) != nil,
+                  engine.clang(clangArguments(source, minimumOS: minimumOS, object: object, arc: false, extra: ["-w"]), log: tidy) else { tidy(messages.text); return false }
+            return engine.link(arguments + [object], log: tidy)
+        }
+        guard worked else { throw ImportError("The program couldn't be linked") }
+    }
+
+    /// Names that Swift only uses to make sure that a library is linked, for libraries that aren't there.
+    static func missingMarks(in messages: String) -> [String] {
+        Set(messages.matches(of: #/undefined symbol: (__swift_FORCE_LOAD_\$_[A-Za-z0-9_]+)/#).map { String($0.1) }).sorted()
     }
 
     /// C functions that a program uses but doesn't have.

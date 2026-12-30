@@ -1064,7 +1064,12 @@ final class BuilderTests: XCTestCase {
         var builder = ProjectBuilder(engine: try BuildEngine(library: URL(fileURLWithPath: engine)), sdk: sdk,
                                      swiftResources: stdlib.appendingPathComponent("resources"), moduleCache: folder.appendingPathComponent("cache"))
         // The linker accepts a single object file in place of a library.
-        try write("ready.c", "int ready_number(void) { return 4; }")
+        // Ones that were made with Xcode can ask for one of its own files like this.
+        try write("ready.c", """
+        extern void fixes(void) __asm__("__swift_FORCE_LOAD_$_swiftCompatibility56");
+        __attribute__((used)) void (*const mark)(void) = fixes;
+        int ready_number(void) { return 4; }
+        """)
         try write("Hello/Kit/Ready.xcframework/ios-arm64/Headers/ready.h", "int ready_number(void);\n")
         try write("Hello/Kit/Ready.xcframework/ios-arm64/Headers/module.modulemap", "module Ready { header \"ready.h\" export * }\n")
         try write("Hello/Kit/Ready.xcframework/Info.plist", String(decoding: PropertyListSerialization.data(fromPropertyList: ["AvailableLibraries": [
