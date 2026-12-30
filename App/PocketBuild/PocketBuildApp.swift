@@ -24,6 +24,7 @@ struct PocketBuildApp: App {
     var body: some Scene {
         WindowGroup {
             RootView().environmentObject(library)
+                .task { await SelfUpdate.deleteInstalled(projects: Set(library.projects.map(\.name))) }
         }
     }
 }

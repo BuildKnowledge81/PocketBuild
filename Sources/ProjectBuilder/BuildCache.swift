@@ -83,8 +83,9 @@ public enum ModuleFolders {
     /// The folder for a build, after making space for it.
     /// - Parameters:
     ///   - compiler: what tells this compiler apart from others, which can't use the same files.
-    ///   - limit: the most to keep for other versions, in bytes.
-    public static func prepare(in folder: URL, for plan: BuildPlan, sdk: URL, compiler: String, limit: Int = 1 << 30) -> URL {
+    ///   - limit: the most to keep for other versions, in bytes. It has to be enough to switch between an iPhone app, an Apple TV app and an
+    ///     update of PocketBuild without making any of it again.
+    public static func prepare(in folder: URL, for plan: BuildPlan, sdk: URL, compiler: String, limit: Int = 3 << 30) -> URL {
         let version = PhoneSDK.version(of: sdk) ?? "", files = FileManager.default
         let ending = " with " + compiler.prefix(8)
         let name = "\(plan.platform.system) \(plan.minimumOS) SDK \(version)\(ending)".replacingOccurrences(of: "/", with: "-"), chosen = folder.appendingPathComponent(name, isDirectory: true)

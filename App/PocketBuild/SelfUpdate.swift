@@ -87,6 +87,20 @@ final class SelfUpdate: ObservableObject {
         model?.cancel()
     }
 
+    /// Deletes the IPAs of PocketBuild itself, the first time that a new version runs. By then it's installed, so they only take up space.
+    /// - Parameter projects: the names of the projects that still exist.
+    static func deleteInstalled(projects: Set<String>) async {
+        let key = "cleanedUpAfter", library = IPALibrary.shared
+        guard UserDefaults.standard.string(forKey: key) != current else { return }
+        await library.load()
+        // A newer one may still be waiting to be installed.
+        let old = library.ipas.filter { $0.app.bundleID == "com.pocketbuild.app" && $0.app.version.compare(current, options: .numeric) != .orderedDescending }
+        do {
+            try library.delete(old, projects: projects)
+            UserDefaults.standard.set(current, forKey: key)
+        } catch {} // It's tried again the next time.
+    }
+
     private static func describe(_ error: Error) -> String { (error as? ImportError).map { "\($0)" } ?? error.localizedDescription }
 }
 
@@ -149,7 +163,7 @@ private struct UpdateSteps: View {
             if let ipa = model.ipa, update.stage == .ready {
                 Section {
                     ShareLink(item: ipa) { BigButtonLabel(title: "Share Update", icon: "square.and.arrow.up") }.bigButton()
-                } footer: { Text("Your projects, SDKs and IPAs stay when you install it over this version. Don't delete PocketBuild first.") }
+                } footer: { Text("Your projects, SDKs and IPAs stay when you install it over this version. Don't delete PocketBuild first. The new version deletes this IPA when you open it.") }
             }
             if update.stage == .failed {
                 Section { Button { Task { await update.start() } } label: { BigButtonLabel(title: "Try Again", icon: "arrow.clockwise") }.bigButton() }
