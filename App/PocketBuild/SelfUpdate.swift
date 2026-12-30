@@ -142,7 +142,8 @@ private struct UpdateSteps: View {
                 StepRow(title: "Get the new version", text: "From GitHub", state: .done)
                 StepRow(title: "Build it on this iPhone", text: update.stage == .ready ? "Took \(model.seconds.duration)" : model.steps.text,
                         state: update.stage == .ready ? .done : update.stage == .failed ? .failed : .working)
-                StepRow(title: "Share it to your signing app", text: update.stage == .ready ? "Then install it over this one" : "", state: .waiting)
+                StepRow(title: update.stage == .ready ? "Ready to share it to your signing app" : "Share it to your signing app",
+                        text: update.stage == .ready ? "Then install it over this one" : "", state: update.stage == .ready ? .done : .waiting)
             } footer: { if update.stage == .building { BackgroundNote() } }
             if update.stage == .building { CancelSection(title: "Cancel Update", isCancelling: model.isCancelling) { update.cancel() } }
             if let ipa = model.ipa, update.stage == .ready {
