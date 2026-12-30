@@ -24,7 +24,7 @@ final class BuildModel: ObservableObject {
     @Published private(set) var seconds = 0.0
     /// Why the last build or download stopped.
     @Published private(set) var failure: BuildProblem?
-    var timeLeft: String? { fraction.flatMap { BuildSteps.timeLeft(after: seconds, fraction: $0) } }
+    @Published private(set) var timeLeft: String?
 
     /// Whether that was a build. Downloading packages has no steps and isn't in Build History.
     @Published private(set) var didBuild = false
@@ -452,6 +452,8 @@ final class BuildModel: ObservableObject {
                 guard let self else { return }
                 fraction = tracker.fraction
                 seconds = Date().timeIntervalSince(start)
+                let left = tracker.secondsLeft.map(BuildSteps.timeLeft)
+                if timeLeft != left { timeLeft = left }
                 BackgroundBuild.shared.update(tracker.fraction, step: steps.text)
                 try? await Task.sleep(for: .milliseconds(300))
             }
@@ -460,6 +462,7 @@ final class BuildModel: ObservableObject {
         try? FileManager.default.removeItem(at: ClosingReason.file)
         defer {
             updates.cancel()
+            timeLeft = nil
             (fraction, seconds) = (ipa == nil ? nil : 1, Date().timeIntervalSince(start))
             (phase, failure) = ipa == nil ? (.failed, BuildProblem(log: log)) : (.finished, nil)
             let wasCancelled = isCancelling && ipa == nil

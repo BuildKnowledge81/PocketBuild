@@ -125,7 +125,9 @@ public struct ProjectBuilder {
                 .reduce(text) { $0.replacingOccurrences(of: $1, with: "") })
         }
         try IPAPackager.check(plan, importedFolder: importedFolder)
-        progress.begin(plan, url: url)
+        let times = cache.map { BuildTimes.file(for: importedFolder.lastPathComponent, platform: plan.platform.name, in: $0.folder) }
+        progress.begin(plan, times: BuildTimes(file: times), tools: cache?.tools ?? "", reuses: cache.map { !$0.isClean } ?? false, root: importedFolder.path, url: url)
+        defer { if let times { progress.learned.save(to: times) } }
         let minimumOS = plan.minimumOS
         let hasSwift = !plan.swiftFiles.isEmpty || (plan.packageModules.map(\.swiftFiles) + plan.frameworks.map(\.swiftFiles)).contains { !$0.isEmpty }
         if hasSwift && !engine.hasSwift { throw ImportError("This copy of PocketBuild has no Swift compiler") }
@@ -217,7 +219,7 @@ public struct ProjectBuilder {
         log("Packaging\n")
         if ownCompiler != nil, OwnCompiler.isNeeded(by: plan) { log("Copying this PocketBuild's compiler into the new version\n") }
         let skipped = try Self.timed(log) {
-            try progress.run(BuildProgress.finishing) {
+            try progress.runPackaging {
                 try IPAPackager.package(plan, importedFolder: importedFolder, executable: program, frameworks: embedded, extensions: extensions, intents: intents,
                                         compiler: ownCompiler, to: output)
             }

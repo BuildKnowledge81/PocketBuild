@@ -18,12 +18,10 @@ final class StepsTests: XCTestCase {
     }
 
     func testTimeLeft() {
-        XCTAssertNil(BuildSteps.timeLeft(after: 1, fraction: 0.5))
-        XCTAssertNil(BuildSteps.timeLeft(after: 10, fraction: 0.01))
-        XCTAssertNil(BuildSteps.timeLeft(after: 10, fraction: 1))
-        XCTAssertEqual(BuildSteps.timeLeft(after: 30, fraction: 0.9), "A few seconds left")
-        XCTAssertEqual(BuildSteps.timeLeft(after: 30, fraction: 0.5), "About 1 minute left")
-        XCTAssertEqual(BuildSteps.timeLeft(after: 60, fraction: 0.25), "About 3 minutes left")
+        XCTAssertEqual(BuildSteps.timeLeft(3), "A few seconds left")
+        XCTAssertEqual(BuildSteps.timeLeft(30), "Less than a minute left")
+        XCTAssertEqual(BuildSteps.timeLeft(60), "About 1 minute left")
+        XCTAssertEqual(BuildSteps.timeLeft(180), "About 3 minutes left")
     }
 
     func testFindsTheProblem() {

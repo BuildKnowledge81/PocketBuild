@@ -21,13 +21,14 @@ extension ProjectBuilder {
         defer { Self.trimMacros(in: store, keeping: macros.count) }
         return try macros.enumerated().map { number, macro in
             try progress.checkCancellation()
-            return try progress.run(Self.seconds(for: macro, url: url)) {
+            return try progress.runMacro(macro.name) {
                 let place = store.appendingPathComponent(try Self.fingerprint(of: macro, kit: kit, url: url))
                 let library = place.appendingPathComponent("lib\(macro.name).\(Self.libraryType)")
                 if FileManager.default.fileExists(atPath: library.path) {
                     try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: place.path)
                     return library
                 }
+                progress.compiles()
                 log("Macro \(macro.name) (\(number + 1) of \(macros.count))\n")
                 try Self.timed(log) { try make(macro, kit: kit, as: library, url: url, scratch: scratch.appendingPathComponent("Macros/\(macro.name)"), log: tidy) }
                 return library

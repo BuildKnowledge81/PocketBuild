@@ -102,6 +102,8 @@ public struct BuildCache: Sendable {
         let files = FileManager.default
         var entries: [(url: URL, date: Date, size: Int)] = []
         for url in (try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
+            // They're small.
+            if url.lastPathComponent.hasPrefix(BuildTimes.prefix) { continue }
             if url.lastPathComponent.hasPrefix("New ") { try? files.removeItem(at: url); continue }
             let size = ((try? files.contentsOfDirectory(atPath: url.path)) ?? []).reduce(0) { $0 + (Self.size(url.appendingPathComponent($1).path) ?? 0) }
             entries.append((url, (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast, size))

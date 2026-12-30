@@ -1256,7 +1256,7 @@ final class BuilderTests: XCTestCase {
         XCTAssertEqual(Set(list.map(\.platform)), ["iPhone"])
         XCTAssertTrue(list.allSatisfy { $0.size > 0 } && list.contains { $0.project == ".again" })
         // A damaged result isn't used.
-        for name in try files.contentsOfDirectory(atPath: folder.appendingPathComponent(".built").path) {
+        for name in try files.contentsOfDirectory(atPath: folder.appendingPathComponent(".built").path) where !name.hasPrefix(BuildTimes.prefix) {
             try Data("x".utf8).write(to: folder.appendingPathComponent(".built/\(name)/0"))
         }
         try check("The results", reused: 0, in: folder)
@@ -1267,7 +1267,10 @@ final class BuilderTests: XCTestCase {
         XCTAssertTrue(try program(one, in: folder).log.contains("Done in"))
         builder.cache?.limit = 0
         builder.cache?.trim()
-        XCTAssertEqual(try files.contentsOfDirectory(atPath: folder.appendingPathComponent(".built").path), [])
+        // How long everything took stays, for the project in both places.
+        let left = try files.contentsOfDirectory(atPath: folder.appendingPathComponent(".built").path)
+        XCTAssertEqual(left.count, 2)
+        XCTAssertTrue(left.allSatisfy { $0.hasPrefix(BuildTimes.prefix) }, "\(left)")
         builder.cache?.limit = 100 << 20
         try files.removeItem(at: again)
 

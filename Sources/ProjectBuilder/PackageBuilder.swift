@@ -272,9 +272,10 @@ extension ProjectBuilder {
                       log: @escaping (String) -> Void) -> (worked: Bool, key: String) {
         guard !progress.isCancelled else { return (false, "") }
         guard let memory else { return (engine.swift(arguments, log: log), "") }
-        return progress.run(BuildProgress.swift(sources)) {
+        let module = arguments.firstIndex(of: "-module-name").flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil } ?? ""
+        return progress.runSwift(module, sources, worked: \.worked) {
             memory.run(arguments, sources: sources, context: context, outputs: swiftObjects(object, files: sources.count) + [Self.intentValues(object: object)] + outputs, object: object,
-                       log: log, willCompile: willCompile) { engine.swift(arguments, log: $0) }
+                       log: log, willCompile: { progress.compiles(); willCompile() }) { engine.swift(arguments, log: $0) }
         }
     }
 
@@ -283,8 +284,8 @@ extension ProjectBuilder {
     func compile(_ file: URL, minimumOS: String, object: String, arc: Bool, extra: [String], context: [String] = [], willCompile: () -> Void = {},
                  log: @escaping (String) -> Void) -> Bool {
         guard !progress.isCancelled else { return false }
-        return progress.run(BuildProgress.clang(file.path)) {
-            compileOrReuse(file, minimumOS: minimumOS, object: object, arc: arc, extra: extra, context: context, willCompile: willCompile, log: log)
+        return progress.runClang(file.path) {
+            compileOrReuse(file, minimumOS: minimumOS, object: object, arc: arc, extra: extra, context: context, willCompile: { progress.compiles(); willCompile() }, log: log)
         }
     }
 

@@ -24,11 +24,10 @@ public struct BuildSteps: Equatable, Sendable {
         if found.rawValue > current.rawValue { current = found }
     }
 
-    /// How long it still takes, going by how long it took until now. Nothing at the start, when that says little.
-    public static func timeLeft(after seconds: Double, fraction: Double) -> String? {
-        guard seconds >= 4, fraction >= 0.08, fraction < 1 else { return nil }
-        let left = seconds * (1 - fraction) / fraction
-        if left < 20 { return "A few seconds left" }
+    /// How long it still takes, in words.
+    public static func timeLeft(_ left: Double) -> String {
+        if left < 15 { return "A few seconds left" }
+        if left < 45 { return "Less than a minute left" }
         let minutes = max(1, Int((left / 60).rounded()))
         return "About \(minutes) \(minutes == 1 ? "minute" : "minutes") left"
     }

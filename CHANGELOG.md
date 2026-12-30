@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.24.1 (30 December 2026)
+- The time left during a build is more accurate. It learns from your earlier builds and knows which parts are used again
+
 ## 0.24.0 (30 December 2026)
 - Notifications for new versions of PocketBuild and for updates to your projects. Turn them on in Settings
 
