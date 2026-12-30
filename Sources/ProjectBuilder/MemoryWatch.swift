@@ -1,19 +1,9 @@
 import Foundation
 
-/// How much a build does at once. That doesn't change how much memory iOS allows, only how much of it a build is likely to need.
-public enum BuildSpeed: String, CaseIterable, Sendable {
-    case automatic = "Automatic", steady = "Steady", fast = "Fast"
-
-    /// How many of the chip's cores compile Swift together.
-    /// - Parameter memory: how much the device has, in bytes.
-    public func cores(memory: UInt64, all: Int) -> Int {
-        switch self {
-        // Older iPhones don't have the memory to do several things at once.
-        case .automatic: memory > 5 << 30 ? 4 : 1
-        case .steady: 1
-        case .fast: min(6, max(2, all))
-        }
-    }
+extension ProjectBuilder {
+    /// How many of the chip's cores compile Swift together. With six instead of four, builds were hardly faster and needed much more memory.
+    /// - Parameter memory: how much the device has, in bytes. Older iPhones don't have enough to do several things at once.
+    public static func cores(memory: UInt64) -> Int { memory > 5 << 30 ? 4 : 1 }
 }
 
 /// Follows how much memory a build uses.

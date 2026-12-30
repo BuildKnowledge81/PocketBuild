@@ -44,7 +44,10 @@ extension BuildPlan {
         }
         var used = Set(resources.filter { !$0.hasSuffix(".xcassets") }.map(place)), clashes: [String] = []
         for path in framework.resources where !resources.contains(path) {
-            if path.hasSuffix(".xcassets") || used.insert(place(path)).inserted { resources.append(path) } else { clashes.append(place(path)) }
+            // The framework's own name in other languages. The app has its own.
+            if place(path).hasSuffix("infoplist.strings") || place(path).hasSuffix("infoplist.xcstrings") { continue }
+            // Texts with the same file name are put together later.
+            if path.hasSuffix(".xcassets") || MergedTexts.isText(path) || used.insert(place(path)).inserted { resources.append(path) } else { clashes.append(place(path)) }
         }
         shaders += framework.shaders.filter { !shaders.contains($0) }
         libraries += framework.libraries.filter { !libraries.contains($0) }
@@ -322,22 +325,32 @@ public enum ProjectImporter {
             if !platforms.isEmpty, !platforms.contains("$") { return platforms.contains(sdk) }
             return root == sdk || root == "auto" && Platform.current == .iPhone
         }
+        guard !apps.isEmpty else { return [] }
+        let group = ProjectGroup(project, importedFolder: importedFolder)
         // An app and its extensions often share these.
         var made: [String: BuildPlan] = [:]
         func complete(_ program: XcodeProject.Target) -> BuildPlan {
-            let frameworks = project.frameworks(for: program)
-            var result = plan(program, products: frameworks.flatMap(project.packageProducts(of:)), in: project, importedFolder: importedFolder)
-            addPods(to: &result, for: [program] + frameworks, project: projectFile, importedFolder: importedFolder)
+            let (frameworks, missing) = group.frameworks(for: program, in: project)
+            // Another project can bring its own packages.
+            var packages = project.packages
+            for package in frameworks.flatMap(\.project.packages) where !package.isLocal && !packages.contains(where: { PackageDownload(location: $0.location).identity == PackageDownload(location: package.location).identity }) { packages.append(package) }
+            var result = plan(program, products: frameworks.flatMap { $0.project.packageProducts(of: $0.target) }, packages: packages, in: project, importedFolder: importedFolder)
+            addPods(to: &result, for: [program] + frameworks.map(\.target), project: projectFile, importedFolder: importedFolder)
             for framework in frameworks {
-                let part = made[framework.id] ?? plan(framework, in: project, importedFolder: importedFolder)
+                let part = made[framework.id] ?? plan(framework.target, packages: framework.project.packages, in: framework.project, importedFolder: importedFolder)
                 made[framework.id] = part
                 result.add(part)
+            }
+            // CocoaPods makes some of its own, and those are read in another way.
+            let unknown = missing.filter { !$0.hasPrefix("Pods") && !$0.hasPrefix("libPods") && !result.frameworks.map(\.moduleName).contains($0.replacingOccurrences(of: ".framework", with: "")) }
+            if !unknown.isEmpty {
+                result.issues.append(Issue(level: .risky, title: "Parts from another project", detail: "These are made by an Xcode project that isn't here: \(unknown.prefix(5).joined(separator: ", "))."))
             }
             return result
         }
         return apps.map { app in
             var result = complete(app)
-            let extensions = project.extensions(of: app), known = Set((extensions + project.frameworks(for: app)).map(\.id))
+            let extensions = project.extensions(of: app), known = Set(extensions.map(\.id) + group.frameworks(for: app, in: project).parts.filter { $0.project.file == project.file }.map(\.target.id))
             for part in extensions { result.add(extension: complete(part)) }
             for other in project.dependencies(of: app) where !known.contains(other.id) && !other.isTest { result.leaveOut(other.name) }
             return result
@@ -379,8 +392,10 @@ public enum ProjectImporter {
         return found
     }
 
-    /// - Parameter products: package products that the target's frameworks need.
-    private static func plan(_ target: XcodeProject.Target, products: [String] = [], in project: XcodeProject, importedFolder: URL) -> BuildPlan {
+    /// - Parameters:
+    ///   - products: package products that the target's frameworks need.
+    ///   - packages: where those and the target's own come from.
+    private static func plan(_ target: XcodeProject.Target, products: [String] = [], packages: [XcodeProject.PackageReference], in project: XcodeProject, importedFolder: URL) -> BuildPlan {
         let base = importedFolder.standardizedFileURL.path
         func relative(_ url: URL) -> String {
             url.path.hasPrefix(base + "/") ? String(url.path.dropFirst(base.count + 1)) : url.path
@@ -445,7 +460,7 @@ public enum ProjectImporter {
         plan.macros = macros.sorted()
         plan.packageProducts = Set(project.packageProducts(of: target) + products).sorted()
         if !isProgram { plan.publicHeaders = project.publicHeaders(of: target).filter(exists).map(relative) }
-        plan.packages = project.packages.map(\.location)
+        plan.packages = packages.map(\.location)
 
         var interfaceProblems: [String] = [], unreadable: [String] = [], launchScreens: [String] = []
         for path in ["storyboard", "xib"].flatMap({ byType[$0] ?? [] }) {
@@ -507,9 +522,9 @@ public enum ProjectImporter {
         var plugins = (target.object["dependencies"]?.strings ?? []).compactMap { project.objects[$0]?["productRef"]?.string }
             .compactMap { project.objects[$0]?["productName"]?.string }.filter { $0.hasPrefix("plugin:") }.map { String($0.dropFirst(7)) }
         if !plan.packageProducts.isEmpty && isProgram {
-            let resolved = PackageResolver(products: plan.packageProducts, sources: project.packages.filter { !$0.isLocal }.map {
+            let resolved = PackageResolver(products: plan.packageProducts, sources: packages.filter { !$0.isLocal }.map {
                 PackageDownload(location: $0.location, requirement: $0.requirement)
-            }, traits: Dictionary(project.packages.map { (PackageDownload(location: $0.location).identity, $0.traits ?? ["default"]) }) { $0 + $1 }, importedFolder: importedFolder)
+            }, traits: Dictionary(packages.map { (PackageDownload(location: $0.location).identity, $0.traits ?? ["default"]) }) { $0 + $1 }, importedFolder: importedFolder)
             plan.downloads = resolved.downloads
             plan.packageModules = resolved.modules
             plan.packageMacros = resolved.macros

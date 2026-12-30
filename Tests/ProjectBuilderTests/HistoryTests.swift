@@ -97,10 +97,8 @@ final class HistoryTests: XCTestCase {
 
 final class BuildSpeedTests: XCTestCase {
     func testCores() {
-        let large: UInt64 = 8 << 30, small: UInt64 = 4 << 30
-        XCTAssertEqual(BuildSpeed.allCases.map { $0.cores(memory: large, all: 6) }, [4, 1, 6])
-        XCTAssertEqual(BuildSpeed.allCases.map { $0.cores(memory: small, all: 6) }, [1, 1, 6])
-        XCTAssertEqual(BuildSpeed.fast.cores(memory: large, all: 10), 6)
+        XCTAssertEqual(ProjectBuilder.cores(memory: 8 << 30), 4)
+        XCTAssertEqual(ProjectBuilder.cores(memory: 4 << 30), 1)
     }
 
     /// A clean build doesn't use what's saved, and only deletes what belongs to the project.

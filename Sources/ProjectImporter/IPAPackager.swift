@@ -68,8 +68,10 @@ public enum IPAPackager {
         } else { appID = id }
 
         // iPhones treat names that differ only by case as different, but signing tools may not.
-        var used: Set<String> = []
+        var used: Set<String> = [], texts = MergedTexts()
         func add(_ path: String, _ data: Data, executable: Bool = false) throws {
+            // The app and its frameworks can each have a file with texts of the same name.
+            if MergedTexts.isText(path) { return texts.add(path, data) }
             guard used.insert(path.lowercased()).inserted else { throw ImportError("Two files would both be named \(path) in the app") }
             try zip.add("\(parent)\(name).\(suffix)/\(path)", data, executable: executable)
         }
@@ -146,6 +148,10 @@ public enum IPAPackager {
             for (bundle, resources) in framework.resourceBundles.sorted(by: { $0.key < $1.key }) { try add(bundle: bundle, resources, module: framework.moduleName) }
         }
         for framework in frameworks { try copy(framework, as: "Frameworks/\(framework.lastPathComponent)", add: { try add($0, $1) }) }
+        for (path, data) in try texts.files() {
+            guard used.insert(path.lowercased()).inserted else { throw ImportError("Two files would both be named \(path) in the app") }
+            try zip.add("\(parent)\(name).\(suffix)/\(path)", data)
+        }
         return skipped
     }
 

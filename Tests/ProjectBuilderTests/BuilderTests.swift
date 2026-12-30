@@ -1003,12 +1003,15 @@ final class BuilderTests: XCTestCase {
     func testSharedFolders() throws {
         XCTAssertTrue(AppGroups.areUsed(in: "UserDefaults(suiteName: name)"))
         guard let engine = ProcessInfo.processInfo.environment["BUILD_ENGINE"] else { throw XCTSkip("The compiler isn't set up") }
-        let source = folder.appendingPathComponent("groups.c")
-        try Data(AppGroups.source.utf8).write(to: source)
+        XCTAssertNil(FrameworkBundles.source(for: ["", "com.$(MISSING).a", "com.a\"b"]))
         let builder = ProjectBuilder(engine: try BuildEngine(library: URL(fileURLWithPath: engine)), sdk: miniSDK, swiftResources: folder, moduleCache: folder)
-        var log = ""
-        XCTAssertTrue(builder.engine.clang(builder.clangArguments(source, minimumOS: "15.0", object: folder.appendingPathComponent("groups.o").path, arc: false,
-                                                                  extra: ["-Wall", "-Werror"])) { log += $0 }, log)
+        for code in [AppGroups.source, try XCTUnwrap(FrameworkBundles.source(for: ["com.me.Kit", "com.me.Kit", "com.me.Look-2"]))] {
+            let source = folder.appendingPathComponent("groups.c")
+            try Data(code.utf8).write(to: source)
+            var log = ""
+            XCTAssertTrue(builder.engine.clang(builder.clangArguments(source, minimumOS: "15.0", object: folder.appendingPathComponent("groups.o").path, arc: false,
+                                                                      extra: ["-Wall", "-Werror"])) { log += $0 }, log)
+        }
     }
 
     /// What was compiled has to stay usable after an update, but not with another compiler.

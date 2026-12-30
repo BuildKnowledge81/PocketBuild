@@ -208,6 +208,76 @@ final class ImporterTests: XCTestCase {
         XCTAssertEqual(p.issues.map(\.title), ["Files with the same name"])
     }
 
+    /// Frameworks can be in another project, next to this one in a workspace or inside of it.
+    func testFrameworksOfOtherProjects() throws {
+        func project(_ path: String, _ name: String, type: String = "framework", _ rest: String, _ linked: String, root: String = "iphoneos", packages: String = "") throws {
+            try write(path, """
+            { rootObject = P; objects = {
+              P = { isa = PBXProject; buildConfigurationList = L; mainGroup = G; targets = (T); packageReferences = (\(packages)); };
+              G = { isa = PBXGroup; children = (S); sourceTree = "<group>"; };
+              S = { isa = PBXFileSystemSynchronizedRootGroup; path = Code; sourceTree = "<group>"; };
+              T = { isa = PBXNativeTarget; name = \(name); productType = "com.apple.product-type.\(type)"; buildConfigurationList = L; productReference = R;
+                    buildPhases = (FP); fileSystemSynchronizedGroups = (S); \(rest) };
+              R = { isa = PBXFileReference; path = "\(type == "framework" ? name + ".framework" : "lib\(name).a")"; sourceTree = BUILT_PRODUCTS_DIR; };
+              FP = { isa = PBXFrameworksBuildPhase; files = (\(linked.isEmpty ? "" : "FB")); }; FB = { isa = PBXBuildFile; fileRef = FR; };
+              FR = { isa = PBXFileReference; path = "\(linked)"; sourceTree = BUILT_PRODUCTS_DIR; };
+              PK = { isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/a/Words"; };
+              PP = { isa = XCSwiftPackageProductDependency; package = PK; productName = Words; };
+              L = { isa = XCConfigurationList; buildConfigurations = (C); };
+              C = { isa = XCBuildConfiguration; name = Release; buildSettings = { SDKROOT = \(root); PRODUCT_BUNDLE_IDENTIFIER = "com.me.\(name)"; }; };
+            }; }
+            """)
+        }
+        try writeProject(extra: """
+          FP = { isa = PBXFrameworksBuildPhase; files = (B1, B2); }; B1 = { isa = PBXBuildFile; fileRef = R1; }; B2 = { isa = PBXBuildFile; fileRef = R2; };
+          R1 = { isa = PBXFileReference; path = Kit.framework; sourceTree = BUILT_PRODUCTS_DIR; }; R2 = { isa = PBXFileReference; path = Gone.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+          SUB = { isa = PBXFileReference; path = ../Sub/Sub.xcodeproj; sourceTree = SOURCE_ROOT; };
+          DP = { isa = PBXTargetDependency; name = Sub; targetProxy = PX; }; PX = { isa = PBXContainerItemProxy; containerPortal = SUB; proxyType = 1; remoteInfo = Sub; };
+          """, target: "dependencies = (DP);", phases: "FP")
+        try project("Mac/Kit.xcodeproj/project.pbxproj", "Kit", "", "", root: "macosx")
+        try project("Kit/Kit.xcodeproj/project.pbxproj", "Kit", "packageProductDependencies = (PP);", "libDeep.a", packages: "PK")
+        try project("Deep/Deep.xcodeproj/project.pbxproj", "Deep", type: "library.static", "", "Kit.framework")
+        try project("Sub/Sub.xcodeproj/project.pbxproj", "Sub", "", "")
+        try project("Other/Other.xcodeproj/project.pbxproj", "Gone", "", "") // Not in the workspace.
+        for name in ["Kit", "Deep", "Sub", "Mac"] { try write("\(name)/Code/\(name).swift") }
+        for name in ["Localizable.strings", "InfoPlist.strings"] { for place in ["Demo/Demo", "Kit/Code"] { try write("\(place)/en.lproj/\(name)", "a = b;") } }
+        try write("All.xcworkspace/contents.xcworkspacedata", """
+        <Workspace version="1.0"><FileRef location="group:Mac/Kit.xcodeproj"/><Group location="container:" name="Parts"><FileRef location="group:Kit/Kit.xcodeproj"/>
+        <Group location="group:Deep" name="D"><FileRef location="group:Deep.xcodeproj"/></Group></Group><FileRef location="container:Demo/Demo.xcodeproj"/>
+        <FileRef location="group:../../outside/Bad.xcodeproj"/></Workspace>
+        """)
+        func pins(_ commit: String) -> String { "{\"pins\":[{\"location\":\"https://github.com/a/Words\",\"state\":{\"revision\":\"\(commit)\"}}]}" }
+        try write("Kit/Kit.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved", pins("aa"))
+        try ProjectImporter.choose(folder.appendingPathComponent("Demo/Demo.xcodeproj"), in: folder)
+        XCTAssertEqual(PackageDownloader.pins(in: folder), ["words": "aa"])
+        try write("All.xcworkspace/xcshareddata/swiftpm/Package.resolved", pins("bb"))
+        XCTAssertEqual(PackageDownloader.pins(in: folder), ["words": "bb"]) // What the workspace says goes first.
+        let p = try plan()
+        XCTAssertEqual(p.frameworks.map(\.target), ["Deep", "Kit", "Sub"])
+        XCTAssertEqual(p.frameworks.flatMap(\.swiftFiles), ["Deep/Code/Deep.swift", "Kit/Code/Kit.swift", "Sub/Code/Sub.swift"])
+        XCTAssertEqual(p.frameworks.map(\.bundleID), ["com.me.Deep", "com.me.Kit", "com.me.Sub"])
+        XCTAssertEqual(p.packageProducts, ["Words"])
+        XCTAssertEqual(p.downloads.map(\.location), ["https://github.com/a/Words"])
+        XCTAssertEqual(p.issues.first { $0.title == "Parts from another project" }?.detail, "These are made by an Xcode project that isn't here: Gone.framework.")
+        XCTAssertEqual(p.resources.filter { $0.contains(".lproj") }, ["Demo/Demo/en.lproj/InfoPlist.strings", "Demo/Demo/en.lproj/Localizable.strings", "Kit/Code/en.lproj/Localizable.strings"])
+        XCTAssertFalse(p.issues.contains { $0.title == "Files with the same name" })
+    }
+
+    func testTextsWithTheSameFileName() throws {
+        var texts = MergedTexts()
+        texts.add("en.lproj/Localizable.strings", Data("/* App */ \"a\" = \"app\";\n".utf8))
+        texts.add("en.lproj/localizable.strings", try XCTUnwrap("\"a\" = \"kit\";\n// It's {here}\n\"b %d\" = \"Grüße \\\"x\\\"\";".data(using: .utf16)))
+        texts.add("en.lproj/Localizable.strings", try PropertyListSerialization.data(fromPropertyList: ["c": "three"], format: .xml, options: 0))
+        texts.add("en.lproj/Localizable.strings", Data())
+        texts.add("alone.strings", Data("not read".utf8))
+        let files = try texts.files()
+        XCTAssertEqual(files.map(\.path), ["en.lproj/Localizable.strings", "alone.strings"])
+        XCTAssertEqual(try PropertyListSerialization.propertyList(from: files[0].data, options: [], format: nil) as? [String: String], ["a": "app", "b %d": "Grüße \"x\"", "c": "three"])
+        XCTAssertEqual(files[1].data, Data("not read".utf8))
+        texts.add("alone.strings", Data("broken {".utf8))
+        XCTAssertThrowsError(try texts.files())
+    }
+
     func testProblemsAreReported() throws {
         try writeProject(
             extra: """

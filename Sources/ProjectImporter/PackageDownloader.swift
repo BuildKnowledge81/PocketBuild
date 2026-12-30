@@ -86,7 +86,10 @@ public struct PackageDownloader {
             let pins: [Pin]?, object: Old?
         }
         guard let project = ProjectImporter.findProjects(in: folder).first else { return [] }
-        let workspaces = [project.appendingPathComponent("project.xcworkspace"), project.deletingPathExtension().appendingPathExtension("xcworkspace")]
+        // The last one counts, so the versions that other projects choose by themselves come first.
+        let others = ((try? XcodeProject(projectFile: project)).map { ProjectGroup($0, importedFolder: folder).projects.dropFirst().map(\.file) } ?? [])
+        let workspaces = (others.reversed() + [project]).map { $0.appendingPathComponent("project.xcworkspace") }
+            + ProjectGroup.workspaces(with: project, in: folder).reversed() + [project.deletingPathExtension().appendingPathExtension("xcworkspace")]
         var result: [(id: String, location: String, commit: String, version: String?)] = []
         for workspace in workspaces {
             guard let data = try? Data(contentsOf: workspace.appendingPathComponent("xcshareddata/swiftpm/Package.resolved")),

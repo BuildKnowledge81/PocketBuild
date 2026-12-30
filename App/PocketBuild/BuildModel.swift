@@ -157,12 +157,6 @@ final class BuildModel: ObservableObject {
     /// Whether the next build compiles everything in the project again. What the compiler made of the SDKs stays, and so do other projects.
     var isNextClean = false
 
-    private static let speedKey = "Build speed"
-    static var speed: BuildSpeed {
-        get { UserDefaults.standard.string(forKey: speedKey).flatMap(BuildSpeed.init) ?? .automatic }
-        set { UserDefaults.standard.set(newValue.rawValue, forKey: speedKey) }
-    }
-
     /// The log of a build that's still running. If it's there when the app opens, iOS closed the app during that build.
     private let unfinishedLog: URL
 
@@ -504,8 +498,7 @@ final class BuildModel: ObservableObject {
             builder.cache = cache
             builder.macroFolder = Self.macroFolder
             // Results are only reused with the same number.
-            builder.cores = Self.speed.cores(memory: ProcessInfo.processInfo.physicalMemory, all: ProcessInfo.processInfo.processorCount)
-            log += "Build speed: \(Self.speed.rawValue), \(builder.cores) at once\n"
+            builder.cores = ProjectBuilder.cores(memory: ProcessInfo.processInfo.physicalMemory)
             builder.progress = tracker
             if isLeavingOut { builder.leftOutLibraries = Set(missingLibraries) }
             builder.ownCompiler = OwnCompiler(app: Bundle.main.bundleURL)

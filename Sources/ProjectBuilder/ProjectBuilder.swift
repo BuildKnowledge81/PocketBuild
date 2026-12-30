@@ -441,6 +441,16 @@ public struct ProjectBuilder {
             products.objects.append(object)
         }
 
+        // Code can look for a framework by its name.
+        if !isFramework, let code = FrameworkBundles.source(for: plan.frameworks.map(\.bundleID)) {
+            let source = scratch.appendingPathComponent("PocketBuildFrameworks.c"), object = scratch.appendingPathComponent("frameworks.o").path
+            try Data(code.utf8).write(to: source)
+            guard engine.clang(clangArguments(source, minimumOS: minimumOS, object: object, arc: false, extra: []), log: tidy) else {
+                throw ImportError("The code for finding frameworks didn't compile")
+            }
+            products.objects.append(object)
+        }
+
         // A framework's own files read its headers directly, so that they see the one that describes its Swift code.
         if isFramework { search += ["-fmodule-name=" + moduleName, "-Wno-incomplete-umbrella"] }
         if let prefix = settings["GCC_PREFIX_HEADER"], !prefix.isEmpty {

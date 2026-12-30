@@ -11,6 +11,7 @@ public struct XcodeProject {
     ]
 
     public let name: String
+    let file: URL
     let root: URL
     let objects: [String: Object]
     let project: Object
@@ -29,6 +30,7 @@ public struct XcodeProject {
         self.project = project
         objects = Self.onlyForThisPlatform(all.compactMapValues(\.dict))
         name = projectFile.deletingPathExtension().lastPathComponent
+        file = projectFile.standardizedFileURL
         let base = projectFile.deletingLastPathComponent()
         let dir = project["projectDirPath"]?.string ?? ""
         root = (dir.isEmpty ? base : base.appendingPathComponent(dir)).standardizedFileURL
@@ -60,6 +62,7 @@ public struct XcodeProject {
         var type: String { object["productType"]?.string ?? "" }
         var isApp: Bool { type == "com.apple.product-type.application" }
         var isTest: Bool { type.contains("testing") }
+        var isFramework: Bool { (type.contains("framework") || type.contains("library")) && !type.contains("bundle") }
         /// The folder in the app where an extension goes, or nil if this isn't an extension that PocketBuild can build.
         var extensionFolder: String? {
             ["com.apple.product-type.app-extension": "PlugIns", "com.apple.product-type.app-extension.messages": "PlugIns",
@@ -89,23 +92,48 @@ public struct XcodeProject {
         }
     }
 
-    /// The project's own frameworks and libraries that a target needs, in the order they have to be built.
-    func frameworks(for target: Target) -> [Target] {
-        let all = targets.filter { ($0.type.contains("framework") || $0.type.contains("library")) && !$0.type.contains("bundle") }
-        var result: [Target] = [], visited: Set<String> = [target.id]
-        func visit(_ target: Target) {
-            // Xcode also builds frameworks that are only linked, without being listed as a dependency.
-            let linked = phases(of: target).filter { $0["isa"]?.string == "PBXFrameworksBuildPhase" }
-                .flatMap { $0["files"]?.strings ?? [] }.compactMap { objects[$0]?["fileRef"]?.string }
-            let listed = Set(dependencies(of: target).map(\.id))
-            for other in all where listed.contains(other.id) || other.object["productReference"]?.string.map(linked.contains) == true {
-                guard visited.insert(other.id).inserted else { continue }
-                visit(other)
-                result.append(other)
-            }
-        }
-        visit(target)
-        return result
+    /// The project's own frameworks and libraries that a target uses directly.
+    func directFrameworks(for target: Target) -> [Target] {
+        // Xcode also builds frameworks that are only linked, without being listed as a dependency.
+        let linked = Set(linkedFiles(of: target)), listed = Set(dependencies(of: target).map(\.id))
+        return targets.filter { $0.isFramework && $0.id != target.id && (listed.contains($0.id) || $0.object["productReference"]?.string.map(linked.contains) == true) }
+    }
+
+    private func linkedFiles(of target: Target) -> [String] {
+        phases(of: target).filter { $0["isa"]?.string == "PBXFrameworksBuildPhase" }.flatMap { $0["files"]?.strings ?? [] }.compactMap { objects[$0]?["fileRef"]?.string }
+    }
+
+    /// The names of frameworks and libraries that a target links and that some project makes, such as "Kit.framework".
+    func linkedProducts(of target: Target) -> [String] {
+        let made = Set(targets.compactMap { $0.object["productReference"]?.string })
+        return linkedFiles(of: target).filter { !made.contains($0) }.compactMap { objects[$0] }.filter { $0["sourceTree"]?.string == "BUILT_PRODUCTS_DIR" }
+            .compactMap { ($0["path"] ?? $0["name"])?.string.map { URL(fileURLWithPath: $0).lastPathComponent } }
+            .filter { $0.hasSuffix(".framework") || $0.hasSuffix(".a") }
+    }
+
+    /// The names of targets in other projects that have to be built first.
+    func outsideDependencies(of target: Target) -> [String] {
+        (target.object["dependencies"]?.strings ?? []).compactMap { objects[$0] }.filter { $0["target"] == nil }
+            .compactMap { $0["targetProxy"]?.string.flatMap { objects[$0]?["remoteInfo"]?.string } ?? $0["name"]?.string }
+    }
+
+    /// What the file that a target makes can be called.
+    func productNames(of target: Target) -> Set<String> {
+        let listed = target.object["productReference"]?.string.flatMap { objects[$0] }.flatMap { ($0["path"] ?? $0["name"])?.string }
+        let made = settings(for: target)["PRODUCT_NAME"].map { target.type.contains("framework") ? $0 + ".framework" : "lib\($0).a" }
+        return Set([listed.map { URL(fileURLWithPath: $0).lastPathComponent }, made].compactMap { $0 })
+    }
+
+    func isForThisPlatform(_ target: Target) -> Bool {
+        let s = settings(for: target), platforms = s["SUPPORTED_PLATFORMS"] ?? "", root = s["SDKROOT"] ?? ""
+        if !platforms.isEmpty, !platforms.contains("$") { return platforms.contains(Platform.current.sdkName) }
+        // Without a clear answer, it probably is.
+        return !Set(["macosx", "watchos", "xros"] + Platform.allCases.map(\.sdkName)).subtracting([Platform.current.sdkName]).contains(root)
+    }
+
+    /// Projects that were dragged into this one.
+    var nestedProjects: [URL] {
+        objects.filter { $0.value["isa"]?.string == "PBXFileReference" && $0.value["path"]?.string?.hasSuffix(".xcodeproj") == true }.keys.sorted().compactMap(url(for:))
     }
 
     /// The headers that a framework shows to the code using it.

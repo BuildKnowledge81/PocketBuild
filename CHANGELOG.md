@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.23.4 (30 December 2026)
+- Builds apps with frameworks from other Xcode projects, in the same workspace or inside the app's project, such as KeePassium
+- Apps can find their frameworks by name, and keep the texts of frameworks that share a file name with the app's
+- Build Speed is gone from Settings. PocketBuild always uses what was best in tests
+
 ## 0.23.3 (30 December 2026)
 - Packages in Objective-C can find their own pictures and files, such as the one in KeePassium
 - A project's page fits on the screen during a build, and starts at the top

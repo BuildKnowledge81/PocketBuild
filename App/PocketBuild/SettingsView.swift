@@ -14,7 +14,6 @@ struct SettingsView: View {
     @State private var sizes = (UserDefaults.standard.dictionary(forKey: sizeKey) as? [String: Int] ?? [:]).reduce(into: [Part: Int]()) { sizes, item in Part(rawValue: item.key).map { sizes[$0] = item.value } }
     private static let sizeKey = "Storage sizes"
     @State private var showsUpdate = false
-    @State private var speed = BuildModel.speed
     @State private var asksToStartFresh = false
     @State private var isDeleting = false
 
@@ -32,11 +31,6 @@ struct SettingsView: View {
                     if library.isImporting, !isDeleting { HStack { Text("Importing \(library.importProgress)…".replacingOccurrences(of: " …", with: "…")).foregroundStyle(.secondary); Spacer(); ProgressView() } }
                     if let problem { Text(problem).foregroundStyle(.red) }
                 }
-                Section {
-                    Picker("Build Speed", selection: Binding(get: { speed }, set: { (speed, BuildModel.speed) = ($0, $0) })) {
-                        ForEach(BuildSpeed.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                } header: { Text("Building") } footer: { Text(speedText + " The first build after a change compiles everything again.") }
                 Section("Storage") {
                     ForEach(Part.allCases, id: \.self) { part in
                         storageRow(part)
@@ -101,18 +95,10 @@ struct SettingsView: View {
         isDeleting = true
         Task {
             await library.startFresh()
-            (isDeleting, speed, problem, sizes) = (false, BuildModel.speed, nil, [:])
+            (isDeleting, problem, sizes) = (false, nil, [:])
             navigator.path = []
             navigator.page = .projects
             isWelcomed = false
-        }
-    }
-
-    private var speedText: String {
-        switch speed {
-        case .automatic: "Right for most projects."
-        case .steady: "Does one thing at a time, which needs less memory. For large projects that make PocketBuild close."
-        case .fast: "Uses more of the chip and more memory. It may be a little faster."
         }
     }
 
@@ -183,7 +169,7 @@ struct HelpView: View {
             Answer(question: "What if a library isn't in the project?", text: "Some projects use a library that a script makes on a computer, so it's in neither the project nor its packages. If the app can do without it, turn on Build without it on the project page. The parts that need it won't work. Otherwise, How to Get It on the same page shows where to find the file, and adds it when you have it."),
             Answer(question: "What are the tools for macros?", text: "Macros are small programs in some packages that write code while your app is being built. PocketBuild comes with the most common ones and makes the others itself. For that it needs some tools, which it downloads once for all projects. A finished macro is also shared, so the next project that has it doesn't wait again. None of this makes your apps larger."),
             Answer(question: "Why did the build stop with an error?", text: "The project page shows the first error, with its file and line number. Tap Show Log for the rest, or Share Log to send it, for example to ask an AI about it. You can fix the file under Files, and then build again."),
-            Answer(question: "Why does PocketBuild close during a build?", text: "It probably ran out of memory. Close other apps and try again. Setting Build Speed to Steady in Settings can help too. For large projects, sign PocketBuild with Increased Memory Limit turned on, if your signing service offers it."),
+            Answer(question: "Why does PocketBuild close during a build?", text: "It probably ran out of memory. Close other apps and try again. For large projects, sign PocketBuild with Increased Memory Limit turned on, if your signing service offers it."),
             Answer(question: "How long does a build take?", text: "Small apps take seconds and large ones a few minutes. The next time, only the parts that changed are compiled again."),
             Answer(question: "Can I leave PocketBuild during a build?", text: "Yes, on iOS 26 or later. The project page says so once iOS allows it, and iOS shows the progress on the Lock Screen. Swiping PocketBuild away in the app switcher stops the build. If iOS needs the memory or the iPhone gets hot, it can also stop or pause it. The parts that were done are used again next time."),
             Answer(question: "How do I build several apps?", text: "Hold Build on a project's page and add it to the queue, for iPhone, Apple TV or both. Queue then appears at the bottom of the screen. Add more in the same way, or with Add under Queue. Then tap Start. Build on a project's page starts the queue too, with that app first."),
