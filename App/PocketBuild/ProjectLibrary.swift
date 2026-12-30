@@ -48,13 +48,18 @@ final class ProjectLibrary: ObservableObject {
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
     }
 
-    /// - Parameter keepingBuilds: leaves the saved builds, which are then only under Settings.
+    /// - Parameter keepingBuilds: leaves the saved builds, which are then only under IPAs.
     func delete(_ projects: [SavedProject], keepingBuilds: Bool) throws {
-        defer { reload() }
+        defer { reload(); Task { await IPALibrary.shared.load() } }
         for project in projects {
             try FileManager.default.removeItem(at: project.folder)
             ProjectKey.save("", for: project.name)
-            if !keepingBuilds { try? FileManager.default.removeItem(at: BuildHistory(project: project.name).folder) }
+            ProjectIcons.shared.forget(project.name)
+            let history = BuildHistory(project: project.name)
+            if keepingBuilds {
+                // Without the project, only the ones with an IPA can still be found.
+                for record in history.records where record.ipa == nil { try? history.delete(record) }
+            } else { try? FileManager.default.removeItem(at: history.folder) }
         }
     }
 

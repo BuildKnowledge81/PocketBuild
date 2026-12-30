@@ -24,6 +24,14 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(records.map(\.worked), [false, true, true, true, true, true])
         XCTAssertEqual(history.size, 12)
         XCTAssertEqual(history.log(of: records[4]), "log 2")
+        // One without an app in it has no details.
+        XCTAssertNil(history.app(of: records[1]))
+        // Deleting an IPA keeps its log.
+        let other = BuildHistory(folder: folder.appendingPathComponent("Builds/Other")), old = try other.add(date: Date(), seconds: 2, version: "1.0", log: "old", ipa: ipa)
+        try other.deleteIPA(of: old)
+        XCTAssertNil(other.ipa(of: old))
+        XCTAssertEqual(other.records.map(\.ipa), [nil])
+        XCTAssertEqual(other.log(of: other.records[0]), "old")
         // The IPA is a copy.
         try FileManager.default.removeItem(at: ipa)
         XCTAssertEqual(try history.ipa(of: records[1]).map { try Data(contentsOf: $0) }, Data("app".utf8))

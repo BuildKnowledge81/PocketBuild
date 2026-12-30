@@ -37,7 +37,7 @@ Not every project builds. Before you start, PocketBuild lists what it found that
 ## What you need
 
 - An iPhone with iOS 17 or later. Large projects need a lot of memory; it's tested on an iPhone 16 Pro
-- **Apple's SDK**, from your own copy of Xcode. You need a Mac for this once, and Settings explains how. Apple doesn't allow
+- **Apple's SDK**, from your own copy of Xcode. You need a Mac for this once, and the FAQ in Settings explains how. Apple doesn't allow
   sharing it, so it isn't in this repository
 - A way to sign and install IPAs
 

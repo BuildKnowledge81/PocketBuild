@@ -23,7 +23,7 @@ struct PocketBuildApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ProjectListView().environmentObject(library)
+            RootView().environmentObject(library)
         }
     }
 }

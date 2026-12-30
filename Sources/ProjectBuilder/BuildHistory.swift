@@ -1,4 +1,5 @@
 import Foundation
+import ProjectImporter
 
 /// A build that was made before.
 public struct BuildRecord: Codable, Identifiable, Hashable, Sendable {
@@ -32,9 +33,11 @@ public struct BuildHistory: Sendable {
         }.sorted { $0.date > $1.date }
     }
 
-    /// - Parameter ipa: the finished app. It's copied, which takes no extra space on an iPhone until the original changes.
+    /// - Parameters:
+    ///   - ipa: the finished app. It's copied, which takes no extra space on an iPhone until the original changes.
+    ///   - icon: a picture of the app's icon, for ones that can't be read from the IPA.
     @discardableResult
-    public func add(date: Date, seconds: Double, version: String, log: String, ipa: URL?) throws -> BuildRecord {
+    public func add(date: Date, seconds: Double, version: String, log: String, ipa: URL?, icon: Data? = nil) throws -> BuildRecord {
         let files = FileManager.default, id = UUID()
         var record = BuildRecord(id: id, date: date, seconds: seconds, worked: ipa != nil, version: version, ipa: nil, size: 0)
         let place = place(of: record)
@@ -46,6 +49,7 @@ public struct BuildHistory: Sendable {
                 let name = ipa.deletingPathExtension().lastPathComponent + (number.isEmpty ? "" : " \(number)") + ".ipa"
                 try files.copyItem(at: ipa, to: place.appendingPathComponent(name))
                 record.ipa = name
+                try? icon?.write(to: place.appendingPathComponent(Self.iconFile))
                 record.size = ((try files.attributesOfItem(atPath: ipa.path))[.size] as? NSNumber)?.intValue ?? 0
             }
             try save(record)
@@ -62,8 +66,32 @@ public struct BuildHistory: Sendable {
         return file
     }
 
+    private static let iconFile = "icon.png", appFile = "app.json"
+
+    /// What the IPA says about itself. It's kept, so that a list doesn't have to open every IPA each time.
+    public func app(of record: BuildRecord) -> (app: AppSummary, icon: Data?)? {
+        let details = place(of: record).appendingPathComponent(Self.appFile), picture = place(of: record).appendingPathComponent(Self.iconFile)
+        let icon = try? Data(contentsOf: picture)
+        if let data = try? Data(contentsOf: details), let app = try? JSONDecoder().decode(AppSummary.self, from: data) { return (app, icon) }
+        guard let ipa = ipa(of: record), let found = try? AppSummary.read(ipa: ipa) else { return nil }
+        if icon == nil { try? found.icon?.write(to: picture) }
+        try? JSONEncoder().encode(found.app).write(to: details)
+        return (found.app, icon ?? found.icon)
+    }
+
+    /// Removes only the IPA. The log stays.
+    public func deleteIPA(of record: BuildRecord) throws {
+        if let file = ipa(of: record) { try FileManager.default.removeItem(at: file) }
+        var record = record
+        (record.ipa, record.size, record.isPinned) = (nil, 0, false)
+        try save(record)
+        trim()
+    }
+
+    public func logFile(of record: BuildRecord) -> URL { place(of: record).appendingPathComponent("log.txt") }
+
     public func log(of record: BuildRecord) -> String {
-        (try? String(contentsOf: place(of: record).appendingPathComponent("log.txt"), encoding: .utf8)) ?? ""
+        (try? String(contentsOf: logFile(of: record), encoding: .utf8)) ?? ""
     }
 
     public func delete(_ record: BuildRecord) throws { try FileManager.default.removeItem(at: place(of: record)) }

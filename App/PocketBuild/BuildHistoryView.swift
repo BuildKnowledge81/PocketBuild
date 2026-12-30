@@ -2,7 +2,7 @@ import ProjectBuilder
 import SwiftUI
 
 extension BuildHistory {
-    private static var root: URL { URL.applicationSupportDirectory.appendingPathComponent("Builds") }
+    static var root: URL { URL.applicationSupportDirectory.appendingPathComponent("Builds") }
 
     init(project name: String) { self.init(folder: Self.root.appendingPathComponent(name)) }
 
@@ -13,13 +13,13 @@ extension BuildHistory {
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
-    static func save(project name: String, date: Date, version: String, log: String, ipa: URL?) throws {
+    static func save(project name: String, date: Date, version: String, log: String, ipa: URL?, icon: Data?) throws {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         // They can be made again, and they'd fill up someone's iCloud.
         var folder = root, values = URLResourceValues()
         values.isExcludedFromBackup = true
         try? folder.setResourceValues(values)
-        try BuildHistory(project: name).add(date: date, seconds: Date().timeIntervalSince(date), version: version, log: log, ipa: ipa)
+        try BuildHistory(project: name).add(date: date, seconds: Date().timeIntervalSince(date), version: version, log: log, ipa: ipa, icon: icon)
     }
 }
 
@@ -43,8 +43,7 @@ struct BuildRow: View {
 
     private var details: String {
         var parts = [record.date.formatted(date: .abbreviated, time: .shortened)]
-        let seconds = Int(record.seconds.rounded())
-        if record.seconds > 0 { parts.append(seconds < 60 ? "\(max(1, seconds)) s" : "\(seconds / 60) min \(seconds % 60) s") }
+        if record.seconds > 0 { parts.append(record.seconds.duration) }
         if record.ipa != nil { parts.append(ByteCountFormatter.string(fromByteCount: Int64(record.size), countStyle: .file)) }
         return parts.joined(separator: " · ")
     }
@@ -115,35 +114,13 @@ struct BuildDetailView: View {
                     Text("The IPA was removed to save space. The log is still here.").foregroundStyle(.secondary)
                 }
             }
-            Section("Log") { Text(log).font(.caption.monospaced()).textSelection(.enabled) }
+            Section("Log") {
+                ShareLink(item: BuildHistory(project: name).logFile(of: record)) { Label("Share Log", systemImage: "square.and.arrow.up") }
+                Text(log).font(.caption.monospaced()).textSelection(.enabled)
+            }
         }
         .navigationTitle("Build")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { log = BuildHistory(project: name).log(of: record) }
-    }
-}
-
-/// Every project with saved builds, including deleted ones.
-struct SavedBuildsView: View {
-    @State private var names: [String] = []
-
-    var body: some View {
-        List {
-            ForEach(names, id: \.self) { name in
-                NavigationLink { BuildHistoryView(name: name) } label: {
-                    LabeledContent(name, value: ByteCountFormatter.string(fromByteCount: Int64(BuildHistory(project: name).size), countStyle: .file))
-                }
-                .swipeActions {
-                    Button("Delete", role: .destructive) {
-                        try? FileManager.default.removeItem(at: BuildHistory(project: name).folder)
-                        names = BuildHistory.names
-                    }
-                }
-            }
-        }
-        .overlay { if names.isEmpty { ContentUnavailableView("No Saved Builds", systemImage: "clock", description: nil) } }
-        .navigationTitle("Saved Builds")
-        .navigationBarTitleDisplayMode(.inline)
-        .onAppear { names = BuildHistory.names }
     }
 }

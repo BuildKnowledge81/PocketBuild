@@ -1,6 +1,19 @@
 import BackgroundTasks
 import SwiftUI
 
+/// Whether the app has to stay open during a build.
+struct BackgroundNote: View {
+    @ObservedObject private var background = BackgroundBuild.shared
+
+    var body: some View {
+        switch background.state {
+        case .waiting: EmptyView()
+        case .allowed: Text("You can leave PocketBuild. The build goes on.")
+        case .refused(let reason): Label("Keep PocketBuild open until it's done. \(reason).", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+        }
+    }
+}
+
 /// Lets a build go on after PocketBuild is closed. iOS shows it as a Live Activity, with its own progress bar and a way to stop it.
 @MainActor
 final class BackgroundBuild: ObservableObject {

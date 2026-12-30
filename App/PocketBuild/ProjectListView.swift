@@ -10,9 +10,10 @@ struct ProjectListView: View {
     @State private var showsGitHub = false
     /// What may be missing from the project that was just imported.
     @State private var notes: [String] = []
-    @State private var showsSettings = false
-    @State private var wantsWelcome = false
-    @State private var path: [SavedProject] = []
+    @EnvironmentObject private var navigator: Navigator
+    @ObservedObject private var icons = ProjectIcons.shared
+    @State private var search = ""
+    @State private var isSearching = false
     @AppStorage("welcomed") private var isWelcomed = false
     @State private var isSelecting = false
     @State private var selected: Set<String> = []
@@ -20,28 +21,32 @@ struct ProjectListView: View {
     @State private var deleting: [SavedProject] = []
 
     var body: some View {
-        NavigationStack(path: $path) {
+        NavigationStack(path: $navigator.path) {
             list
                 .environment(\.editMode, .constant(isSelecting ? EditMode.active : EditMode.inactive))
                 .overlay { status }
-                .navigationTitle("PocketBuild")
+                .safeAreaInset(edge: .top, spacing: 0) { header }
                 .safeAreaInset(edge: .bottom) {
-                    if !isSelecting {
-                        Text("Version \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?")")
-                            .font(.caption).foregroundStyle(.secondary)
+                    if isSelecting {
+                        Button(role: .destructive) { ask(toDelete: library.projects.filter { selected.contains($0.id) }) } label: {
+                            Text(selected.isEmpty ? "Delete" : "Delete \(selection)").bold().frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent).controlSize(.large).tint(.red).disabled(selected.isEmpty)
+                        .padding(.horizontal, 20).padding(.bottom, 8)
                     }
                 }
+                .navigationTitle("Projects")
+                .toolbar(.hidden, for: .navigationBar)
                 .navigationDestination(for: SavedProject.self) { ProjectView(project: $0) }
-                .toolbar { tools }
                 .alert("Delete \(deleting.count == 1 ? deleting[0].name : "\(deleting.count) projects")?", isPresented: $asksToDelete) {
                     if hasBuilds {
                         Button("Delete Everything", role: .destructive) { deleteChosen(keepingBuilds: false) }
-                        Button("Keep Saved Builds") { deleteChosen(keepingBuilds: true) }
+                        Button("Keep IPAs") { deleteChosen(keepingBuilds: true) }
                     } else {
                         Button("Delete", role: .destructive) { deleteChosen(keepingBuilds: false) }
                     }
                     Button("Cancel", role: .cancel) {}
-                } message: { Text("This removes the code, downloaded packages and key from PocketBuild." + (hasBuilds ? " The builds in its history can stay, under Settings → Saved Builds." : "")) }
+                } message: { Text("This removes the code, downloaded packages and key from PocketBuild." + (hasBuilds ? " Its finished apps can stay under IPAs." : "")) }
                 .sheet(item: $picking) { kind in
                     DocumentPicker(kind: kind) { urls in add(urls) }.ignoresSafeArea()
                 }
@@ -50,12 +55,9 @@ struct ProjectListView: View {
                     if !notes.isEmpty { (problem, notes) = (notes.joined(separator: "\n\n"), []) }
                 }) {
                     GitHubImportView { project, missing in
-                        path = [project]
+                        navigator.path = [project]
                         notes = missing
                     }
-                }
-                .sheet(isPresented: $showsSettings, onDismiss: { if wantsWelcome { (wantsWelcome, isWelcomed) = (false, false) } }) {
-                    SettingsView { wantsWelcome = true }
                 }
                 .fullScreenCover(isPresented: Binding(get: { !isWelcomed }, set: { isWelcomed = !$0 })) {
                     WelcomeView { addsExample in
@@ -63,9 +65,13 @@ struct ProjectListView: View {
                         if addsExample { addExample("HelloSwift", opens: true) }
                     }
                 }
+                .task(id: library.projects) { await icons.look(for: library.projects) }
                 .task { await ProjectKey.moveShared(to: library.projects) }
                 // A zip shared to PocketBuild from another app.
-                .onOpenURL { url in add([url]) }
+                .onOpenURL { url in
+                    navigator.page = .projects
+                    add([url])
+                }
                 .onChange(of: scenePhase) { _, phase in if phase == .active { library.reload() } }
                 .alert("PocketBuild", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
                     Button("OK") {}
@@ -75,8 +81,13 @@ struct ProjectListView: View {
 
     private var list: some View {
         List(selection: $selected) {
-            ForEach(library.projects) { project in
-                NavigationLink(value: project) { Label(project.name, systemImage: "hammer") }
+            ForEach(shown) { project in
+                NavigationLink(value: project) {
+                    HStack(spacing: 14) {
+                        AppIcon(image: icons.images[project.name], size: 36)
+                        Text(project.name)
+                    }
+                }
                     // With onDelete, selecting would show red delete buttons before the check marks.
                     .swipeActions {
                         if !isSelecting { Button("Delete") { ask(toDelete: [project]) }.tint(.red) }
@@ -94,14 +105,35 @@ struct ProjectListView: View {
                     }
                 }
             }
-            if !library.sdkVersions.isEmpty, !isSelecting {
-                Section("Apple's SDK") {
-                    ForEach(Platform.allCases.filter { library.sdkVersions[$0] != nil }, id: \.self) { platform in
-                        LabeledContent("\(platform.name) SDK", value: library.sdkVersions[platform] ?? "")
-                            .swipeActions { Button("Delete", role: .destructive) { attempt { try library.deleteSDK(for: platform) } } }
+        }
+    }
+
+    private var shown: [SavedProject] { library.projects.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) } }
+
+    private var header: some View {
+        VStack(spacing: 0) {
+            PageHeader(title: "Projects", icon: "hammer") {
+                HeaderButtons {
+                    if isSelecting {
+                        Button(selected.count == shown.count ? "None" : "All") { selected = selected.count == shown.count ? [] : Set(shown.map(\.id)) }
+                        Button("Done") { setSelecting(false) }.bold()
+                    } else {
+                        if !library.projects.isEmpty {
+                            Button("Select", systemImage: "checkmark.circle") { setSelecting(true) }.labelStyle(.iconOnly).disabled(library.isImporting)
+                            Button("Search", systemImage: "magnifyingglass") { withAnimation { isSearching = true } }.labelStyle(.iconOnly)
+                        }
+                        Menu {
+                            Button("Import from GitHub", systemImage: "arrow.down.circle") { showsGitHub = true }
+                            Button("Import Zip", systemImage: "doc.zipper") { picking = .zip }
+                            Button("Import Folder", systemImage: "folder") { picking = .folder }
+                            Button("Add C Example", systemImage: "sparkles") { addExample("HelloPhone") }
+                            Button("Add Swift Example", systemImage: "swift") { addExample("HelloSwift") }
+                        } label: { Label("Add", systemImage: "plus").labelStyle(.iconOnly) }
+                            .disabled(library.isImporting)
                     }
                 }
             }
+            if isSearching { SearchField(title: "Search projects", text: $search) { withAnimation { isSearching = false } } }
         }
     }
 
@@ -109,7 +141,7 @@ struct ProjectListView: View {
         if library.isImporting {
             ProgressView(library.importProgress.isEmpty ? "Importing…" : "Importing \(library.importProgress)…")
                 .padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-        } else if library.projects.isEmpty && library.waitingZips.isEmpty && library.sdkVersions.isEmpty {
+        } else if library.projects.isEmpty && library.waitingZips.isEmpty {
             ContentUnavailableView {
                 Label("No Projects", systemImage: "shippingbox")
             } description: {
@@ -121,43 +153,8 @@ struct ProjectListView: View {
                 Button("Add C Example") { addExample("HelloPhone") }
                 Button("Add Swift Example") { addExample("HelloSwift") }
             }
-        }
-    }
-
-    @ToolbarContentBuilder private var tools: some ToolbarContent {
-        if isSelecting {
-            ToolbarItem(placement: .topBarLeading) {
-                Button(selected.count == library.projects.count ? "Select None" : "Select All") {
-                    selected = selected.count == library.projects.count ? [] : Set(library.projects.map(\.id))
-                }
-            }
-            ToolbarItem(placement: .bottomBar) {
-                Button(selected.isEmpty ? "Delete" : "Delete \(selection)", role: .destructive) { ask(toDelete: library.projects.filter { selected.contains($0.id) }) }
-                    .disabled(selected.isEmpty)
-            }
-        } else if !library.projects.isEmpty {
-            ToolbarItem(placement: .topBarLeading) {
-                Button("Select") { setSelecting(true) }.disabled(library.isImporting)
-            }
-        }
-        if !isSelecting {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("Settings", systemImage: "gearshape") { showsSettings = true }
-            }
-        }
-        ToolbarItem(placement: .topBarTrailing) {
-            if isSelecting {
-                Button("Done") { setSelecting(false) }.bold()
-            } else {
-                Menu("Add", systemImage: "plus") {
-                    Button("Import from GitHub", systemImage: "arrow.down.circle") { showsGitHub = true }
-                    Button("Import Zip", systemImage: "doc.zipper") { picking = .zip }
-                    Button("Import Folder", systemImage: "folder") { picking = .folder }
-                    Button("Add C Example", systemImage: "sparkles") { addExample("HelloPhone") }
-                    Button("Add Swift Example", systemImage: "swift") { addExample("HelloSwift") }
-                }
-                .disabled(library.isImporting)
-            }
+        } else if shown.isEmpty, !search.isEmpty {
+            ContentUnavailableView("Nothing Found", systemImage: "magnifyingglass", description: nil)
         }
     }
 
@@ -166,7 +163,7 @@ struct ProjectListView: View {
         Task {
             let problems = await library.add([Bundle.main.bundleURL.appendingPathComponent(name)])
             if !problems.isEmpty { problem = problems.joined(separator: "\n\n") }
-            else if opens, let new = library.projects.first(where: { !before.contains($0) }) { path = [new] }
+            else if opens, let new = library.projects.first(where: { !before.contains($0) }) { navigator.open(new) }
         }
     }
 

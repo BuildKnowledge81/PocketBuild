@@ -1,11 +1,12 @@
 import Foundation
 import ProjectBuilder
 import ProjectImporter
+import SwiftUI
 
 @MainActor
 final class BuildModel: ObservableObject {
     @Published private(set) var plans: [BuildPlan] = []
-    @Published var selected = 0
+    @Published private(set) var selected = 0
     @Published private(set) var problem: String?
     @Published private(set) var log = ""
     @Published private(set) var isBuilding = false
@@ -14,8 +15,21 @@ final class BuildModel: ObservableObject {
     @Published private(set) var ipa: URL?
     /// How far the build is, from 0 to 1. Nothing if there wasn't one, or if it failed.
     @Published private(set) var fraction: Double?
-    /// What it's doing now.
-    @Published private(set) var step = ""
+    @Published private(set) var steps = BuildSteps()
+
+    enum Phase { case idle, downloading, building, finished, failed }
+    /// What the project page is about now.
+    @Published private(set) var phase = Phase.idle
+    /// How long the last build took, or this one until now.
+    @Published private(set) var seconds = 0.0
+    /// Why the last build or download stopped.
+    @Published private(set) var failure: BuildProblem?
+    var timeLeft: String? { fraction.flatMap { BuildSteps.timeLeft(after: seconds, fraction: $0) } }
+
+    /// Whether that was a build. Downloading packages has no steps and isn't in Build History.
+    @Published private(set) var didBuild = false
+
+    @Published private(set) var icon: UIImage?
 
     /// All Xcode projects in the folder, with the one that's built first.
     @Published private(set) var projectFiles: [URL] = []
@@ -60,6 +74,18 @@ final class BuildModel: ObservableObject {
 
     private nonisolated static var cacheFolder: URL { URL.cachesDirectory.appendingPathComponent("Built") }
 
+    /// How much space something takes.
+    nonisolated static func size(of folders: [URL]) async -> Int {
+        await Task.detached(priority: .utility) {
+            var total = 0
+            for folder in folders {
+                let found = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.fileSizeKey])
+                while let file = found?.nextObject() as? URL { total += (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 }
+            }
+            return total
+        }.value
+    }
+
     /// What was compiled before. It's only used again with the same PocketBuild, compiler and SDK.
     private static func cache(for platform: Platform) -> BuildCache {
         let sdk = sdk(for: platform)
@@ -72,16 +98,7 @@ final class BuildModel: ObservableObject {
         return BuildCache(folder: cacheFolder, tools: parts.joined(separator: "\n"))
     }
 
-    static func savedSize() async -> Int {
-        await Task.detached {
-            var total = 0
-            for folder in [cacheFolder, macroFolder, URL.cachesDirectory.appendingPathComponent("Modules")] {
-                let found = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.fileSizeKey])
-                while let file = found?.nextObject() as? URL { total += (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 }
-            }
-            return total
-        }.value
-    }
+    static func savedSize() async -> Int { await size(of: [cacheFolder, macroFolder, URL.cachesDirectory.appendingPathComponent("Modules")]) }
 
     /// Makes the next build compile everything.
     static func forgetEarlierBuilds() {
@@ -95,6 +112,7 @@ final class BuildModel: ObservableObject {
 
     /// The one that's building. Someone can leave its page and come back, and only one build fits in memory.
     private static var building: BuildModel?
+    static var isBusy: Bool { building != nil }
 
     static func model(for project: SavedProject) -> BuildModel {
         if let building, building.project == project { return building }
@@ -121,6 +139,32 @@ final class BuildModel: ObservableObject {
             // How long it ran isn't known.
             _ = try? BuildHistory(project: project.name).add(date: date ?? Date(), seconds: 0, version: "", log: log, ipa: nil)
             try? FileManager.default.removeItem(at: unfinishedLog)
+            for line in text.split(separator: "\n") { steps.add(String(line)) }
+            (phase, failure, didBuild) = (.failed, BuildProblem(log: log), true)
+        }
+    }
+
+    /// Chooses one of the apps in the project.
+    func select(_ number: Int) {
+        guard !isBuilding, number != selected else { return }
+        selected = number
+        clear()
+        loadIcon()
+    }
+
+    /// Goes back to how it was before a build.
+    private func clear() {
+        (phase, log, ipa, fraction, failure) = (.idle, "", nil, nil, nil)
+        (steps, seconds, didBuild) = (BuildSteps(), 0, false)
+    }
+
+    private func loadIcon() {
+        guard let plan else { return }
+        let folder = project.folder, isListed = selected == 0 && folder.deletingLastPathComponent().lastPathComponent == ProjectLibrary.root.lastPathComponent
+        Task {
+            let data = await Task.detached(priority: .userInitiated) { plan.icon(importedFolder: folder) }.value
+            icon = data.flatMap { UIImage(data: $0) }
+            if isListed { ProjectIcons.shared.set(data, for: project.name) }
         }
     }
 
@@ -139,6 +183,7 @@ final class BuildModel: ObservableObject {
         case .failure(let error): (plans, problem) = ([], "\(error)")
         }
         if !plans.indices.contains(selected) { selected = 0 }
+        loadIcon()
     }
 
     /// Such as "1.2 (0e80163)", or only the code if the project doesn't say its version.
@@ -164,7 +209,8 @@ final class BuildModel: ObservableObject {
     func choose(_ file: URL) async {
         guard !isBuilding, file != projectFiles.first else { return }
         do { try ProjectImporter.choose(file, in: project.folder) } catch { problem = error.localizedDescription }
-        (selected, log, ipa, fraction) = (0, "", nil, nil)
+        selected = 0
+        clear()
         await load()
     }
 
@@ -206,7 +252,8 @@ final class BuildModel: ObservableObject {
                 try RepositoryImporter.replace(folder, with: new)
                 return notes
             }.value
-            (update, log, ipa, fraction) = (.current, "", nil, nil)
+            update = .current
+            clear()
             if !notes.isEmpty { updateProblem = notes.joined(separator: "\n") }
         } catch {
             update = .available(commit)
@@ -221,7 +268,8 @@ final class BuildModel: ObservableObject {
         guard !isBuilding else { return }
         isBuilding = true
         defer { isBuilding = false }
-        (log, ipa, progress, fraction) = ("", nil, "", nil)
+        clear()
+        (phase, progress) = (.downloading, "")
         let folder = project.folder, number = selected, token = ProjectKey.saved(for: project.name)
         do {
             try await Task.detached(priority: .userInitiated) { [weak self] in
@@ -234,9 +282,11 @@ final class BuildModel: ObservableObject {
             }.value
             await Task.yield()
             log += "Finished downloading\n"
+            phase = .idle
         } catch {
             await Task.yield()
             log += "\((error as? ImportError).map { "\($0)" } ?? error.localizedDescription)\n"
+            (phase, failure) = (.failed, BuildProblem(log: log))
         }
         await load()
     }
@@ -244,20 +294,25 @@ final class BuildModel: ObservableObject {
     func build() async {
         guard !isBuilding else { return }
         if let other = Self.building {
+            clear()
             log = "\(other.project.name) is still being built. Wait until it's finished.\n"
+            (phase, failure) = (.failed, BuildProblem(log: log))
             return
         }
         isBuilding = true
         Self.building = self
         BackgroundBuild.shared.start("Building \(project.name)")
-        (fraction, step) = (0, "Starting")
+        clear()
+        (phase, fraction, didBuild) = (.building, 0, true)
+        var savedIcon: Data?
         let start = Date()
         let tracker = BuildProgress()
         let updates = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
                 fraction = tracker.fraction
-                BackgroundBuild.shared.update(tracker.fraction, step: step)
+                seconds = Date().timeIntervalSince(start)
+                BackgroundBuild.shared.update(tracker.fraction, step: steps.text)
                 try? await Task.sleep(for: .milliseconds(300))
             }
         }
@@ -265,19 +320,20 @@ final class BuildModel: ObservableObject {
         try? FileManager.default.removeItem(at: ClosingReason.file)
         defer {
             updates.cancel()
-            fraction = ipa == nil ? nil : 1
+            (fraction, seconds) = (ipa == nil ? nil : 1, Date().timeIntervalSince(start))
+            (phase, failure) = ipa == nil ? (.failed, BuildProblem(log: log)) : (.finished, nil)
             isBuilding = false
             Self.building = nil
             BackgroundBuild.shared.finish(ipa != nil)
             do {
-                try BuildHistory.save(project: project.name, date: start, version: currentVersion ?? plan?.settings["MARKETING_VERSION"] ?? "", log: log, ipa: ipa)
+                try BuildHistory.save(project: project.name, date: start, version: currentVersion ?? plan?.settings["MARKETING_VERSION"] ?? "", log: log, ipa: ipa, icon: savedIcon)
             } catch { log += "This build couldn't be saved in Build History: \(error.localizedDescription)\n" }
             refresh()
             try? FileManager.default.removeItem(at: unfinishedLog)
+            Task { await IPALibrary.shared.load() }
         }
-        (log, ipa) = ("", nil)
         await load() // Files may have been edited since the last build.
-        guard let plan else { return }
+        guard let plan else { log = (problem ?? "The project can't be read") + "\n"; return }
         do {
             log = "Loading the compiler\n"
             // It's large, so loading it here would freeze the screen.
@@ -296,6 +352,8 @@ final class BuildModel: ObservableObject {
             builder.ownCompiler = OwnCompiler(app: Bundle.main.bundleURL)
             builder.swiftLibraries = Bundle.main.bundleURL.appendingPathComponent("Frameworks")
             let folder = project.folder
+            // It can't be read from the IPA.
+            if plan.platform == .appleTV { savedIcon = await Task.detached { plan.icon(importedFolder: folder) }.value }
             // An app can be for both, with the same name.
             let isShared = plans.contains { $0.target == plan.target && $0.platform != plan.platform }
             let name = plan.target.replacingOccurrences(of: "/", with: "-") + (isShared && plan.platform != .iPhone ? " (\(plan.platform.name))" : "")
@@ -310,10 +368,7 @@ final class BuildModel: ObservableObject {
                     _ = Array(text.utf8).withUnsafeBytes { write(saved, $0.baseAddress, $0.count) }
                     Task { @MainActor in
                         self?.log += text
-                        // Lines that start with a space are about the step before them.
-                        if ["Macro ", "Package ", "Framework ", "Extension ", "Compiling ", "Linking", "Packaging"].contains(where: text.hasPrefix) {
-                            self?.step = text.trimmingCharacters(in: .newlines)
-                        }
+                        self?.steps.add(text)
                     }
                 }
             }

@@ -157,13 +157,17 @@ public struct AssetCatalog {
         return layers.isEmpty ? nil : LayeredImage(name: name, layers: layers)
     }
 
-    /// Adds an Apple TV app's icon, and the picture that's above it on the Home Screen.
-    private mutating func addBrand(_ folder: URL, _ contents: Contents?) {
+    private static func primaryIcon(_ folder: URL, _ contents: Contents?) -> LayeredImage? {
         // The large icon is only for the App Store.
         let icons = (contents?.assets ?? []).filter { $0.role == "primary-app-icon" && $0.filename != nil }
-        if let file = (icons.first { $0.size == "400x240" } ?? icons.first)?.filename {
-            let name = (file as NSString).deletingPathExtension
-            if let icon = Self.layered(name, folder.appendingPathComponent(file)) { layered.append(icon); layeredIcon = name } else { problems.append("The app icon is empty") }
+        guard let file = (icons.first { $0.size == "400x240" } ?? icons.first)?.filename else { return nil }
+        return layered((file as NSString).deletingPathExtension, folder.appendingPathComponent(file))
+    }
+
+    /// Adds an Apple TV app's icon, and the picture that's above it on the Home Screen.
+    private mutating func addBrand(_ folder: URL, _ contents: Contents?) {
+        if contents?.assets?.contains(where: { $0.role == "primary-app-icon" && $0.filename != nil }) == true {
+            if let icon = Self.primaryIcon(folder, contents) { layered.append(icon); layeredIcon = icon.name } else { problems.append("The app icon is empty") }
         }
         var top: [String: String] = [:]
         for (role, key) in [("top-shelf-image", "TVTopShelfPrimaryImage"), ("top-shelf-image-wide", "TVTopShelfPrimaryImageWide")] {
@@ -291,16 +295,50 @@ public struct AssetCatalog {
                                  system: known(names.0), darkSystem: known(names.1)))
     }
 
-    /// - Parameter name: the name of an icon that the app can switch to, or nil for its normal one.
-    private mutating func addIcon(_ folder: URL, _ contents: Contents?, name: String? = nil) throws {
+    private static func largestIcon(_ folder: URL, _ contents: Contents?) -> Data? {
         let candidates = (contents?.images ?? [])
             .filter { ($0.appearances?.isEmpty ?? true) && $0.idiom != "mac" && $0.idiom != "watch" }
             .compactMap { image -> (Double, String)? in
                 guard let file = image.filename, let size = image.size?.split(separator: "x").first.flatMap({ Double($0) }) else { return nil }
                 return (size * (image.scale.flatMap { Double($0.dropLast()) } ?? 1), file)
             }
-        guard let largest = candidates.max(by: { $0.0 < $1.0 })?.1,
-              let data = try? Data(contentsOf: folder.appendingPathComponent(largest)) else {
+        return candidates.max { $0.0 < $1.0 }.flatMap { try? Data(contentsOf: folder.appendingPathComponent($0.1)) }
+    }
+
+    /// Finds a set of pictures by its name, and reads what's in it.
+    private static func find(_ name: String, in catalogs: [URL]) -> (folder: URL, contents: Contents)? {
+        for catalog in catalogs {
+            let found = FileManager.default.enumerator(at: catalog, includingPropertiesForKeys: nil)
+            while let folder = found?.nextObject() as? URL {
+                guard folder.lastPathComponent == name, let data = try? Data(contentsOf: folder.appendingPathComponent("Contents.json")) else { continue }
+                return (try? JSONDecoder().decode(Contents.self, from: data)).map { (folder, $0) }
+            }
+        }
+        return nil
+    }
+
+    /// Only the app's icon, without reading everything else.
+    static func icon(_ name: String, in catalogs: [URL]) -> PNGImage? {
+        find(name + ".appiconset", in: catalogs).flatMap { largestIcon($0.folder, $0.contents) }.flatMap { try? PNGImage($0) }
+    }
+
+    /// The same for an Apple TV app, with its layers put together.
+    static func layeredIcon(_ name: String, in catalogs: [URL], with pictures: Pictures) -> PNGImage? {
+        guard let (folder, contents) = find(name + ".brandassets", in: catalogs), let icon = primaryIcon(folder, contents) else { return nil }
+        var all: Bitmap?
+        for layer in icon.layers {
+            guard let file = layer.versions.first?.file, let data = try? Data(contentsOf: file),
+                  let picture = pictures.pixels(data) ?? (try? PNGImage(data)).map(Bitmap.init) else { return nil }
+            if all == nil { all = picture } else { all?.add(picture) }
+        }
+        guard var image = all.map({ PNGImage(width: $0.width, height: $0.height, pixels: $0.pixels) }) else { return nil }
+        for i in stride(from: 0, to: image.pixels.count, by: 4) { image.pixels.swapAt(i, i + 2) }
+        return image
+    }
+
+    /// - Parameter name: the name of an icon that the app can switch to, or nil for its normal one.
+    private mutating func addIcon(_ folder: URL, _ contents: Contents?, name: String? = nil) throws {
+        guard let data = Self.largestIcon(folder, contents) else {
             problems.append(name.map { "The icon \($0) is empty" } ?? "The app icon is empty")
             return
         }

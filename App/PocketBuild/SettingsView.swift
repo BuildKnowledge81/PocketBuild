@@ -1,20 +1,26 @@
+import ProjectBuilder
 import ProjectImporter
 import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject private var library: ProjectLibrary
-    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var navigator: Navigator
+    @ObservedObject private var update = SelfUpdate.shared
+    @AppStorage("welcomed") private var isWelcomed = false
     @State private var isPicking = false
     @State private var toDelete: Platform?
     @State private var problem: String?
-    @State private var savedSize: Int?
+    @State private var sizes: [Part: Int] = [:]
     @State private var hasMacroTools = MacroKit.isInstalled
-    let onShowWelcome: () -> Void
+    @State private var asksToClear = false
+    @State private var showsUpdate = false
+
+    private enum Part: String, CaseIterable { case projects = "Project files", ipas = "IPAs", compiled = "Compiled parts", macros = "Macros" }
 
     var body: some View {
         NavigationStack {
             List {
-                Section {
+                Section("Apple's SDK") {
                     ForEach(Platform.allCases, id: \.self) { platform in
                         LabeledContent("\(platform.name) SDK", value: library.sdkVersions[platform] ?? "Not added")
                             .swipeActions { if library.sdkVersions[platform] != nil { Button("Delete", role: .destructive) { toDelete = platform }.disabled(library.isImporting) } }
@@ -22,41 +28,45 @@ struct SettingsView: View {
                     Button("Add or Replace an SDK") { isPicking = true }.disabled(library.isImporting)
                     if library.isImporting { HStack { Text("Importing…").foregroundStyle(.secondary); Spacer(); ProgressView() } }
                     if let problem { Text(problem).foregroundStyle(.red) }
-                    ForEach(Platform.allCases, id: \.self) { platform in
-                        NavigationLink("How to Get the \(platform.name) SDK") {
-                            ScrollView { SDKInstructions(platform: platform).padding() }.navigationTitle("Apple's SDK").navigationBarTitleDisplayMode(.inline)
-                        }
+                }
+                Section("Storage") {
+                    ForEach(Part.allCases, id: \.self) { part in
+                        LabeledContent(part.rawValue, value: sizes[part].map { Self.text($0) } ?? "…")
+                            .swipeActions {
+                                if part == .macros, hasMacroTools {
+                                    Button("Delete", role: .destructive) {
+                                        if let place = MacroKit.place { try? FileManager.default.removeItem(at: place) }
+                                        hasMacroTools = MacroKit.isInstalled
+                                        Task { await measure() }
+                                    }
+                                    .disabled(BuildModel.isBusy)
+                                }
+                            }
                     }
-                } header: { Text("Apple's SDK") } footer: { Text("The Apple TV SDK is only needed for Apple TV apps. Swipe left on an SDK to delete it.") }
-                Section {
-                    LabeledContent("Compiled parts", value: savedSize.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? "…")
-                    Button("Clear") {
-                        BuildModel.forgetEarlierBuilds()
-                        savedSize = 0
-                    }
-                    .disabled(savedSize == nil || savedSize == 0)
-                    if hasMacroTools {
-                        Button("Delete Tools for Macros", role: .destructive) {
-                            if let place = MacroKit.place { try? FileManager.default.removeItem(at: place) }
-                            hasMacroTools = MacroKit.isInstalled
-                        }
-                    }
-                    NavigationLink { SavedBuildsView() } label: { Label("Saved Builds", systemImage: "clock") }
-                } header: { Text("Storage") } footer: {
-                    Text("Compiled parts make the next builds faster, and the oldest are removed automatically. After clearing them, each project takes longer once." + (hasMacroTools ? " The tools for macros are shared by all projects. If you delete them, projects that need them download them again." : ""))
+                    Button("Clear Compiled Parts") { asksToClear = true }.disabled((sizes[.compiled] ?? 0) == 0 || BuildModel.isBusy)
                 }
                 Section("Help") {
-                    NavigationLink { HelpView() } label: { Label("Questions and Problems", systemImage: "questionmark.circle") }
-                    Button { onShowWelcome(); dismiss() } label: { Label("Show the Welcome Guide", systemImage: "hand.wave") }
+                    NavigationLink("FAQ") { HelpView() }
+                    Button("Show the Welcome Guide") {
+                        navigator.path = []
+                        navigator.page = .projects
+                        isWelcomed = false
+                    }
                 }
-                Section {
-                    LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?")
-                    Link("PocketBuild on GitHub", destination: URL(string: "https://github.com/BuildKnowledge81/PocketBuild")!)
-                } header: { Text("About") }
+                Section("About") {
+                    HStack {
+                        Text("Version")
+                        Spacer()
+                        updateButton
+                        Text(SelfUpdate.current).foregroundStyle(.secondary)
+                    }
+                    if let problem = update.problem, !update.isWorking { Text(problem).font(.callout).foregroundStyle(.red) }
+                    Link("PocketBuild on GitHub", destination: SelfUpdate.page)
+                }
             }
+            .safeAreaInset(edge: .top, spacing: 0) { PageHeader(title: "Settings", icon: "gearshape") {} }
             .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("Done") { dismiss() } }
+            .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $isPicking) {
                 DocumentPicker(kind: .zip) { urls in
                     guard let zip = urls.first else { return }
@@ -65,19 +75,61 @@ struct SettingsView: View {
                 }
                 .ignoresSafeArea()
             }
+            .sheet(isPresented: $showsUpdate) { UpdateView() }
             .alert("Delete the SDK?", isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } })) {
                 Button("Delete", role: .destructive) { do { if let toDelete { try library.deleteSDK(for: toDelete) } } catch { problem = error.localizedDescription } }
                 Button("Cancel", role: .cancel) {}
             } message: { Text("Most projects can't be built without it. You can add it again from its zip.") }
-            .task { savedSize = await BuildModel.savedSize() }
+            .onAppear {
+                hasMacroTools = MacroKit.isInstalled
+                Task { await measure() }
+                if update.state == .unknown { Task { await update.check(isQuiet: true) } }
+            }
+        }
+        // The other alert is inside, because a view shows only one at a time.
+        .alert("Clear compiled parts?", isPresented: $asksToClear) {
+            Button("Clear", role: .destructive) {
+                BuildModel.forgetEarlierBuilds()
+                Task { await measure() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("This frees \(Self.text(sizes[.compiled] ?? 0)). Your projects, SDKs and IPAs stay. PocketBuild makes these parts again when it needs them, so the next build of each project takes longer once.") }
+    }
+
+    /// Looks for a newer version, and turns into the way to get it.
+    @ViewBuilder private var updateButton: some View {
+        if update.isWorking || update.stage == .ready {
+            Button(update.isWorking ? "Updating…" : "Update Ready") { showsUpdate = true }.buttonStyle(.borderedProminent).controlSize(.small).buttonBorderShape(.capsule)
+        } else {
+            switch update.state {
+            case .checking: ProgressView()
+            case .available: Button("Update") { showsUpdate = true }.buttonStyle(.borderedProminent).controlSize(.small).buttonBorderShape(.capsule)
+            case .unknown, .current:
+                Button { Task { await update.check() } } label: {
+                    Label(update.state == .current ? "Up to date" : "Check for updates", systemImage: update.state == .current ? "checkmark.circle" : "arrow.clockwise").labelStyle(.iconOnly)
+                }
+                .buttonStyle(.borderless)
+            }
         }
     }
+
+    private func measure() async {
+        sizes[.projects] = await BuildModel.size(of: [ProjectLibrary.root, SelfUpdate.place])
+        sizes[.ipas] = await BuildModel.size(of: [BuildHistory.root])
+        sizes[.compiled] = await BuildModel.savedSize()
+        sizes[.macros] = await BuildModel.size(of: MacroKit.place.map { [$0] } ?? [])
+    }
+
+    private static func text(_ size: Int) -> String { size == 0 ? "None" : ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file) }
 }
 
 /// Answers to common questions.
 struct HelpView: View {
     private struct Answer: Identifiable {
-        let question: String, text: String
+        let question: String
+        var text = ""
+        /// Shows how to get this SDK.
+        var sdk: Platform?
         var id: String { question }
     }
 
@@ -85,40 +137,43 @@ struct HelpView: View {
         ("Getting started", [
             Answer(question: "What can PocketBuild build?", text: "iPhone and Apple TV apps from Xcode projects, written in Swift, Objective-C, C or C++. Widgets and other extensions, Swift packages and CocoaPods work too."),
             Answer(question: "What can't it build?", text: "Apple Watch apps, App Clips, Mac apps, and apps made with React Native, Expo or Flutter."),
-            Answer(question: "How do I build an Apple TV app?", text: "Add the Apple TV SDK in Settings, which is a separate one. Then import the project as usual. If a project is for both, choose under App on its page. It makes an IPA too. Installing that on an Apple TV needs a signing service that supports it."),
+            Answer(question: "How do I build an Apple TV app?", text: "Add the Apple TV SDK in Settings, which is a separate one. Then import the project as usual. If a project is for both, switch to Apple TV on its page. It makes an IPA too. Installing that on an Apple TV needs a signing service that supports it."),
+            Answer(question: "How do I get the iPhone SDK?", sdk: .iPhone),
+            Answer(question: "How do I get the Apple TV SDK?", sdk: .appleTV),
             Answer(question: "How do I import a project?", text: "Tap + and choose a zip, a folder or a GitHub link. The project needs its .xcodeproj file. Loose Swift files aren't enough."),
             Answer(question: "Does it need the internet?", text: "Only to import from GitHub, check for updates and download packages. After that, building works offline."),
             Answer(question: "Is my code sent anywhere?", text: "No. The compiler runs on this iPhone."),
         ]),
         ("Building", [
-            Answer(question: "The Build button is gray", text: "The reason is in small text under it, and in Things to know. Usually the SDK or some packages are missing. If there's a Download packages button, tap that first."),
-            Answer(question: "A library isn't in the project", text: "Some projects use a library that a script makes on a computer, so it's in neither the project nor its packages. If the app can do without it, turn on Build without it on the project page. The parts that need it won't work. Otherwise, add the finished .a file to the project where its settings expect it."),
+            Answer(question: "Why is the Build button gray?", text: "The reason is in small text under it, and in Things to know. Usually the SDK or some packages are missing. If there's a Download packages button, tap that first."),
+            Answer(question: "What if a library isn't in the project?", text: "Some projects use a library that a script makes on a computer, so it's in neither the project nor its packages. If the app can do without it, turn on Build without it on the project page. The parts that need it won't work. Otherwise, add the finished .a file to the project where its settings expect it."),
             Answer(question: "What are the tools for macros?", text: "Macros are small programs in some packages that write code while your app is being built. PocketBuild comes with the most common ones and makes the others itself. For that it needs some tools, which it downloads once for all projects. A finished macro is also shared, so the next project that has it doesn't wait again. None of this makes your apps larger."),
-            Answer(question: "The build stopped with an error", text: "Look for the first line with the word error. It has the file and the line number. Hold the log to select and copy it, for example to ask an AI about it. You can fix the file under Files, and then build again."),
-            Answer(question: "PocketBuild closes during a build", text: "It probably ran out of memory. Close other apps and try again. For large projects, sign PocketBuild with Increased Memory Limit turned on, if your signing service offers it."),
+            Answer(question: "Why did the build stop with an error?", text: "The project page shows the first error, with its file and line number. Tap Show Log for the rest, or Share Log to send it, for example to ask an AI about it. You can fix the file under Files, and then build again."),
+            Answer(question: "Why does PocketBuild close during a build?", text: "It probably ran out of memory. Close other apps and try again. For large projects, sign PocketBuild with Increased Memory Limit turned on, if your signing service offers it."),
             Answer(question: "How long does a build take?", text: "Small apps take seconds and large ones a few minutes. The next time, only the parts that changed are compiled again."),
             Answer(question: "Can I leave PocketBuild during a build?", text: "Yes, on iOS 26 or later. The project page says so once iOS allows it, and iOS shows the progress on the Lock Screen. Swiping PocketBuild away in the app switcher stops the build. If iOS needs the memory or the iPhone gets hot, it can also stop or pause it. The parts that were done are used again next time."),
-            Answer(question: "My change doesn't show up", text: "Open the project, tap the ••• button at the top and choose Build Everything Again."),
+            Answer(question: "Why doesn't my change show up?", text: "Open the project, tap the ••• button at the top and choose Build Everything Again."),
             Answer(question: "What does the note about Metal shaders mean?", text: "Shaders are small programs for the graphics chip. Xcode translates them while building. PocketBuild puts them in the app, and iOS translates them when the app starts. That works for most of them."),
         ]),
         ("GitHub", [
             Answer(question: "How do I update a project?", text: "Open a project that you imported from GitHub. If there's a newer version, tap Update and build again. Projects from a zip can't be updated this way."),
             Answer(question: "How do I import a private project?", text: "Paste its link. When GitHub can't find it, PocketBuild asks for a key and shows how to make one. Each project keeps its own key, which you can change on the project page under GitHub → Key."),
             Answer(question: "How do I import someone else's private project?", text: "Ask them for a key that can only read that project. They can cancel it at any time. Or ask for a zip of the project, which needs no key."),
-            Answer(question: "My project can't be found", text: "Check the link. If the project is private, its key may have expired. Replace it on the project page under GitHub → Key."),
-            Answer(question: "There's no Xcode project in it", text: "Some projects make their .xcodeproj with a tool such as XcodeGen or Tuist. PocketBuild can't run those. Ask the author for a copy with the .xcodeproj file, or make one on a Mac."),
+            Answer(question: "Why can't my project be found?", text: "Check the link. If the project is private, its key may have expired. Replace it on the project page under GitHub → Key."),
+            Answer(question: "Why is there no Xcode project in it?", text: "Some projects make their .xcodeproj with a tool such as XcodeGen or Tuist. PocketBuild can't run those. Ask the author for a copy with the .xcodeproj file, or make one on a Mac."),
             Answer(question: "What happens to files I edited?", text: "Updating replaces them with the version from GitHub. PocketBuild asks you first."),
         ]),
         ("Installing", [
             Answer(question: "Why can't I just install the IPA?", text: "iOS only installs signed apps. Send the IPA to a signing app or service first."),
-            Answer(question: "Where are my IPAs?", text: "Each project page has the last build and a Build History, with the last 3 IPAs and 30 logs. Pin a build to keep it. The newest IPA is also in the Files app, under On My iPhone → PocketBuild. Deleting PocketBuild deletes them all, so copy the ones you want to keep."),
-            Answer(question: "The app closes when I open it", text: "Sign it again and check that the signing service supports what it uses. If that doesn't help, use Build Everything Again."),
-            Answer(question: "Notifications, iCloud or sharing between apps don't work", text: "Those depend on the certificate the app is signed with. Many signing services don't include them."),
+            Answer(question: "Where are my IPAs?", text: "Under IPAs, at the bottom of the screen. PocketBuild keeps the last 3 of each project, and you can pin one to keep it. The logs are in each project's Build History. The newest IPA is also in the Files app, under On My iPhone → PocketBuild. Deleting PocketBuild deletes them all, so copy the ones you want to keep."),
+            Answer(question: "Why does the app close when I open it?", text: "Sign it again and check that the signing service supports what it uses. If that doesn't help, use Build Everything Again."),
+            Answer(question: "Why don't notifications, iCloud or sharing between apps work?", text: "Those depend on the certificate the app is signed with. Many signing services don't include them."),
             Answer(question: "Can I put an app in the App Store?", text: "Not with an IPA from PocketBuild. Apple only accepts apps built with Xcode."),
         ]),
         ("SDK and updates", [
+            Answer(question: "How do I update PocketBuild?", text: "Open Settings and look at Version. If there's a new one, tap Update. PocketBuild downloads it and builds it on this iPhone, which takes a minute or two. Then share it to your signing app and install it over this one. Your projects stay."),
             Answer(question: "Does my SDK have to match my iOS version?", text: "No. An older SDK is fine. You only need a newer one to use Apple's newest features."),
-            Answer(question: "Nothing builds after I changed the SDK", text: "The new SDK may need a newer PocketBuild. Go back to your old SDK in Settings until there's an update."),
+            Answer(question: "Why does nothing build after I changed the SDK?", text: "The new SDK may need a newer PocketBuild. Go back to your old SDK in Settings until there's an update."),
         ]),
     ]
 
@@ -131,14 +186,16 @@ struct HelpView: View {
                 if !answers.isEmpty {
                     Section(topic.name) {
                         ForEach(answers) { answer in
-                            DisclosureGroup(answer.question) { Text(answer.text).foregroundStyle(.secondary).textSelection(.enabled) }
+                            DisclosureGroup(answer.question) {
+                                if let platform = answer.sdk { SDKInstructions(platform: platform) } else { Text(answer.text).foregroundStyle(.secondary).textSelection(.enabled) }
+                            }
                         }
                     }
                 }
             }
         }
         .searchable(text: $search)
-        .navigationTitle("Questions and Problems")
+        .navigationTitle("FAQ")
         .navigationBarTitleDisplayMode(.inline)
     }
 }

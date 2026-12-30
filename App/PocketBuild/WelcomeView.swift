@@ -96,7 +96,7 @@ struct WelcomeView: View {
                 Label("There's no SDK yet. The example works without it, but most other projects need it. You can add it later in Settings.", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.orange)
             }
-            row("questionmark.circle", "Need help?", "Settings has answers to common questions.")
+            row("questionmark.circle", "Need help?", "The FAQ in Settings has answers to common questions.")
         }
     }
 
@@ -148,7 +148,7 @@ struct SDKInstructions: View {
                 UIPasteboard.general.string = command
                 isCopied = true
             }
-            Text("3. Send \(platform.sdkFile).zip from the Desktop to this iPhone, for example with AirDrop.\n4. Save it in Files, and choose it here. Keep it zipped.")
+            Text("3. Send \(platform.sdkFile).zip from the Desktop to this iPhone, for example with AirDrop.\n4. Save it in Files, and add it to PocketBuild. Keep it zipped.")
             Text("Keep a copy of the zip outside PocketBuild's own folder. Deleting PocketBuild deletes everything in there.")
                 .font(.callout).foregroundStyle(.secondary)
         }

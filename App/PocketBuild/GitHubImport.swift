@@ -112,45 +112,58 @@ struct GitHubImportView: View {
 }
 
 /// Where a project came from, and whether there's a newer version.
-struct SourceSection: View {
+struct GitHubView: View {
+    @ObservedObject var model: BuildModel
+
+    var body: some View {
+        List {
+            if let source = model.source {
+                Section {
+                    LabeledContent("Project", value: source.name)
+                    LabeledContent("Branch", value: source.branch)
+                    LabeledContent("Current version", value: model.currentVersion ?? "")
+                    if let newest = model.newest { LabeledContent("GitHub version", value: newest) }
+                }
+                Section {
+                    switch model.update {
+                    case .unknown: Button("Check for Update") { Task { await model.checkForUpdate() } }.disabled(model.isBuilding)
+                    case .checking: HStack { Text("Checking…").foregroundStyle(.secondary); Spacer(); ProgressView() }
+                    case .current: Button { Task { await model.checkForUpdate() } } label: { Label("Up to date", systemImage: "checkmark.circle") }
+                    case .available, .installing: UpdateRow(model: model)
+                    }
+                    if let problem = model.updateProblem { Text(problem).font(.callout).foregroundStyle(.red) }
+                }
+                Section {
+                    NavigationLink { ProjectKeyView(project: model.project.name) { model.refresh() } } label: { LabeledContent("Key", value: model.hasKey ? "Saved" : "None") }
+                } footer: { Text("Only needed for private projects and packages.") }
+            }
+        }
+        .navigationTitle("GitHub")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Replaces the project with the newer version on GitHub.
+struct UpdateRow: View {
     @ObservedObject var model: BuildModel
     @State private var edited: [String] = []
     @State private var asksToReplace = false
 
     var body: some View {
-        if let source = model.source {
-            Section("GitHub") {
-                LabeledContent("Project", value: source.name)
-                LabeledContent("Branch", value: source.branch)
-                LabeledContent("Current version", value: model.currentVersion ?? "")
-                if let newest = model.newest { LabeledContent("GitHub version", value: newest) }
-                switch model.update {
-                case .unknown:
-                    Button("Check for Update") { Task { await model.checkForUpdate() } }.disabled(model.isBuilding)
-                case .checking:
-                    HStack { Text("Checking…").foregroundStyle(.secondary); Spacer(); ProgressView() }
-                case .current:
-                    Button { Task { await model.checkForUpdate() } } label: { Label("Up to date", systemImage: "checkmark.circle") }
-                case .available(let commit):
-                    Button {
-                        edited = RepositoryImporter.editedFiles(in: model.project.folder)
-                        if edited.isEmpty { Task { await model.install(commit) } } else { asksToReplace = true }
-                    } label: { Label("Update", systemImage: "arrow.down.circle.fill").bold() }
-                        .disabled(model.isBuilding)
-                        .alert("Replace your changes?", isPresented: $asksToReplace) {
-                            Button("Update", role: .destructive) {
-                                if case .available(let commit) = model.update { Task { await model.install(commit) } }
-                            }
-                            Button("Cancel", role: .cancel) {}
-                        } message: {
-                            Text("You edited \(edited.prefix(3).joined(separator: ", "))\(edited.count > 3 ? " and \(edited.count - 3) more" : "") on this iPhone. Updating replaces that with the version from GitHub.")
-                        }
-                case .installing:
-                    HStack { Text(model.progress.isEmpty ? "Updating…" : model.progress).foregroundStyle(.secondary); Spacer(); ProgressView() }
+        if model.update == .installing {
+            HStack { Text(model.progress.isEmpty ? "Updating…" : model.progress).foregroundStyle(.secondary); Spacer(); ProgressView() }
+        } else if case .available(let commit) = model.update {
+            Button {
+                edited = RepositoryImporter.editedFiles(in: model.project.folder)
+                if edited.isEmpty { Task { await model.install(commit) } } else { asksToReplace = true }
+            } label: { Label("Update to \(model.newest ?? "the newest version")", systemImage: "arrow.down.circle.fill").bold() }
+                .disabled(model.isBuilding)
+                .alert("Replace your changes?", isPresented: $asksToReplace) {
+                    Button("Update", role: .destructive) { Task { await model.install(commit) } }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("You edited \(edited.prefix(3).joined(separator: ", "))\(edited.count > 3 ? " and \(edited.count - 3) more" : "") on this iPhone. Updating replaces that with the version from GitHub.")
                 }
-                NavigationLink { ProjectKeyView(project: model.project.name) { model.refresh() } } label: { LabeledContent("Key", value: model.hasKey ? "Saved" : "None") }
-                if let problem = model.updateProblem { Text(problem).font(.callout).foregroundStyle(.red) }
-            }
         }
     }
 }

@@ -605,6 +605,35 @@ final class ImporterTests: XCTestCase {
         XCTAssertEqual(tv.1, ["Kit"])
     }
 
+    func testDescribesAppsForLists() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        func plan(_ path: String) throws -> (BuildPlan, URL) {
+            let folder = root.appendingPathComponent(path)
+            return (try XCTUnwrap(ProjectImporter.plans(for: XCTUnwrap(ProjectImporter.findProjects(in: folder).first), importedFolder: folder).first), folder)
+        }
+        // PocketBuild itself, which has an ordinary icon.
+        let own = try XCTUnwrap(ProjectImporter.plans(for: root.appendingPathComponent("App/PocketBuild.xcodeproj"), importedFolder: root).first)
+        let small = try PNGImage(XCTUnwrap(own.icon(importedFolder: root)))
+        XCTAssertEqual([small.width, small.height], [180, 180])
+        // The layers of an Apple TV icon are put together. The one in the back is opaque.
+        let (tv, tvFolder) = try plan("Examples/TVIcon")
+        let wide = try PNGImage(XCTUnwrap(tv.icon(importedFolder: tvFolder)))
+        XCTAssertEqual([wide.width, wide.height], [400, 240])
+        XCTAssertEqual(wide.pixels[3], 255)
+        if let place = ProcessInfo.processInfo.environment["ICON_OUTPUT"] { try wide.data.write(to: URL(fileURLWithPath: place)) }
+        let (plain, plainFolder) = try plan("Examples/StoryboardApp")
+        XCTAssertNil(plain.icon(importedFolder: plainFolder))
+
+        let program = folder.appendingPathComponent("program"), ipa = folder.appendingPathComponent("App.ipa")
+        try self.program().write(to: program)
+        try IPAPackager.package(own, importedFolder: root, executable: program, to: ipa)
+        let found = try AppSummary.read(ipa: ipa)
+        XCTAssertEqual([found.app.bundleID, found.app.minimumOS, found.app.platform.name], [own.bundleID, own.minimumOS, "iPhone"])
+        XCTAssertFalse(found.app.name.isEmpty || found.app.version.isEmpty)
+        XCTAssertEqual(try found.icon.map(PNGImage.init), small)
+        XCTAssertThrowsError(try AppSummary.read(ipa: program))
+    }
+
     func testMakesAppleTVIcons() throws {
         let example = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Examples/TVIcon/TVIcon/Assets.xcassets")
         let icon = "App Icon & Top Shelf Image"

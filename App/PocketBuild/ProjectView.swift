@@ -4,65 +4,54 @@ import SwiftUI
 
 struct ProjectView: View {
     @StateObject private var model: BuildModel
-    @ObservedObject private var background = BackgroundBuild.shared
+    @EnvironmentObject private var library: ProjectLibrary
+    @EnvironmentObject private var navigator: Navigator
+    @State private var showsLog = false
+    @State private var showsKey = false
+    @State private var asksToDelete = false
+    @State private var deleteProblem: String?
 
     init(project: SavedProject) { _model = StateObject(wrappedValue: BuildModel.model(for: project)) }
 
     var body: some View {
         List {
-            if let problem = model.problem {
+            Section { AppHero(image: model.icon, title: model.project.name, text: summary, fraction: model.phase == .building || model.phase == .finished ? model.fraction : nil) }
+            if let problem = deleteProblem ?? model.problem {
                 Section { Label(problem, systemImage: "xmark.octagon").foregroundStyle(.red) }
             }
-            if model.projectFiles.count > 1, let current = model.projectFiles.first {
-                Picker("Project", selection: Binding(get: { current }, set: { file in Task { await model.choose(file) } })) {
-                    ForEach(model.projectFiles.sorted { $0.path < $1.path }, id: \.self) { Text(ProjectImporter.relativePath(of: $0, in: model.project.folder)).tag($0) }
-                }
-                .disabled(model.isBuilding)
-            }
-            if model.plans.count > 1 {
-                Picker("App", selection: $model.selected) {
-                    ForEach(model.plans.indices, id: \.self) { Text(model.plans[$0].target + (Set(model.plans.map(\.platform)).count > 1 ? " (\(model.plans[$0].platform.name))" : "")).tag($0) }
-                }
-            }
+            if model.phase == .failed { FailureSection(model: model) }
+            if !model.isBuilding { choices }
             if let plan = model.plan {
-                buildSection(plan)
-                BuildsSection(model: model)
-                SourceSection(model: model)
-                if model.source == nil, model.hasKey || !plan.downloads.isEmpty {
-                    Section {
-                        NavigationLink { ProjectKeyView(project: model.project.name) { model.refresh() } } label: { LabeledContent("Key", value: model.hasKey ? "Saved" : "None") }
-                    } footer: { Text("Only needed for private packages.") }
-                }
-                Section("App") {
-                    LabeledContent("Bundle ID", value: plan.bundleID)
-                    LabeledContent("For", value: plan.platform.name)
-                    LabeledContent("Needs \(plan.platform.system)", value: plan.minimumOS.isEmpty ? "Same as the SDK" : plan.minimumOS)
-                    LabeledContent("Swift files", value: "\(plan.swiftFiles.count)")
-                    LabeledContent("Resources", value: "\(plan.resources.count)")
-                }
-                if !plan.issues.isEmpty {
-                    Section("Things to know") { ForEach(Array(plan.issues.enumerated()), id: \.offset) { IssueRow(issue: $0.element) } }
-                }
+                if model.phase == .finished { shareButton } else if !model.isBuilding { buildButton(plan) }
+                if model.phase != .idle { StepsSection(model: model, plan: plan) }
             }
-            if model.plan == nil {
-                BuildsSection(model: model)
-                SourceSection(model: model)
+            LogSection(model: model, showsLog: $showsLog)
+            if model.phase == .finished {
+                Section { Button("Build Again") { build() }.disabled(model.isBuilding || model.obstacle != nil) }
             }
-            Section {
-                NavigationLink { FolderView(folder: model.project.folder) } label: { Label("Files", systemImage: "folder") }
+            if model.phase != .building, model.phase != .downloading { details }
+            if let plan = model.plan, !model.isBuilding, model.phase != .finished, !plan.issues.isEmpty {
+                Section("Things to know") { ForEach(Array(plan.issues.enumerated()), id: \.offset) { IssueRow(issue: $0.element) } }
             }
         }
-        .navigationTitle(model.project.name)
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            Menu {
-                Button("Build Everything Again", systemImage: "arrow.counterclockwise") {
-                    BuildModel.forgetEarlierBuilds()
-                    Task { await model.build() }
-                }
-                .disabled(model.isBuilding || model.plan == nil || model.obstacle != nil)
-            } label: { Label("More", systemImage: "ellipsis.circle") }
+        .toolbar { menu }
+        .sheet(isPresented: $showsKey) {
+            NavigationStack {
+                ProjectKeyView(project: model.project.name) { model.refresh() }
+                    .toolbar { Button("Done") { showsKey = false } }
+            }
         }
+        .alert("Delete \(model.project.name)?", isPresented: $asksToDelete) {
+            if model.lastBuild != nil {
+                Button("Delete Everything", role: .destructive) { delete(keepingBuilds: false) }
+                Button("Keep IPAs") { delete(keepingBuilds: true) }
+            } else {
+                Button("Delete", role: .destructive) { delete(keepingBuilds: false) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("This removes the code, downloaded packages and key from PocketBuild." + (model.lastBuild == nil ? "" : " Its finished apps can stay under IPAs.")) }
         .onAppear { model.refresh() }
         .task {
             // Someone can come back to a build that's still running.
@@ -72,90 +61,196 @@ struct ProjectView: View {
         }
     }
 
-    @ViewBuilder private func buildSection(_ plan: BuildPlan) -> some View {
+    private var summary: String {
+        switch model.phase {
+        case .downloading: return model.progress.isEmpty ? "Downloading packages" : model.progress
+        case .building: return model.timeLeft ?? "Building"
+        case .finished: return "Ready to install"
+        case .failed: return "It stopped before it was finished"
+        case .idle:
+            let version = model.plan?.settings["MARKETING_VERSION"] ?? ""
+            return [version.contains("$") ? "" : version, model.plan?.platform.name ?? "", model.lastBuild.map { "Last build: " + $0.date.short } ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        }
+    }
+
+    private func build() {
+        showsLog = false
+        Task { await model.build() }
+    }
+
+    /// Which Xcode project and which of its apps to build, if there are several.
+    @ViewBuilder private var choices: some View {
+        if model.projectFiles.count > 1, let current = model.projectFiles.first {
+            Picker("Project", selection: Binding(get: { current }, set: { file in Task { await model.choose(file) } })) {
+                ForEach(model.projectFiles.sorted { $0.path < $1.path }, id: \.self) { Text(ProjectImporter.relativePath(of: $0, in: model.project.folder)).tag($0) }
+            }
+        }
+        if model.plans.count > 1 {
+            let app = Binding(get: { model.selected }, set: { model.select($0) })
+            let areBoth = model.plans.count == 2 && model.plans[0].platform != model.plans[1].platform
+            if areBoth {
+                Section {
+                    Picker("App", selection: app) { ForEach(model.plans.indices, id: \.self) { Text(model.plans[$0].platform.name).tag($0) } }
+                        .pickerStyle(.segmented)
+                        .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                }
+            } else {
+                Picker("App", selection: app) {
+                    ForEach(model.plans.indices, id: \.self) { Text(model.plans[$0].target + (Set(model.plans.map(\.platform)).count > 1 ? " (\(model.plans[$0].platform.name))" : "")).tag($0) }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var shareButton: some View {
+        if let ipa = model.ipa {
+            Section { ShareLink(item: ipa) { BigButtonLabel(title: "Share IPA", icon: "square.and.arrow.up") }.bigButton() }
+        }
+    }
+
+    @ViewBuilder private func buildButton(_ plan: BuildPlan) -> some View {
         let obstacle = model.obstacle, missing = model.missingLibraries.map { "lib" + $0 }.joined(separator: ", ")
-        let isWorking = model.isBuilding && model.update != .installing
-        let isRunning = isWorking && plan.downloads.isEmpty
+        if !missing.isEmpty {
+            Toggle(isOn: Binding(get: { model.isLeavingOut }, set: { model.isLeavingOut = $0 })) {
+                VStack(alignment: .leading) {
+                    Text("Build without \(missing)")
+                    Text("It isn't in the project. The parts of the app that need it won't work.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
         Section {
-            if !plan.downloads.isEmpty {
-                Button {
-                    Task { await model.download() }
-                } label: {
-                    HStack {
-                        Label(isWorking ? "Downloading…" : "Download packages", systemImage: "arrow.down.circle").bold()
-                        if isWorking { Spacer(); ProgressView() }
-                    }
-                }
-                .disabled(model.isBuilding)
-                if isWorking && !model.progress.isEmpty {
-                    Text(model.progress).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
-                }
-            }
-            if !missing.isEmpty {
-                Toggle(isOn: Binding(get: { model.isLeavingOut }, set: { model.isLeavingOut = $0 })) {
-                    VStack(alignment: .leading) {
-                        Text("Build without \(missing)")
-                        Text("It isn't in the project. The parts of the app that need it won't work.").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                .disabled(model.isBuilding)
-            }
-            Button {
-                Task { await model.build() }
-            } label: {
-                HStack {
-                    Label(isRunning ? "Building…" : "Build", systemImage: "hammer.fill").bold()
-                    if isRunning { Spacer(); ProgressView() }
-                }
-            }
-            .disabled(model.isBuilding || obstacle != nil)
-            .opacity(obstacle == nil ? 1 : 0.4)
-            if let fraction = model.fraction {
-                VStack(alignment: .leading, spacing: 6) {
-                    ProgressView(value: fraction).tint(.blue)
-                    HStack {
-                        Text(model.isBuilding ? model.step : "Finished").lineLimit(1)
-                        Spacer()
-                        Text("\(Int(fraction * 100))%").monospacedDigit()
-                    }
-                    .font(.callout).foregroundStyle(.secondary)
-                    if model.isBuilding {
-                        switch background.state {
-                        case .waiting: EmptyView()
-                        case .allowed: Label("You can leave PocketBuild. The build goes on.", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.secondary)
-                        case .refused(let reason): Label("Keep PocketBuild open until it's done. \(reason).", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
-                        }
-                    }
-                }
-                .padding(.vertical, 4)
-            }
-            if let ipa = model.ipa {
-                ShareLink(item: ipa) { Label("Share IPA", systemImage: "square.and.arrow.up") }
-            }
-            if !model.log.isEmpty {
-                Text(model.log).font(.caption.monospaced()).textSelection(.enabled)
+            if plan.downloads.isEmpty {
+                Button { build() } label: { BigButtonLabel(title: model.phase == .failed ? "Build Again" : "Build", icon: "hammer.fill") }
+                    .bigButton().disabled(obstacle != nil)
+            } else {
+                Button { Task { await model.download() } } label: { BigButtonLabel(title: "Download Packages", icon: "arrow.down.circle") }.bigButton()
             }
         } footer: {
-            if let obstacle { Text("Can't build yet. \(obstacle)") }
+            if plan.downloads.isEmpty, let obstacle { Text("Can't build yet. \(obstacle)") }
+        }
+    }
+
+    /// The way to everything else about the project.
+    private var details: some View {
+        Section {
+            if model.source != nil {
+                if case .available = model.update { UpdateRow(model: model) }
+                if model.update == .installing { UpdateRow(model: model) }
+                if let problem = model.updateProblem { Text(problem).font(.callout).foregroundStyle(.red) }
+                NavigationLink { GitHubView(model: model) } label: { LabeledContent("GitHub", value: model.update == .current ? "Up to date" : "") }
+            }
+            NavigationLink { BuildHistoryView(name: model.project.name) } label: { LabeledContent("Build History", value: model.lastBuild?.date.short ?? "None") }
+            NavigationLink { FolderView(folder: model.project.folder) } label: { Text("Files") }
+            if let plan = model.plan { NavigationLink { AppDetailsView(plan: plan) } label: { Text("App Details") } }
+        }
+    }
+
+    private var menu: some View {
+        Menu {
+            Button("Build Everything Again", systemImage: "arrow.counterclockwise") {
+                BuildModel.forgetEarlierBuilds()
+                build()
+            }
+            .disabled(model.isBuilding || model.plan == nil || model.obstacle != nil)
+            if let last = model.lastBuild, !model.isBuilding {
+                ShareLink(item: BuildHistory(project: model.project.name).logFile(of: last)) { Label("Share Last Log", systemImage: "square.and.arrow.up") }
+            }
+            Button("Key for Private Code", systemImage: "key") { showsKey = true }.disabled(model.isBuilding)
+            Button("Delete Project", systemImage: "trash", role: .destructive) { asksToDelete = true }.disabled(model.isBuilding)
+        } label: { Label("More", systemImage: "ellipsis") }
+    }
+
+    private func delete(keepingBuilds: Bool) {
+        do {
+            try library.delete([model.project], keepingBuilds: keepingBuilds)
+            navigator.path = []
+        } catch { deleteProblem = error.localizedDescription }
+    }
+}
+
+private struct AppDetailsView: View {
+    let plan: BuildPlan
+
+    var body: some View {
+        List {
+            LabeledContent("App", value: plan.target)
+            LabeledContent("Bundle ID", value: plan.bundleID)
+            LabeledContent("For", value: plan.platform.name)
+            LabeledContent("Needs \(plan.platform.system)", value: plan.minimumOS.isEmpty ? "Same as the SDK" : plan.minimumOS)
+            LabeledContent("Swift files", value: "\(plan.swiftFiles.count)")
+            LabeledContent("Packages", value: "\(plan.packageModules.count)")
+            LabeledContent("Resources", value: "\(plan.resources.count)")
+        }
+        .navigationTitle("App Details")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// What a build has done, and what it still has to do.
+private struct StepsSection: View {
+    @ObservedObject var model: BuildModel
+    let plan: BuildPlan
+
+    var body: some View {
+        if model.didBuild {
+            Section {
+                StepRow(title: "Read the project", text: count(plan.swiftFiles.count + plan.clangFiles.count, "file"), state: state(.read))
+                if !plan.packageModules.isEmpty { StepRow(title: "Compile the packages", text: text(.packages, count(plan.packageModules.count, "package")), state: state(.packages)) }
+                StepRow(title: "Compile the app", text: text(.app), state: state(.app))
+                StepRow(title: "Make the IPA", text: model.phase == .finished ? model.lastBuild.map { ByteCountFormatter.string(fromByteCount: Int64($0.size), countStyle: .file) } ?? "" : "", state: state(.ipa))
+            } footer: {
+                if model.phase == .building { BackgroundNote() } else if model.phase == .finished { Text("Took \(model.seconds.duration)") }
+            }
+        }
+    }
+
+    private func count(_ number: Int, _ name: String) -> String { "\(number) \(name)\(number == 1 ? "" : "s")" }
+
+    private func state(_ step: BuildSteps.Step) -> StepRow.State {
+        if model.phase == .finished || step.rawValue < model.steps.current.rawValue { return .done }
+        if step.rawValue > model.steps.current.rawValue { return .waiting }
+        return model.phase == .failed ? .failed : .working
+    }
+
+    /// What it's doing now, or how much it did.
+    private func text(_ step: BuildSteps.Step, _ all: String = "") -> String {
+        switch state(step) {
+        case .working: model.steps.text
+        case .done: all
+        default: ""
         }
     }
 }
 
-/// The newest build, for when someone comes back later, and the way to the older ones.
-private struct BuildsSection: View {
+/// The first error of a build, so that nobody has to look for it in the log.
+struct FailureSection: View {
     @ObservedObject var model: BuildModel
 
     var body: some View {
-        if let last = model.lastBuild, !model.isBuilding {
-            Section("Builds") {
-                // Right after a build, its IPA and log are above.
-                if model.log.isEmpty {
-                    NavigationLink { BuildDetailView(name: model.project.name, record: last) } label: { BuildRow(record: last) }
-                    if let ipa = BuildHistory(project: model.project.name).ipa(of: last) {
-                        ShareLink(item: ipa) { Label("Share IPA", systemImage: "square.and.arrow.up") }
-                    }
+        if let failure = model.failure {
+            Section {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let place = failure.place { Text(place).font(.subheadline.bold()).foregroundStyle(.red) }
+                    Text(failure.message).font(.callout).textSelection(.enabled)
                 }
-                NavigationLink { BuildHistoryView(name: model.project.name) } label: { Label("Build History", systemImage: "clock") }
+            }
+        }
+    }
+}
+
+/// The log, for as long as someone wants to see it.
+struct LogSection: View {
+    @ObservedObject var model: BuildModel
+    @Binding var showsLog: Bool
+
+    var body: some View {
+        if !model.log.isEmpty {
+            Section {
+                Button { showsLog.toggle() } label: { Label(showsLog ? "Hide Log" : "Show Log", systemImage: showsLog ? "chevron.up" : "chevron.down") }
+                if showsLog { Text(model.log).font(.caption.monospaced()).textSelection(.enabled) }
+                if model.phase == .failed, model.didBuild, let last = model.lastBuild {
+                    ShareLink(item: BuildHistory(project: model.project.name).logFile(of: last)) { Label("Share Log", systemImage: "square.and.arrow.up") }
+                }
             }
         }
     }
