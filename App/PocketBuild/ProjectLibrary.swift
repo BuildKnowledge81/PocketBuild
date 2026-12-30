@@ -50,6 +50,8 @@ final class ProjectLibrary: ObservableObject {
 
     /// - Parameter keepingBuilds: leaves the saved builds, which are then only under IPAs.
     func delete(_ projects: [SavedProject], keepingBuilds: Bool) throws {
+        // Its files are being used.
+        if let busy = projects.first(where: BuildModel.isWorking) { throw ImportError("\(busy.title) is being built or updated. Wait until it's finished, or cancel it first. Nothing was deleted") }
         defer { reload(); Task { await IPALibrary.shared.load() } }
         for project in projects {
             try FileManager.default.removeItem(at: project.folder)
@@ -191,7 +193,7 @@ final class ProjectLibrary: ObservableObject {
                 }
                 if isSDK { throw ImportError("There's no SDK in that zip. It should be iPhoneOS.sdk.zip or AppleTVOS.sdk.zip, from a Mac with Xcode.") }
                 try files.createDirectory(at: temporary, withIntermediateDirectories: true)
-                try ZipArchive.extract(data, to: temporary)
+                try ZipArchive.extract(data, to: temporary, keepingLinks: true)
             }
             guard let project = ProjectImporter.findProjects(in: temporary).first else {
                 throw ImportError("There's no .xcodeproj or project.yml in there. Zip the whole project folder, then try again.")

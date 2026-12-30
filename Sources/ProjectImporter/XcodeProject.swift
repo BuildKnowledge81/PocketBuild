@@ -158,6 +158,32 @@ public struct XcodeProject {
 
     // MARK: Files
 
+    /// Files that a target copies into a folder of the app, by that folder. An empty name is the app itself.
+    func copiedFiles(of target: Target) -> [(folder: String, file: URL)] {
+        let settings = settings(for: target)
+        var result: [(folder: String, file: URL)] = []
+        for id in target.object["buildPhases"]?.strings ?? [] {
+            // 1 is the app and 7 is its resources, which are the same place on these devices. The others are for programs and frameworks.
+            guard let phase = objects[id], phase["isa"]?.string == "PBXCopyFilesBuildPhase", ["1", "7"].contains(phase["dstSubfolderSpec"]?.string),
+                  phase["runOnlyForDeploymentPostprocessing"]?.string != "1" else { continue }
+            let parts = Self.expand(phase["dstPath"]?.string ?? "", using: settings).split(separator: "/").filter { $0 != "." }
+            // An app can also copy its extensions this way, and those are handled elsewhere.
+            guard !parts.contains(".."), !["PlugIns", "Extensions", "Frameworks", "Watch"].contains(parts.first ?? "") else { continue }
+            var files: [URL] = []
+            for file in phase["files"]?.strings ?? [] {
+                guard let ref = objects[file]?["fileRef"]?.string else { continue }
+                files += (objects[ref]?["isa"]?.string == "PBXVariantGroup" ? objects[ref]?["children"]?.strings ?? [] : [ref]).compactMap(url(for:))
+            }
+            for group in target.object["fileSystemSynchronizedGroups"]?.strings ?? [] {
+                guard let folder = url(for: group) else { continue }
+                files += (objects[group]?["exceptions"]?.strings ?? []).compactMap { objects[$0] }.filter { $0["buildPhase"]?.string == id }
+                    .flatMap { $0["membershipExceptions"]?.strings ?? [] }.map { folder.appendingPathComponent($0).standardizedFileURL }
+            }
+            result += files.map { (parts.joined(separator: "/"), $0) }
+        }
+        return result
+    }
+
     /// Location of a file or group on disk, or nil if it isn't part of the project folder (SDKs, build products).
     func url(for id: String) -> URL? {
         var parts: [String] = []
@@ -219,7 +245,11 @@ public struct XcodeProject {
                 .map { folder.appendingPathComponent($0.key).standardizedFileURL.path }
             let exceptions = sets.flatMap { $0["membershipExceptions"]?.strings ?? [] }
                 .map { folder.appendingPathComponent($0).standardizedFileURL.path }
-            let excepted = Set(exceptions), left = Set(elsewhere)
+            // Ones that a step of its own copies.
+            let phases = Set(target.object["buildPhases"]?.strings ?? [])
+            let moved = (group["exceptions"]?.strings ?? []).compactMap { objects[$0] }.filter { $0["buildPhase"]?.string.map(phases.contains) == true }
+                .flatMap { $0["membershipExceptions"]?.strings ?? [] }.map { folder.appendingPathComponent($0).standardizedFileURL.path }
+            let excepted = Set(exceptions), left = Set(elsewhere + moved)
             /// Whether a file or one of the folders that it's in is one of these.
             func isIn(_ paths: Set<String>, _ file: URL) -> Bool {
                 guard !paths.isEmpty else { return false }
@@ -261,13 +291,23 @@ public struct XcodeProject {
         fnmatch(pattern, file.lastPathComponent, 0) == 0 || pattern.contains("/") && fnmatch(pattern.hasPrefix("/") ? pattern : "*/" + pattern, file.path, 0) == 0
     }
 
-    static func walk(_ folder: URL) -> [URL] {
+    /// The folders that links led to, with this one if it's a link too.
+    /// - Returns: nil for a link to a folder that it's in itself, because looking inside would never end.
+    static func followed(_ url: URL, _ links: [String]) -> [String]? {
+        guard (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) != nil else { return links }
+        let target = url.resolvingSymlinksInPath().path, place = url.deletingLastPathComponent().resolvingSymlinksInPath().path
+        return links.contains(target) || place == target || place.hasPrefix(target + "/") ? nil : links + [target]
+    }
+
+    /// - Parameter links: the folders that links led to on the way here.
+    static func walk(_ folder: URL, links: [String] = []) -> [URL] {
         let names = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted()
         return names.filter { !$0.hasPrefix(".") }.flatMap { name -> [URL] in
             let url = folder.appendingPathComponent(name).standardizedFileURL
             var isDirectory: ObjCBool = false
             _ = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
-            return isDirectory.boolValue && !opaqueFolders.contains(url.pathExtension.lowercased()) ? walk(url) : [url]
+            guard isDirectory.boolValue, !opaqueFolders.contains(url.pathExtension.lowercased()) else { return [url] }
+            return followed(url, links).map { walk(url, links: $0) } ?? []
         }
     }
 

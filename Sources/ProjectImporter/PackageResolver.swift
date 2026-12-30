@@ -24,6 +24,8 @@ public struct PackageModule: Codable, Equatable {
     public var options = CompileOptions()
     /// The folder in the app that holds this module's resources.
     public var bundle = ""
+    /// The language of its texts, which is used if there's no translation.
+    public var mainLanguage: String?
     /// A library that is already compiled, as an `.xcframework`.
     public var library: String?
     public var hasBundle: Bool { !resources.isEmpty || !shaders.isEmpty }
@@ -194,6 +196,7 @@ struct PackageResolver {
         module.minimumOS = package.manifest.minimumOS
         module.options = target.options
         module.bundle = "\(package.name)_\(name).bundle"
+        module.mainLanguage = package.manifest.mainLanguage
         collect(target, in: folder, of: package, into: &module)
         if module.swiftFiles.isEmpty {
             let headers = folder.appendingPathComponent(target.headers ?? "include").standardizedFileURL.resolvingSymlinksInPath()
@@ -343,7 +346,7 @@ struct PackageResolver {
                 if ext == "metal", type == .typeRegular { module.shaders.append(path); continue }
                 let isCopy = copies.contains(url.path)
                 // The files in a processed folder are placed one by one, but some folders are really a single item.
-                if isCopy || ["xcassets", "xcstrings", "xcdatamodeld", "mlmodel", "mlpackage"].contains(ext)
+                if isCopy || ["xcassets", "xcstrings", "xcdatamodeld", "xcdatamodel", "mlmodel", "mlpackage"].contains(ext)
                     || type == .typeRegular && isKnown(url, ext)
                     || matches(url, resources) && (type == .typeRegular || ["bundle", "xcdatamodeld", "xcdatamodel", "scnassets", "mlmodelc"].contains(ext)) {
                     module.resources.append(path)

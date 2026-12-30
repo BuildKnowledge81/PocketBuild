@@ -337,7 +337,9 @@ final class BuilderTests: XCTestCase {
         try write("Foundation/a.swift", """
         public struct URL { public func appendingPathComponent(_ name: String) -> URL { self } }
         public struct Data { public init(contentsOf: URL) throws {} }
-        public final class Bundle: Sendable {
+        public final class Bundle: Sendable, Hashable {
+            public static func == (a: Bundle, b: Bundle) -> Bool { a === b }
+            public func hash(into hasher: inout Hasher) {}
             public static let main = Bundle()
             public init() {}
             public init?(url: URL) {}
@@ -348,13 +350,16 @@ final class BuilderTests: XCTestCase {
         try write("UIKit/a.swift", """
         @_exported import Foundation
         public enum UIUserInterfaceStyle { case light, dark }
-        public struct ColorResource: Hashable { public init(name: String, bundle: Bundle) {} }
+        public struct ColorResource: Hashable, Sendable { public init(name: String, bundle: Bundle) {} }
         public struct ImageResource: Hashable, Sendable { public init(name: String, bundle: Bundle) {} }
+        extension UIColor { public convenience init(resource: ColorResource) { self.init() } }
+        extension UIImage { public convenience init(resource: ImageResource) { self.init() } }
         public class UITraitCollection { public var userInterfaceStyle = UIUserInterfaceStyle.dark }
         public final class UIColor: Sendable {
             public init(red: Double, green: Double, blue: Double, alpha: Double) {}
             public init(dynamicProvider: @escaping @Sendable (UITraitCollection) -> UIColor) {}
             public init?(named: String, in: Bundle?, compatibleWith: UITraitCollection?) { return nil }
+            public init() {}
             public static var systemRed: UIColor { clear }
             public static var clear: UIColor { UIColor(red: 0, green: 0, blue: 0, alpha: 0) }
         }
@@ -369,7 +374,8 @@ final class BuilderTests: XCTestCase {
         public protocol ShapeStyle {}
         public struct Color: ShapeStyle {
             @available(*, unavailable, message: "This doesn't find anything") public init(_ name: String, bundle: Bundle? = nil) {}
-            public init(_ color: UIColor) {}
+            @_disfavoredOverload public init(_ color: UIColor) {}
+            @available(iOS 17.0, *) @available(*, unavailable, message: "This doesn't find anything") public init(_ resource: ColorResource) {}
         }
         public struct Image {
             @available(*, unavailable, message: "This doesn't find anything") public init(_ name: String, bundle: Bundle? = nil) {}
@@ -394,9 +400,13 @@ final class BuilderTests: XCTestCase {
             public init(lid: Image = Image("box/Lid")) { _ = Image("box/Lid", bundle: .module) }
             @inlinable public static func plain() -> Image { Image("box/Lid", bundle: nil) }
         }
-        @available(iOS 17.0, *) func resource() -> Image { Image(.boxLid) }
+        // As in Xcode, a folder with a name of its own is a part of the name, and these also work before iOS 17.
+        func resource() -> (Image, Color, Color, Color, UIColor) { (Image(.Box.lid), Color(.Box.sky), Color(.alert), .Box.sky, .Box.sky) }
+        func style<S: ShapeStyle>(_ style: S) {}
+        func styles() { style(.alert) }
+        func pictures(_ picture: ImageResource = .Box.lid, _ color: ColorResource = .Box.sky) -> (UIImage, UIColor) { (UIImage(resource: picture), UIColor(resource: color)) }
         """)
-        try write("UIKitKit/Kit.swift", "import UIKit\npublic func lid() -> UIImage { .boxLid }\nlet words = NSDataAsset(name: \"Words\", bundle: .module)?.data\n")
+        try write("UIKitKit/Kit.swift", "import UIKit\npublic func lid() -> UIImage { .Box.lid }\npublic func sky() -> (UIColor, UIColor, UIImage) { (.Box.sky, UIColor(resource: .alert), UIImage(resource: .Box.lid)) }\nlet words = NSDataAsset(name: \"Words\", bundle: .module)?.data\n")
         try write("User/User.swift", "import Kit\nimport SwiftUI\npublic func use() -> (Box, Image) { (Box(), Box.plain()) }\n")
 
         let builder = ProjectBuilder(engine: try BuildEngine(library: URL(fileURLWithPath: engine)), sdk: sdk,
@@ -405,9 +415,9 @@ final class BuilderTests: XCTestCase {
         try write("MainKit/Kit.swift", "import SwiftUI\nnonisolated enum Theme { static var words: Data? { NSDataAsset(name: \"Words\", bundle: .module)?.data }\n static var sky: Color { Color(\"box/Sky\") }\n static var lid: Image { Image(\"box/Lid\", bundle: .module) } }\n")
         // Code can have its own types with the names of Apple's.
         let taken = ["Text", "Image", "Label", "Color", "ShapeStyle", "LocalizedStringKey", "UIColor", "UIImage", "ImageResource", "ColorResource", "Bundle", "Data", "URL", "String", "StringProtocol", "Dictionary"]
-        let mine = "@available(iOS 17.0, *) func lid() -> SwiftUI.Image { SwiftUI.Image(.boxLid) }\nlet place = Foundation.Bundle.module, words = NSDataAsset(name: \"Words\")\nfunc print(_ number: Int) {}\nfunc fatalError() {}\n"
+        let mine = "@available(iOS 17.0, *) func lid() -> SwiftUI.Image { SwiftUI.Image(.Box.lid) }\nlet place = Foundation.Bundle.module, words = NSDataAsset(name: \"Words\")\nfunc print(_ number: Int) {}\nfunc fatalError() {}\n"
         try write("OwnKit/Kit.swift", "import SwiftUI\n" + mine + taken.map { "enum \($0) {}\n" }.joined())
-        try write("OwnUIKitKit/Kit.swift", "import UIKit\nlet place = Foundation.Bundle.module, words = NSDataAsset(name: \"Words\"), lid = UIKit.UIImage.boxLid\n" + taken.map { "enum \($0) {}\n" }.joined())
+        try write("OwnUIKitKit/Kit.swift", "import UIKit\nlet place = Foundation.Bundle.module, words = NSDataAsset(name: \"Words\"), lid = UIKit.UIImage.Box.lid\n" + taken.map { "enum \($0) {}\n" }.joined())
         for name in ["Foundation", "UIKit", "SwiftUI", "Kit", "UIKitKit", "MainKit", "OwnKit", "OwnUIKitKit", "User"] {
             var module = PackageModule(name: name, package: "Kit", folder: name)
             module.swiftFiles = [try XCTUnwrap(files.contentsOfDirectory(atPath: folder.appendingPathComponent(name).path).filter { $0.hasSuffix(".swift") }.map { "\(name)/\($0)" }.first)]
@@ -419,12 +429,15 @@ final class BuilderTests: XCTestCase {
         let all = modules
         var log = "", failed = ""
         try await ProjectBuilder.runWithLargeStack {
+            // Before iOS 17, there are no names for colors and images, so PocketBuild adds those itself.
+            for system in ["15.0", "17.0"] {
             var products = Products()
             for module in all {
-                do { try builder.build(module, minimumOS: "15.0", url: { folder.appendingPathComponent($0) }, scratch: folder.appendingPathComponent("scratch"), products: &products) { log += $0 } }
-                catch { failed += "\(error) "; break }
+                do { try builder.build(module, minimumOS: system, url: { folder.appendingPathComponent($0) }, scratch: folder.appendingPathComponent("scratch"), products: &products) { log += $0 } }
+                catch { failed += "\(system) \(error) "; break }
             }
             XCTAssertEqual(products.objects.filter { $0.hasSuffix("colors.o") }.count, 5)
+            }
         }
         XCTAssertEqual(failed, "", log)
         let code = try String(contentsOf: folder.appendingPathComponent("scratch/Packages/Kit/PocketBuildColors.c"), encoding: .utf8)
@@ -783,6 +796,9 @@ final class BuilderTests: XCTestCase {
     func testLinkerFlags() {
         XCTAssertEqual(ProjectBuilder.linkerFlags("-framework UIKit -ObjC -lz -Xlinker x -weak_framework MapKit -framework"),
                        ["-framework", "UIKit", "-ObjC", "-lz", "-weak_framework", "MapKit"])
+        XCTAssertEqual(ProjectBuilder.linkerFlags("$(inherited) -all_load -weak-lsqlite3 -undefined dynamic_lookup"), ["-all_load", "-weak-lsqlite3"])
+        XCTAssertEqual(ProjectBuilder.usedNames(in: "static weak var a: A?\nprivate static nonisolated(unsafe) var b = 1\nclass var c: Int { 1 }\nstatic let `default` = 1\nstruct No {}\n  public final class Sky {}\npublic struct ImageResource {}\nlet no = 1"),
+                       ["a", "b", "c", "default", "Sky", "ImageResource"])
         XCTAssertEqual(ProjectBuilder.words(#"a "b c" d\ e ''"#), ["a", "b c", "d e", ""])
     }
 

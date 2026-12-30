@@ -542,19 +542,66 @@ public struct AssetCatalog {
         """
     }
 
+    /// Xcode's names for colors and images are for iOS 17 and later. For an older iOS, it adds types of its own that work the same.
+    /// - Parameter used: names that the app already gives to something of its own.
+    private func needsOwnResources(_ used: Set<String>) -> Bool {
+        !system.isEmpty && system.compare("17.0", options: .numeric) == .orderedAscending && used.isDisjoint(with: ["ColorResource", "ImageResource"])
+    }
+
+    private static func ownResources(withSwiftUI: Bool, hasColors: Bool = false) -> String {
+        ["ColorResource", "ImageResource"].map {
+            """
+            nonisolated struct \($0): Swift.Hashable, @unchecked Swift.Sendable {
+                fileprivate let name: Swift.String, bundle: Foundation.Bundle
+                init(name: Swift.String, bundle: Foundation.Bundle) { (self.name, self.bundle) = (name, bundle) }
+            }
+
+            """
+        }.joined() + """
+        extension UIKit.UIColor { nonisolated convenience init(resource: ColorResource) { self.init(named: resource.name, in: resource.bundle, compatibleWith: nil)! } }
+        extension UIKit.UIImage { nonisolated convenience init(resource: ImageResource) { self.init(named: resource.name, in: resource.bundle, compatibleWith: nil)! } }
+        """ + (withSwiftUI ? """
+
+        @available(iOS 13.0, tvOS 13.0, *)
+        extension SwiftUI.Color { nonisolated init(_ resource: ColorResource) { self.init(\(hasColors ? "pocketBuildColor(resource.name, resource.bundle)" : "UIKit.UIColor(resource: resource)")) } }
+        @available(iOS 13.0, tvOS 13.0, *)
+        extension SwiftUI.Image { nonisolated init(_ resource: ImageResource) { self.init(uiImage: pocketBuildImage(resource.name, resource.bundle)) } }
+        """ : "")
+    }
+
+    /// The code that gives each color or image a name. Ones in a folder with a name of its own are used like `.Brand.sky`.
+    /// - Parameter line: the code for one, from its name in Swift and in the catalog.
+    private static func members(_ names: [String], dropping suffix: String, level: Int = 0, skipping skipped: (String) -> Bool = { _ in false }, _ line: (String, String) -> String) -> [String] {
+        let indent = String(repeating: "    ", count: level + 1)
+        func parts(_ name: String) -> [Substring] { name.split(separator: "/") }
+        var lines = symbols(names.filter { parts($0).count == level + 1 }, dropping: suffix, isNested: level > 0)
+            .filter { level > 0 || !skipped($0.symbol) }.map { indent + line($0.symbol, $0.name) }
+        var types: Set<String> = []
+        for (folder, inside) in Dictionary(grouping: names.filter { parts($0).count > level + 1 }, by: { parts($0)[level] }).sorted(by: { $0.key < $1.key }) {
+            var type = folder.split { !($0.isLetter || $0.isNumber) }.map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined()
+            if type.first?.isNumber == true { type = "_" + type }
+            guard !type.isEmpty, !["Type", "Protocol", "Self", "Any"].contains(type), level > 0 || !skipped(type), types.insert(type).inserted else { continue }
+            lines += [indent + "enum \(type) {"] + members(inside, dropping: suffix, level: level + 1, line) + [indent + "}"]
+        }
+        return lines
+    }
+
     /// Swift names for the colors and images of an app that doesn't use SwiftUI.
     /// - Parameter extending: also adds the names to UIColor and UIImage themselves.
     /// - Parameter bundle: Swift code for the bundle that the catalog is in.
     public func uiKitSource(extending: Bool, skipping used: Set<String> = [], bundle: String = ".main") -> String {
         var lines = ["// Made by PocketBuild from the asset catalog.", "import Foundation", "import UIKit"]
-        for (names, suffix, resource, type) in [(colors.map(\.name), "Color", "UIKit.ColorResource", "UIKit.UIColor"), (images, "Image", "UIKit.ImageResource", "UIKit.UIImage")] where !names.isEmpty {
-            let symbols = Self.symbols(names, dropping: suffix)
-            lines += ["", "@available(iOS 17.0, tvOS 17.0, *)", "extension \(resource) {"]
-            lines += symbols.map { "    nonisolated static var \($0.symbol): \(resource) { \(resource)(name: \(Self.literal($0.name)), bundle: \(bundle)) }" } + ["}"]
+        let isOwn = needsOwnResources(used), place = isOwn ? "" : "UIKit."
+        if isOwn { lines += ["", Self.ownResources(withSwiftUI: false)] }
+        for (names, suffix, resource, type) in [(colors.map(\.name), "Color", place + "ColorResource", "UIKit.UIColor"), (images, "Image", place + "ImageResource", "UIKit.UIImage")] where !names.isEmpty {
+            lines += ["", isOwn ? "" : "@available(iOS 17.0, tvOS 17.0, *)", "extension \(resource) {"]
+            lines += Self.members(names, dropping: suffix) { "nonisolated static var \($0): \(resource) { \(resource)(name: \(Self.literal($1)), bundle: \(bundle)) }" } + ["}"]
             guard extending else { continue }
             lines += ["", "extension \(type) {"]
             // UIKit's own names win, as in Xcode.
-            lines += symbols.filter { !used.contains($0.symbol) && !(suffix == "Color" && SystemColors.has($0.symbol)) }.map { "    nonisolated static var \($0.symbol): \(type) { \(type)(named: \(Self.literal($0.name)), in: \(bundle), compatibleWith: nil)! }" } + ["}"]
+            lines += Self.members(names, dropping: suffix, skipping: { used.contains($0) || suffix == "Color" && SystemColors.has($0) }) {
+                "nonisolated static var \($0): \(type) { \(type)(named: \(Self.literal($1)), in: \(bundle), compatibleWith: nil)! }"
+            } + ["}"]
         }
         if !dataNames.isEmpty { lines += ["", Self.dataSource] }
         return lines.joined(separator: "\n") + "\n"
@@ -581,8 +628,9 @@ public struct AssetCatalog {
     /// Everything is called by its full name, because an app can have a `Text` or `Color` of its own.
     /// - Parameter used: names that the app already gives to colors of its own.
     /// - Parameter bundle: Swift code for the bundle that the catalog is in.
-    public func swiftSource(skipping used: Set<String> = [], bundle: String = ".main") -> String {
-        let literal = Self.literal
+    /// - Parameter extendingImages: also adds the names of images to UIImage itself.
+    public func swiftSource(skipping used: Set<String> = [], bundle: String = ".main", extendingImages: Bool = false) -> String {
+        let literal = Self.literal, isOwn = needsOwnResources(used), place = isOwn ? "" : "UIKit."
         func color(_ v: [Double], _ system: String?) -> String { system.map { "UIKit.UIColor.\($0)" } ?? "UIKit.UIColor(red: \(v[0]), green: \(v[1]), blue: \(v[2]), alpha: \(v[3]))" }
         var lines = ["// Made by PocketBuild from the asset catalog.", "import Foundation", "import SwiftUI", "import UIKit"]
         if !colors.isEmpty {
@@ -598,22 +646,24 @@ public struct AssetCatalog {
                       "    @usableFromInline nonisolated init(_ name: Swift.String, bundle: Foundation.Bundle? = nil) {",
                       "        self.init(pocketBuildColor(name, bundle))",
                       "    }", "}"]
-            let named = Self.symbols(colors.map(\.name), dropping: "Color").filter { !used.contains($0.symbol) }
+            let names = colors.map(\.name)
             for (header, type) in [("extension SwiftUI.Color", "SwiftUI.Color"), ("extension SwiftUI.ShapeStyle where Self == SwiftUI.Color", "SwiftUI.Color"), ("extension UIKit.UIColor", "UIKit.UIColor")] {
                 lines += ["", "@available(iOS 13.0, tvOS 13.0, *)", "\(header) {"]
-                for (symbol, name) in named where type == "SwiftUI.Color" || !SystemColors.has(symbol) {
-                    let value = type == "SwiftUI.Color" ? "SwiftUI.Color(\(literal(name)))" : "pocketBuildColors[\(literal(name))]!"
-                    lines.append("    nonisolated static var \(symbol): \(type) { \(value) }")
-                }
-                lines.append("}")
+                // Swift can't have types inside a protocol.
+                lines += Self.members(header.contains("where") ? names.filter { !$0.contains("/") } : names, dropping: "Color", skipping: { used.contains($0) || type == "UIKit.UIColor" && SystemColors.has($0) }) {
+                    "nonisolated static var \($0): \(type) { \(type == "SwiftUI.Color" ? "SwiftUI.Color(\(literal($1)))" : "pocketBuildColors[\(literal($1))]!") }"
+                } + ["}"]
             }
         }
-        if !images.isEmpty {
-            lines += ["", "@available(iOS 17.0, tvOS 17.0, *)", "extension UIKit.ImageResource {"]
-            for (symbol, name) in Self.symbols(images, dropping: "Image") {
-                lines.append("    nonisolated static var \(symbol): UIKit.ImageResource { UIKit.ImageResource(name: \(literal(name)), bundle: \(bundle)) }")
-            }
-            lines.append("}")
+        for (names, suffix) in [(colors.map(\.name), "Color"), (images, "Image")] where !names.isEmpty {
+            lines += ["", isOwn ? "" : "@available(iOS 17.0, tvOS 17.0, *)", "extension \(place)\(suffix)Resource {"]
+            lines += Self.members(names, dropping: suffix) { "nonisolated static var \($0): \(place)\(suffix)Resource { \(place)\(suffix)Resource(name: \(literal($1)), bundle: \(bundle)) }" } + ["}"]
+        }
+        if extendingImages, !images.isEmpty {
+            // UIKit has a few images of its own.
+            let system: Set<String> = ["add", "remove", "actions", "checkmark", "strokedCheckmark"]
+            lines += ["", "extension UIKit.UIImage {"]
+            lines += Self.members(images, dropping: "Image", skipping: { used.contains($0) || system.contains($0) }) { "nonisolated static var \($0): UIKit.UIImage { pocketBuildImage(\(literal($1)), \(bundle)) }" } + ["}"]
         }
         if !dataNames.isEmpty { lines += ["", Self.dataSource] }
         // SwiftUI only looks for named images in Apple's compiled catalogs, but UIKit also finds ordinary files.
@@ -631,23 +681,54 @@ public struct AssetCatalog {
             extension SwiftUI.Image {
                 @usableFromInline nonisolated init(_ name: Swift.String, bundle: Foundation.Bundle? = nil) { self.init(uiImage: pocketBuildImage(name, bundle)) }
                 @usableFromInline nonisolated init(decorative name: Swift.String, bundle: Foundation.Bundle? = nil) { self.init(uiImage: pocketBuildImage(name, bundle)) }
-                @available(iOS 17.0, tvOS 17.0, *)
-                nonisolated init(_ resource: UIKit.ImageResource) { self.init(uiImage: pocketBuildImage(pocketBuildNames[resource] ?? "", \(bundle))) }
             }
             @available(iOS 14.0, tvOS 14.0, *)
             extension SwiftUI.Label where Title == SwiftUI.Text, Icon == SwiftUI.Image {
                 init(_ title: SwiftUI.LocalizedStringKey, image name: Swift.String) { self.init { SwiftUI.Text(title) } icon: { SwiftUI.Image(name) } }
                 @_disfavoredOverload init<S: Swift.StringProtocol>(_ title: S, image name: Swift.String) { self.init { SwiftUI.Text(title) } icon: { SwiftUI.Image(name) } }
             }
-            // A resource keeps its name to itself.
-            @available(iOS 17.0, tvOS 17.0, *)
-            nonisolated private let pocketBuildNames: [UIKit.ImageResource: Swift.String] = Swift.Dictionary([Swift.String]([\(images.map(literal).joined(separator: ", "))]).map { (UIKit.ImageResource(name: $0, bundle: \(bundle)), $0) }) { a, _ in a }
             """]
+        guard !isOwn else { return (lines + ["", Self.ownResources(withSwiftUI: true, hasColors: !colors.isEmpty)]).joined(separator: "\n") + "\n" }
+        func list(_ names: [String], _ type: String) -> String {
+            "Swift.Dictionary([Swift.String]([\(names.map(literal).joined(separator: ", "))]).map { (UIKit.\(type)(name: $0, bundle: \(bundle)), $0) }) { a, _ in a }"
+        }
+        lines += ["""
+            // A resource keeps its name to itself. One from another module can only be asked for it in a roundabout way.
+            @available(iOS 17.0, tvOS 17.0, *)
+            nonisolated private let pocketBuildNames: [UIKit.ImageResource: Swift.String] = \(list(images, "ImageResource"))
+            @available(iOS 17.0, tvOS 17.0, *)
+            nonisolated private let pocketBuildColorNames: [UIKit.ColorResource: Swift.String] = \(list(colors.map(\.name), "ColorResource"))
+            nonisolated private func pocketBuildPlace(_ resource: Any) -> (name: Swift.String, bundle: Foundation.Bundle?) {
+                let parts = Swift.Mirror(reflecting: resource).children.map(\\.value)
+                return (parts.compactMap { $0 as? Swift.String }.first ?? "", parts.compactMap { $0 as? Foundation.Bundle }.first)
+            }
+            @available(iOS 17.0, tvOS 17.0, *)
+            extension SwiftUI.Image {
+                nonisolated init(_ resource: UIKit.ImageResource) {
+                    let place = pocketBuildNames[resource].map { (name: $0, bundle: \(bundle)) } ?? pocketBuildPlace(resource)
+                    self.init(uiImage: pocketBuildImage(place.name, place.bundle))
+                }
+            }
+            """]
+        // Without colors of its own, there's nothing here that knows them.
+        if !colors.isEmpty {
+            lines += ["""
+                @available(iOS 17.0, tvOS 17.0, *)
+                extension SwiftUI.Color {
+                    nonisolated init(_ resource: UIKit.ColorResource) {
+                        if let name = pocketBuildColorNames[resource] { self.init(pocketBuildColor(name, \(bundle))); return }
+                        let place = pocketBuildPlace(resource)
+                        self.init(UIKit.UIColor(named: place.name, in: place.bundle, compatibleWith: nil) ?? .clear)
+                    }
+                }
+                """]
+        }
         return lines.joined(separator: "\n") + "\n"
     }
 
     /// Turns names such as "Brand-Blue Color" into `brandBlue`, as Xcode does. Unusable or repeated names are dropped.
-    static func symbols(_ names: [String], dropping suffix: String) -> [(symbol: String, name: String)] {
+    /// - Parameter isNested: for the ones in a folder with a name of its own, where Apple's names aren't in the way.
+    static func symbols(_ names: [String], dropping suffix: String, isNested: Bool = false) -> [(symbol: String, name: String)] {
         let reserved: Set<String> = ["default", "in", "is", "as", "class", "import", "return", "self", "switch", "case", "public", "private",
                                      "internal", "static", "true", "false", "nil", "repeat", "where", "for", "while", "if", "else", "func", "var", "let",
                                      "init", "enum", "struct", "protocol", "extension", "operator", "do", "try", "catch", "throw", "break", "continue", "guard", "defer"]
@@ -656,14 +737,14 @@ public struct AssetCatalog {
                                     "secondary", "brown", "cyan", "indigo", "mint", "teal", "magenta", "darkGray", "lightGray", "label", "link", "tint", "accentColor"]
         var used: Set<String> = []
         return names.compactMap { name in
-            var words = name.split { !($0.isLetter || $0.isNumber) }.map(String.init)
+            var words = (name.split(separator: "/").last ?? "").split { !($0.isLetter || $0.isNumber) }.map(String.init)
             guard !words.isEmpty else { return nil }
             words = [words[0]] + words.dropFirst().map { $0.prefix(1).uppercased() + $0.dropFirst() }
             var symbol = words.joined()
             if symbol.hasSuffix(suffix), symbol.count > suffix.count { symbol = String(symbol.dropLast(suffix.count)) }
             symbol = symbol.prefix(1).lowercased() + symbol.dropFirst()
             if symbol.first?.isNumber == true { symbol = "_" + symbol }
-            guard !(suffix == "Color" && builtIn.contains(symbol)), used.insert(symbol).inserted else { return nil }
+            guard !(suffix == "Color" && !isNested && builtIn.contains(symbol)), used.insert(symbol).inserted else { return nil }
             return (reserved.contains(symbol) ? "`\(symbol)`" : symbol, name)
         }
     }

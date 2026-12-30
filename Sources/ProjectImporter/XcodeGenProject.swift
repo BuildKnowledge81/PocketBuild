@@ -544,20 +544,22 @@ struct XcodeGenProject {
         let excludes = source.excludes.flatMap(Self.pattern), includes = source.includes.flatMap(Self.pattern)
         let base = start.pathComponents.count
         var result: [URL] = []
-        func look(in folder: URL, isIncluded: Bool, depth: Int) {
+        func look(in folder: URL, isIncluded: Bool, depth: Int, links: [String]) {
             guard depth < 40 else { return }
             for name in ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted() where !name.hasPrefix(".") && !name.hasSuffix(".orig") {
                 let file = folder.appendingPathComponent(name), parts = Array(file.pathComponents.dropFirst(base))
                 guard !excludes.contains(where: { Self.matches(parts[...], $0[...]) }) else { continue }
                 let isIncluded = isIncluded || includes.contains { Self.matches(parts[...], $0[...]) }
                 let isOneFile = fileType(file).map { $0["file"]?.bool ?? true } ?? (XcodeProject.opaqueFolders.contains(file.pathExtension.lowercased()) || ["app", "appex", "xpc", "xcworkspace", "rcproject"].contains(file.pathExtension))
-                if isFolder(file), !isOneFile { look(in: file, isIncluded: isIncluded, depth: depth + 1) } else if isIncluded || isFolder(file) && XcodeProject.walk(file).contains(where: { inside in
+                if isFolder(file), !isOneFile {
+                    if let links = XcodeProject.followed(file, links) { look(in: file, isIncluded: isIncluded, depth: depth + 1, links: links) }
+                } else if isIncluded || isFolder(file) && XcodeProject.walk(file).contains(where: { inside in
                     let parts = Array(inside.pathComponents.dropFirst(base))
                     return includes.contains { Self.matches(parts[...], $0[...]) }
                 }) { result.append(file) }
             }
         }
-        look(in: start, isIncluded: includes.isEmpty, depth: 0)
+        look(in: start, isIncluded: includes.isEmpty, depth: 0, links: [])
         return result
     }
 

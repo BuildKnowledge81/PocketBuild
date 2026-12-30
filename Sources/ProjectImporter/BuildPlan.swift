@@ -102,6 +102,8 @@ public struct BuildPlan: Codable {
     public var fileFlags: [String: [String]] = [:]
     /// Resources that belong in a bundle of their own, by its name.
     public var resourceBundles: [String: [String]] = [:]
+    /// Files that go in a folder of the app as they are, by that folder.
+    public var copiedFiles: [String: [String]] = [:]
     /// Siri intent files that another part of the project makes the classes for.
     public var intentsWithoutCode: [String] = []
     /// What to download before building.
@@ -119,12 +121,14 @@ public struct BuildPlan: Codable {
     /// Folders in the project with headers, because Xcode finds a project's headers wherever they are.
     public var headerFolders: [String] = []
     public var issues: [Issue] = []
+    /// What the code asks permission for, by its place in the list. Only for making the plan.
+    var permissions: Set<Int> = []
     /// Xcode's build settings, used to fill in Info.plist. Left out of the JSON because it's long.
     public var settings: [String: String] = [:]
 
     private enum CodingKeys: String, CodingKey {
         case project, target, platform, bundleID, minimumOS, swiftVersion, swiftFiles, clangFiles, resources, shaders
-        case infoPlist, entitlements, imports, macros, packageProducts, packages, packageModules, packageMacros, frameworks, publicHeaders, pod, fileFlags, resourceBundles, intentsWithoutCode, downloads, extensions, extensionFolder, linkerArguments, libraries, headerFolders, issues
+        case infoPlist, entitlements, imports, macros, packageProducts, packages, packageModules, packageMacros, frameworks, publicHeaders, pod, fileFlags, resourceBundles, copiedFiles, intentsWithoutCode, downloads, extensions, extensionFolder, linkerArguments, libraries, headerFolders, issues
     }
 
     /// The app's asset catalogs, converted.
@@ -351,6 +355,7 @@ public enum ProjectImporter {
             if !unknown.isEmpty {
                 result.issues.append(Issue(level: .risky, title: "Parts from another project", detail: "These are made by an Xcode project that isn't here: \(unknown.prefix(5).joined(separator: ", "))."))
             }
+            checkPermissions(of: &result, importedFolder: importedFolder)
             return result
         }
         return apps.map { app in
@@ -360,6 +365,21 @@ public enum ProjectImporter {
             for other in project.dependencies(of: app) where !known.contains(other.id) && !other.isTest { result.leaveOut(other.name) }
             return result
         }
+    }
+
+    /// Looks at the app's own code, and at the project's frameworks and packages. Downloaded ones often have code that the app never uses.
+    private static func checkPermissions(of plan: inout BuildPlan, importedFolder: URL) {
+        // An extension uses the explanations of its app for most of these.
+        guard !plan.isExtension, let info = try? IPAPackager.infoPlist(for: plan, importedFolder: importedFolder) else { return }
+        var used = plan.permissions
+        for framework in plan.frameworks where framework.pod == nil { used.formUnion(framework.permissions) }
+        for module in plan.packageModules where !module.folder.hasPrefix(PackageDownloader.folderName + "/") {
+            for path in module.swiftFiles { used.formUnion(SwiftFacts.of(importedFolder.file(path))?.permissions ?? []) }
+        }
+        func isThere(_ key: String) -> Bool { (info[key] as? String).map { !$0.isEmpty } ?? (info[key] != nil) }
+        let missing = SourceScanner.permissions.enumerated().filter { used.contains($0.offset) && !$0.element.keys.contains(where: isThere) }.map(\.element)
+        guard !missing.isEmpty else { return }
+        plan.issues.append(Issue(level: .risky, title: "Missing permission settings", detail: "The app has code for \(missing.map(\.name).joined(separator: ", ")), but its settings don't have what iOS asks for. It may close when it uses that, also if it was built with Xcode. To fix it, add \(missing.map { $0.keys[0] }.joined(separator: ", ")) to the project."))
     }
 
     private static func addPods(to plan: inout BuildPlan, for targets: [XcodeProject.Target], project: URL, importedFolder: URL) {
@@ -460,6 +480,13 @@ public enum ProjectImporter {
             default: plan.resources.append(path)
             }
         }
+        for (place, file) in isProgram ? project.copiedFiles(of: target) : [] {
+            let path = relative(file)
+            guard exists(file) else { missing.append(path); continue }
+            // At the top level, it may be there already.
+            if place.isEmpty && plan.resources.contains(path) || plan.copiedFiles[place]?.contains(path) == true { continue }
+            plan.copiedFiles[place, default: []].append(path)
+        }
         for (path, flags) in project.fileFlags(of: target) { plan.fileFlags[relative(URL(fileURLWithPath: path))] = flags }
         plan.imports = imports.sorted()
         plan.macros = macros.sorted()
@@ -559,14 +586,7 @@ public enum ProjectImporter {
         if !plan.shaders.isEmpty || plan.packageModules.contains(where: { !$0.shaders.isEmpty }) {
             add(.risky, "Metal shaders", "iOS translates these when the app starts, instead of Xcode while building. That works for most of them, so check the parts of the app with special graphics or video.")
         }
-        // An extension uses the explanations of its app for most of these.
-        if !permissions.isEmpty, isProgram, !plan.isExtension, let info = try? IPAPackager.infoPlist(for: plan, importedFolder: importedFolder) {
-            func isThere(_ key: String) -> Bool { (info[key] as? String).map { !$0.isEmpty } ?? (info[key] != nil) }
-            let missing = SourceScanner.permissions.enumerated().filter { permissions.contains($0.offset) && !$0.element.keys.contains(where: isThere) }.map(\.element)
-            if !missing.isEmpty {
-                add(.risky, "Missing permission settings", "The app has code for \(list(missing.map(\.name), limit: 30)), but its settings don't have what iOS asks for. It may close when it uses that, also if it was built with Xcode. To fix it, add \(list(missing.map { $0.keys[0] }, limit: 30)) to the project.")
-            }
-        }
+        plan.permissions = permissions
         if macros.contains("#Preview") {
             add(.note, "Previews left out", "#Preview is only used inside Xcode.")
         }

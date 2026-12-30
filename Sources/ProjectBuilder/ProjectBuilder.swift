@@ -409,7 +409,7 @@ public struct ProjectBuilder {
             if plan.isExtension, texts.contains(where: { $0.contains("ApplicationExtension") }) { extra.append("-application-extension") }
             if texts.contains(where: { $0.contains("AppIntents") }) { extra += try intentArguments(object: object) }
             if !isFramework {
-                products.hasMain = sources.contains { $0.hasSuffix("/main.swift") } || texts.contains { $0.contains(#/(?m)^[ \t]*@main\b/#) }
+                products.hasMain = sources.contains { $0.hasSuffix("/main.swift") } || texts.contains { $0.contains("@main") && SourceScanner.strip($0).contains(#/@main\b/#) }
             }
             let arguments = swiftArguments(module: moduleName, language: Self.languageMode(plan.swiftVersion),
                                            files: sources, minimumOS: minimumOS, object: object, extra: extra)
@@ -536,7 +536,16 @@ public struct ProjectBuilder {
     }
 
     /// Names that generated code shouldn't declare again.
-    static func staticNames(in code: String) -> [String] { code.matches(of: #/static\s+(?:let|var)\s+`?(\w+)/#).map { String($0.output.1) } }
+    static func usedNames(in code: String) -> [String] {
+        let values = #/(?:static|class)\s+(?:(?:weak|unowned|lazy|override|final|public|private|fileprivate|internal|package|nonisolated)(?:\(\w+\))?\s+)*(?:let|var)\s+`?(\w+)/#
+        var names = code.matches(of: values).map { String($0.output.1) }
+        // Types inside other ones. An ordinary type isn't in the way, unless it's one of the two for catalogs.
+        let types = #/(?m)^([ \t]*)(?:[@\w().]+[ \t]+)*?(?:struct|class|enum|actor|protocol|typealias)[ \t]+`?(\w+)/#
+        for match in code.matches(of: types) where !match.output.1.isEmpty || ["ImageResource", "ColorResource"].contains(match.output.2) { names.append(String(match.output.2)) }
+        // Code that makes one of these itself has a type of its own in mind.
+        if code.contains(#/\bImageResource\s*\(/#) { names.append("ImageResource") }
+        return names
+    }
 
     /// The files to compile. Ones that need changes are copied, so the project itself stays as it was.
     func swiftSources(_ plan: BuildPlan, importedFolder: URL, scratch: URL, code: [String] = []) throws -> [String] {
@@ -552,7 +561,7 @@ public struct ProjectBuilder {
         for path in plan.swiftFiles {
             let file = path.hasPrefix("/") ? URL(fileURLWithPath: path) : importedFolder.appendingPathComponent(path)
             guard let data = try? Data(contentsOf: file) else { throw ImportError("Can't read \(path)") }
-            names.formUnion(Self.staticNames(in: String(decoding: data, as: UTF8.self)))
+            names.formUnion(Self.usedNames(in: String(decoding: data, as: UTF8.self)))
             if !path.hasPrefix("/"), let text = BuildPlan.prepared(String(decoding: data, as: UTF8.self), hasShaders: !plan.shaders.isEmpty, sdkSwift: sdkSwift) {
                 result.append(try save(text, as: path))
             } else { result.append(file.path) }
@@ -576,8 +585,8 @@ public struct ProjectBuilder {
             // The engine adds an older version of the code for images if there's a file named PocketBuildAssets.swift.
             // Xcode adds these names to new projects only, so older ones may have their own.
             let isOn = plan.settings["ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS"]
-            let used = isOn == "YES" ? [] : names
-            if plan.imports.contains("SwiftUI") { result.append(try save(assets.swiftSource(skipping: used), as: "PocketBuildAssetNames.swift")) }
+            let used = isOn == "YES" ? names.intersection(["ImageResource", "ColorResource"]) : names
+            if plan.imports.contains("SwiftUI") { result.append(try save(assets.swiftSource(skipping: used, extendingImages: isOn == "YES"), as: "PocketBuildAssetNames.swift")) }
             else if plan.imports.contains("UIKit") { result.append(try save(assets.uiKitSource(extending: isOn != "NO", skipping: used), as: "PocketBuildAssetNames.swift")) }
         }
         return result

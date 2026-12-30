@@ -387,6 +387,30 @@ final class ImporterTests: XCTestCase {
         return (out.appendingPathComponent("Payload/Demo.app"), skipped)
     }
 
+    /// Some projects put files in a folder of the app with a step of its own.
+    func testCopiesFilesIntoFolders() throws {
+        try writeProject()
+        try write("Demo/Demo/Info.plist", #"<plist version="1.0"><dict/></plist>"#)
+        for name in ["Web/index.html", "Web/js/a.js", "voice.bin", "Out.txt"] { try write("Demo/Extra/" + name, name) }
+        let file = folder.appendingPathComponent("Demo/Demo.xcodeproj/project.pbxproj"), text = try String(contentsOf: file, encoding: .utf8)
+        func step(_ id: String, _ place: String, _ spec: Int, _ files: String) -> String {
+            "\(id) = {isa = PBXCopyFilesBuildPhase; dstPath = \"\(place)\"; dstSubfolderSpec = \(spec); files = (\(files)); runOnlyForDeploymentPostprocessing = 0; };\n"
+        }
+        let added = [("COPY1", "Extra/Web"), ("COPY2", "Extra/voice.bin"), ("COPY3", "Extra/Out.txt")].map { "\($0) = {isa = PBXFileReference; path = \"\($1)\"; sourceTree = SOURCE_ROOT; };\nBUILT\($0) = {isa = PBXBuildFile; fileRef = \($0); };\n" }.joined()
+            + step("COPYSTEP1", "", 7, "BUILTCOPY1") + step("COPYSTEP2", "Data/$(PRODUCT_NAME)", 1, "BUILTCOPY2") + step("COPYSTEP3", "../..", 7, "BUILTCOPY3") + step("COPYSTEP4", "/tmp", 0, "BUILTCOPY3")
+        let list = try XCTUnwrap(text.range(of: #"buildPhases = \("#, options: .regularExpression)), objects = try XCTUnwrap(text.range(of: "objects = {"))
+        var changed = text
+        changed.insert(contentsOf: " COPYSTEP1, COPYSTEP2, COPYSTEP3, COPYSTEP4, ", at: list.upperBound)
+        changed.insert(contentsOf: "\n" + added, at: try XCTUnwrap(changed.range(of: String(text[objects]))).upperBound)
+        try Data(changed.utf8).write(to: file)
+        let copied = try plan().copiedFiles
+        XCTAssertEqual(copied[""], ["Demo/Extra/Web"])
+        XCTAssertEqual(copied.values.flatMap { $0 }.sorted(), ["Demo/Extra/Web", "Demo/Extra/voice.bin"])
+        let app = try package(program()).app
+        XCTAssertEqual(try String(contentsOf: app.appendingPathComponent("Web/js/a.js"), encoding: .utf8), "Web/js/a.js")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: app.appendingPathComponent("Data/Demo/voice.bin").path), "\(copied)")
+    }
+
     func testPackagesResourcesOfPackages() throws {
         try writeProject()
         try write("Demo/Demo/Info.plist", #"<plist version="1.0"><dict/></plist>"#)
@@ -616,8 +640,9 @@ final class ImporterTests: XCTestCase {
         let star = try XCTUnwrap(files["Star@2x.png"])
         XCTAssertTrue(star.contains(#"viewBox="1388.0 976.0 124.0 200.0""#) && star.contains(#"d="M1&amp;""#) && star.contains(".a{fill:#000}"), star)
         XCTAssertFalse(star.contains("M9") || star.contains("Wireframe") || star.contains("<line"), star)
+        assets.system = "17.0"
         let swift = assets.swiftSource(), c = assets.colorLookupSource()
-        XCTAssertEqual(swift.components(separatedBy: "extension SwiftUI.Image {").count, 2, swift)
+        XCTAssertEqual(swift.components(separatedBy: "extension SwiftUI.Image {").count, 3, swift)
         XCTAssertTrue(swift.contains(#"[Swift.String](["Bad", "Doc", "Star"])"#), swift)
         XCTAssertTrue(c.contains(#"{ "Doc", 1, 1 },"#) && c.contains(#"{ "Star", 1, 0 },"#), c)
         XCTAssertTrue(assets.needsLookup)
@@ -1293,7 +1318,8 @@ final class ImporterTests: XCTestCase {
         try write("box/Words.dataset/Contents.json", #"{"data":[{"filename":"words.json","idiom":"universal"}]}"#)
         try write("box/Words.dataset/words.json", "[1]")
 
-        let assets = try AssetCatalog(catalogs: [catalog], icon: nil)
+        var assets = try AssetCatalog(catalogs: [catalog], icon: nil)
+        assets.system = "17.0"
         XCTAssertEqual(assets.problems, ["Color Odd uses a format that isn't supported"])
         let colors = Dictionary(uniqueKeysWithValues: assets.colors.map { ($0.name, $0) })
         XCTAssertEqual(colors.keys.sorted(), ["Back", "Mint", "Mixed", "Three", "White", "Wide", "separator"])
@@ -1325,6 +1351,43 @@ final class ImporterTests: XCTestCase {
     func testAssetSymbolNames() {
         let names = AssetCatalog.symbols(["AccentColor", "brand-blue", "Red", "2nd", "Default", "Brand Blue", "--"], dropping: "Color")
         XCTAssertEqual(names.map(\.symbol), ["accent", "brandBlue", "_2nd", "`default`"])
+    }
+
+    func testNamesInFolders() throws {
+        try write("A.xcassets/Contents.json", "{}")
+        for folder in ["brand kit", "brand kit/2 dark", "Plain"] { try write("A.xcassets/\(folder)/Contents.json", folder == "Plain" ? "{}" : #"{"properties":{"provides-namespace":true}}"#) }
+        for name in ["brand kit/Sky", "brand kit/red", "brand kit/2 dark/skyColor", "Plain/Sea"] { try write("A.xcassets/\(name).colorset/Contents.json", #"{"colors":[{"idiom":"universal","color":{"components":{"red":"1.0","green":"0.0","blue":"0.0"}}}]}"#) }
+        let assets = try AssetCatalog(catalogs: [folder.appendingPathComponent("A.xcassets")], icon: nil)
+        let kit = assets.uiKitSource(extending: false)
+        XCTAssertTrue(kit.contains("""
+        extension ColorResource {
+            nonisolated static var sea: ColorResource { ColorResource(name: "Sea", bundle: .main) }
+            enum BrandKit {
+                nonisolated static var sky: ColorResource { ColorResource(name: "brand kit/Sky", bundle: .main) }
+                nonisolated static var red: ColorResource { ColorResource(name: "brand kit/red", bundle: .main) }
+                enum _2Dark {
+                    nonisolated static var sky: ColorResource { ColorResource(name: "brand kit/2 dark/skyColor", bundle: .main) }
+                }
+            }
+        }
+        """), kit)
+        // An app that has a type with that name keeps it.
+        let swift = assets.swiftSource(skipping: ["BrandKit"])
+        XCTAssertFalse(swift.contains("var sky: SwiftUI.Color"), swift)
+        XCTAssertTrue(swift.contains("var sea: SwiftUI.Color") && swift.contains("enum BrandKit"), swift)
+        // Some libraries have an ImageResource of their own.
+        XCTAssertTrue(assets.uiKitSource(extending: false, skipping: ["ImageResource"]).contains("extension UIKit.ColorResource {"))
+    }
+
+    func testLinksThatGoInCircles() throws {
+        try write("Code/A.swift")
+        try write("Other/B.swift")
+        for (place, target) in [("Code/up", ".."), ("Code/self", "."), ("Code/other", "../Other"), ("Other/back", "../Code")] {
+            try FileManager.default.createSymbolicLink(atPath: folder.appendingPathComponent(place).path, withDestinationPath: target)
+        }
+        let found = XcodeProject.walk(folder.appendingPathComponent("Code")).map(\.lastPathComponent)
+        XCTAssertTrue(found.contains("A.swift") && found.contains("B.swift"), "\(found)")
+        XCTAssertLessThan(found.count, 10)
     }
 
     // MARK: Translations

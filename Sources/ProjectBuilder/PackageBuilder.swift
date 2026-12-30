@@ -84,7 +84,7 @@ extension ProjectBuilder {
                 if data.range(of: Data("AppIntents".utf8)) != nil { hasIntents = true }
                 if !catalogs.isEmpty {
                     let code = String(decoding: data, as: UTF8.self)
-                    names.formUnion(Self.staticNames(in: code))
+                    names.formUnion(Self.usedNames(in: code))
                     frameworks.formUnion(code.matches(of: #/import\s+(SwiftUI|UIKit)\b/#).map { String($0.output.1) })
                 }
                 guard let text = BuildPlan.prepared(String(decoding: data, as: UTF8.self), hasShaders: !module.shaders.isEmpty, sdkSwift: sdkSwift) else { continue }
@@ -105,7 +105,8 @@ extension ProjectBuilder {
             }
             if !frameworks.isEmpty {
                 // iOS can't find the catalog's pictures and colors by itself, just like an app's.
-                let assets = try AssetCatalog(catalogs: catalogs, icon: nil)
+                var assets = try AssetCatalog(catalogs: catalogs, icon: nil)
+                assets.system = minimumOS
                 if assets.needsSwiftSource {
                     let file = folder.appendingPathComponent("PocketBuildAssetNames.swift")
                     let code = frameworks.contains("SwiftUI") ? assets.swiftSource(skipping: names, bundle: "Foundation.Bundle.module")
@@ -405,7 +406,7 @@ extension ProjectBuilder {
         var result: [String] = [], rest = words(text)[...]
         while let flag = rest.popFirst() {
             if ["-framework", "-weak_framework"].contains(flag), let name = rest.popFirst() { result += [flag, name] }
-            if flag.hasPrefix("-l") || flag == "-ObjC" { result.append(flag) }
+            if flag.hasPrefix("-l") || flag.hasPrefix("-weak-l") || ["-ObjC", "-all_load"].contains(flag) { result.append(flag) }
         }
         return result
     }

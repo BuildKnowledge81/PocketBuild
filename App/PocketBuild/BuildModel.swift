@@ -172,7 +172,13 @@ final class BuildModel: ObservableObject {
     private static var lastRead: [String: (plans: [BuildPlan], files: [URL])] = [:]
     /// Whether that's what the project has now.
     private(set) var hasRead = false
-    static func forget(_ project: SavedProject) { lastRead[project.folder.path] = nil }
+    static func forget(_ project: SavedProject) {
+        (lastRead[project.folder.path], inUse[project.folder.path]) = (nil, nil)
+        // A project that's imported later can have the same name.
+        UserDefaults.standard.removeObject(forKey: leavingOutKey(project))
+    }
+    /// Whether this one is being built, updated or getting its packages.
+    static func isWorking(on project: SavedProject) -> Bool { inUse[project.folder.path]?.model?.isBuilding == true }
     static func forgetAll() { (lastRead, inUse) = ([:], [:]) }
     /// Whether any project is being built, updated or getting its packages.
     static var isAnyBusy: Bool { isBusy || inUse.values.contains { $0.model?.isBuilding == true } }
@@ -202,7 +208,8 @@ final class BuildModel: ObservableObject {
         source = ProjectSource.read(from: project.folder)
         if let last = Self.lastRead[project.folder.path] { (plans, projectFiles) = (last.plans, last.files) }
         unfinishedLog = URL.cachesDirectory.appendingPathComponent("Unfinished \(project.name).txt")
-        if let text = try? String(contentsOf: unfinishedLog, encoding: .utf8) {
+        // PocketBuild's own update can have the same name as a project, and then that log is still being written.
+        if Self.building?.unfinishedLog != unfinishedLog, let text = try? String(contentsOf: unfinishedLog, encoding: .utf8) {
             log = text + "\nPocketBuild closed before this build finished.\n"
             if let reason = try? String(contentsOf: ClosingReason.file, encoding: .utf8) { log += "The reason was: \(reason)\n" }
             let date = (try? FileManager.default.attributesOfItem(atPath: unfinishedLog.path))?[.creationDate] as? Date
@@ -310,11 +317,11 @@ final class BuildModel: ObservableObject {
         return nil
     }
 
-    private var leavingOutKey: String { "Left out of " + project.name }
+    private static func leavingOutKey(_ project: SavedProject) -> String { "Left out of " + project.name }
     /// Whether to build without those.
     var isLeavingOut: Bool {
-        get { UserDefaults.standard.bool(forKey: leavingOutKey) }
-        set { objectWillChange.send(); UserDefaults.standard.set(newValue, forKey: leavingOutKey) }
+        get { UserDefaults.standard.bool(forKey: Self.leavingOutKey(project)) }
+        set { objectWillChange.send(); UserDefaults.standard.set(newValue, forKey: Self.leavingOutKey(project)) }
     }
 
     var obstacle: String? { plan.flatMap(obstacle) }

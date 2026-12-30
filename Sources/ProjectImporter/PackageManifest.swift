@@ -43,6 +43,8 @@ public struct PackageManifest {
     public private(set) var name = ""
     /// The version of Swift that it was written for, such as 5 and 9.
     public private(set) var toolsVersion: [Int] = []
+    /// The language of its texts, which is used if there's no translation.
+    public private(set) var mainLanguage: String?
     /// The Swift version to compile as.
     public private(set) var language = "5"
     /// The oldest iOS it works on, if it says so.
@@ -76,6 +78,9 @@ public struct PackageManifest {
         if runner.hasSkippedSteps { notUnderstood.append("changes to targets") }
         name = package["name"]?.string ?? ""
         toolsVersion = Self.toolsVersion(source)
+        if let language = package["defaultLocalization"] {
+            if case .call(_, let details) = language { mainLanguage = details.unnamed.first?.string } else { mainLanguage = language.string }
+        }
         if let tools = source.range(of: "swift-tools-version:"),
            let major = source[tools.upperBound...].drop(while: { $0 == " " }).split(whereSeparator: { !$0.isNumber }).first.flatMap({ Int($0) }) {
             language = major >= 6 ? "6" : "5"

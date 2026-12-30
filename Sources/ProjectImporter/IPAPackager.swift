@@ -125,12 +125,16 @@ public enum IPAPackager {
             try copy(file, as: folder + place, add: { try add($0, $1) })
         }
         for resource in plan.resources where !resource.hasSuffix(".xcassets") && !resource.hasSuffix(".icon") { try add(resource: resource) }
+        for (place, paths) in plan.copiedFiles.sorted(by: { $0.key < $1.key }) {
+            for file in paths.map(importedFolder.file) { try copy(file, as: (place.isEmpty ? "" : place + "/") + file.lastPathComponent, add: { try add($0, $1) }) }
+        }
         func shaders(_ paths: [String]) throws -> Data {
             try Shaders.combined(paths.map { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : importedFolder.appendingPathComponent($0) })
         }
         if !plan.shaders.isEmpty { try add(Shaders.fileName, shaders(plan.shaders)) }
-        func add(bundle: String, _ resources: [String], module: String) throws {
-            let info = ["CFBundleIdentifier": bundle.dropLast(7).map { $0.isASCII && ($0.isLetter || $0.isNumber) ? String($0) : "-" }.joined() + ".resources",
+        func add(bundle: String, _ resources: [String], module: String, language: String? = nil) throws {
+            // Without its main language, iOS may choose any other one for someone whose language it doesn't have.
+            let info = ["CFBundleDevelopmentRegion": language ?? "en", "CFBundleIdentifier": bundle.dropLast(7).map { $0.isASCII && ($0.isLetter || $0.isNumber) ? String($0) : "-" }.joined() + ".resources",
                         "CFBundlePackageType": "BNDL", "CFBundleInfoDictionaryVersion": "6.0", "CFBundleName": String(bundle.dropLast(7))]
             try add(bundle + "/Info.plist", PropertyListSerialization.data(fromPropertyList: info, format: .binary, options: 0))
             let catalogs = resources.filter { $0.hasSuffix(".xcassets") }.map { importedFolder.file($0) }
@@ -142,7 +146,7 @@ public enum IPAPackager {
         // Each package keeps its resources in its own bundle.
         for module in plan.packageModules where module.hasBundle {
             if !module.shaders.isEmpty { try add("\(module.bundle)/\(Shaders.fileName)", shaders(module.shaders)) }
-            try add(bundle: module.bundle, module.resources, module: module.name)
+            try add(bundle: module.bundle, module.resources, module: module.name, language: module.mainLanguage)
         }
         for framework in plan.frameworks {
             for (bundle, resources) in framework.resourceBundles.sorted(by: { $0.key < $1.key }) { try add(bundle: bundle, resources, module: framework.moduleName) }
@@ -172,7 +176,7 @@ public enum IPAPackager {
 
     /// Checks that the program is a 64-bit ARM program for the right device, since a wrong one only fails later, on the phone.
     static func checkProgram(_ data: Data, for platform: Platform = .iPhone) throws {
-        let bytes = [UInt8](data)
+        let bytes = [UInt8](data.prefix(1 << 20)) // What it says about itself is at the start.
         func u32(_ o: Int) -> Int {
             o >= 0 && o + 4 <= bytes.count ? (0..<4).reduce(0) { $0 | Int(bytes[o + $1]) << (8 * $1) } : 0
         }

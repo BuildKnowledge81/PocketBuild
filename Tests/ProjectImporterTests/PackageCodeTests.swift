@@ -277,6 +277,11 @@ final class PackageCodeTests: XCTestCase {
         XCTAssertEqual(module.resources, ["App/P/Sources/P/M.xcdatamodeld"])
     }
 
+    func testMainLanguageOfPackages() throws {
+        func language(_ text: String) throws -> String? { try PackageManifest(source: "// swift-tools-version: 5.9\nimport PackageDescription\nlet package = Package(name: \"A\"\(text), targets: [])").mainLanguage }
+        XCTAssertEqual(try [language(", defaultLocalization: \"pt-BR\""), language(", defaultLocalization: LanguageTag(\"nl\")"), language("")], ["pt-BR", "nl", nil])
+    }
+
     func testPackageSettings() throws {
         func manifest(_ platforms: String) throws -> PackageManifest {
             try PackageManifest(source: #"""

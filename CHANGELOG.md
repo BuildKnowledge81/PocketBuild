@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.25.3 (30 December 2026)
+- Colors and pictures in a catalog folder with a name of its own work like in Xcode, such as `Image(.Box.lid)`
+- Names like `Color(.sky)` and `UIImage(resource: .logo)` also work in apps for iOS 16 and earlier
+- Files that a project copies into a folder of the app are really in the app
+- Packages use their own main language if they don't have yours
+- Warns about missing permission settings for code in a project's own frameworks and packages too
+- Uses more of a project's linker settings: -all_load and optional libraries
+- Folders that link to themselves can't make PocketBuild get stuck, and links in a zip are kept
+- A project can't be deleted while it's being built or updated
+- Opening a project named PocketBuild during an update no longer shows that the update failed
+
 ## 0.25.2 (30 December 2026)
 - Apps and packages with a `Text`, `Image` or `Color` type of their own can build. The code that PocketBuild adds for pictures and colors got them mixed up with Apple's
 
