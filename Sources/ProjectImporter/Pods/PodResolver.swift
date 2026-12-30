@@ -87,7 +87,7 @@ struct PodResolver {
         let result = sources[name].map { listed(name, in: $0) } ?? published(name)
         if let result {
             found[name] = result
-            if !Podspec.runsOnPhones(result.spec.attributes) { report("\(name) isn't made for iPhones") }
+            if !Podspec.runsOnPhones(result.spec.attributes) { report("\(name) isn't made for \(Platform.current.name)") }
             for part in result.spec.unreadable { report("\(name): its \(part.replacingOccurrences(of: "_", with: " ")) can't be read") }
         }
         return result
@@ -173,7 +173,7 @@ struct PodResolver {
         func path(_ file: String) -> String { relative(URL(fileURLWithPath: root + file)) }
         func texts(_ names: String..., in chain: [[String: Any]]) -> [String] { Podspec.texts(names, in: chain) }
         let everything = chains.flatMap { $0 }
-        let custom = pod.spec.attributes["module_name"] as? String ?? (pod.spec.attributes["ios"] as? [String: Any])?["module_name"] as? String
+        let custom = pod.spec.attributes["module_name"] as? String ?? (pod.spec.attributes[Platform.current.shortName] as? [String: Any])?["module_name"] as? String
         // NSObject+Rx becomes NSObject_Rx.
         let module = custom ?? String(name.enumerated().map { $1.isASCII && ($1.isLetter || $1.isNumber && $0 > 0) || $1 == "_" ? $1 : "_" })
 
@@ -265,7 +265,7 @@ struct PodResolver {
         let languages = Podspec.list(pod.spec.attributes["swift_versions"] ?? pod.spec.attributes["swift_version"]).map { PodVersion($0) }
         plan.swiftVersion = (languages.max() ?? PodVersion("5.0")).text
         var known = ["PODS_TARGET_SRCROOT": pod.folder.path, "SRCROOT": pod.folder.path, "PRODUCT_MODULE_NAME": module, "PRODUCT_NAME": module, "TARGET_NAME": name,
-                     "CLANG_ENABLE_OBJC_ARC": "YES", "PODS_ROOT": base.appendingPathComponent(Self.folderName).path, "SDKROOT": "iphoneos"]
+                     "CLANG_ENABLE_OBJC_ARC": "YES", "PODS_ROOT": base.appendingPathComponent(Self.folderName).path, "SDKROOT": Platform.current.sdkName]
         for (key, values) in settings where key != "SRCROOT" {
             guard let key = XcodeProject.phoneKey(key) else { continue }
             var text = (values.joined(separator: " ")).replacingOccurrences(of: "$(inherited)", with: "").replacingOccurrences(of: "${inherited}", with: "")

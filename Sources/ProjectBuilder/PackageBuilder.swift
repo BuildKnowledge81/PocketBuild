@@ -284,7 +284,7 @@ extension ProjectBuilder {
         let type = file.pathExtension.lowercased(), isObjectiveC = type == "m" || type == "mm", isCPlusPlus = Self.isCPlusPlus(file)
         let headers = sdk.appendingPathComponent("usr/include").path
         var arguments = [
-            "-triple", "arm64-apple-ios\(minimumOS)", "-emit-obj", "-mrelocation-model", "pic", "-pic-level", "2",
+            "-triple", Platform.current.triple(minimumOS), "-emit-obj", "-mrelocation-model", "pic", "-pic-level", "2",
             "-mframe-pointer=non-leaf", "-target-cpu", "apple-a12", "-target-abi", "darwinpcs", "-funwind-tables=1",
             "-Os", "-Werror=implicit-function-declaration", "-ferror-limit", "10", "-fblocks", "-fencode-extended-block-signature",
             "-stack-protector", "1", "-fmax-type-align=16", "-fgnuc-version=4.2.1", "-fdefine-target-os-macros",

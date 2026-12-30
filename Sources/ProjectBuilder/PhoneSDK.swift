@@ -1,7 +1,7 @@
 import Foundation
 import ProjectImporter
 
-/// Someone's own copy of Apple's iPhone SDK, which stays on their phone. PocketBuild doesn't come with it.
+/// Someone's own copy of Apple's SDK for iPhones or Apple TVs, which stays on their phone. PocketBuild doesn't come with it.
 public struct PhoneSDK {
     public let folder: URL
     public let version: String
@@ -43,6 +43,20 @@ public struct PhoneSDK {
         return found.min { $0.count < $1.count }
     }
 
+    /// What the SDK in a zip is for.
+    public static func platform(inZip data: Data, location: String) throws -> Platform {
+        let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        try ZipArchive.extract(data, to: temporary, include: { $0 == location + "SDKSettings.plist" })
+        let file = location.split(separator: "/").reduce(temporary) { $0.appendingPathComponent(String($1)) }.appendingPathComponent("SDKSettings.plist")
+        let settings = (try? Data(contentsOf: file)).flatMap { (try? PropertyListSerialization.propertyList(from: $0, format: nil)) as? [String: Any] }
+        guard let name = settings?["CanonicalName"] as? String else { return .iPhone }
+        guard let platform = Platform.allCases.first(where: { name.hasPrefix($0.sdkName) }) else {
+            throw ImportError("That's an SDK for something other than an iPhone or Apple TV. Look for the one named iPhoneOS.sdk or AppleTVOS.sdk.")
+        }
+        return platform
+    }
+
     /// Unpacks an SDK, replacing any earlier one only once the new one is known to be good.
     public static func install(zip data: Data, location: String, to folder: URL) throws -> PhoneSDK {
         let files = FileManager.default
@@ -55,12 +69,7 @@ public struct PhoneSDK {
             name.hasPrefix(location) && !name.hasPrefix(location + "usr/share/")
         })
         let unpacked = location.split(separator: "/").reduce(temporary) { $0.appendingPathComponent(String($1)) }
-        guard let platform = (try? Data(contentsOf: unpacked.appendingPathComponent("SDKSettings.plist"))).flatMap({
-            (try? PropertyListSerialization.propertyList(from: $0, format: nil)) as? [String: Any]
-        }), (platform["CanonicalName"] as? String)?.hasPrefix("iphoneos") ?? true else {
-            throw ImportError("That's an SDK for something other than an iPhone. Look for the one named iPhoneOS.sdk.")
-        }
-        guard PhoneSDK(folder: unpacked) != nil else { throw ImportError("That SDK is missing some parts. Zip the whole iPhoneOS.sdk folder, then try again.") }
+        guard PhoneSDK(folder: unpacked) != nil else { throw ImportError("That SDK is missing some parts. Zip the whole \(unpacked.lastPathComponent) folder, then try again.") }
         try? files.removeItem(at: folder)
         try files.moveItem(at: unpacked, to: folder)
         guard let sdk = PhoneSDK(folder: folder) else { throw ImportError("The SDK couldn't be saved") }

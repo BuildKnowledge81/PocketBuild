@@ -1,4 +1,5 @@
 import os
+import ProjectImporter
 import SwiftUI
 
 /// Shown the first time PocketBuild opens: what it does, and what it needs.
@@ -73,7 +74,7 @@ struct WelcomeView: View {
             row("square.and.arrow.up", "Share", "You get an IPA file, ready to sign and install.")
         case .sdk:
             Text("The SDK is Apple's description of everything an iPhone app can use. Almost every app needs it, and you only add it once.")
-            if let version = library.sdkVersion {
+            if let version = library.sdkVersions[.iPhone] {
                 Label("iPhone SDK \(version) is ready", systemImage: "checkmark.circle.fill").foregroundStyle(.green).bold()
             } else if library.isImporting {
                 HStack { ProgressView(); Text("Adding the SDK. This can take a minute…") }
@@ -82,7 +83,7 @@ struct WelcomeView: View {
                     .buttonStyle(.bordered).controlSize(.large)
             }
             if let problem { Text(problem).foregroundStyle(.red) }
-            if library.sdkVersion == nil { SDKInstructions() }
+            if library.sdkVersions[.iPhone] == nil { SDKInstructions() }
         case .signing:
             Text("iOS only installs apps that are signed. PocketBuild makes unsigned IPAs, so you need a signing app or service, or your own certificate from Apple.")
             row("1.circle", "Build", "PocketBuild makes the IPA.")
@@ -91,7 +92,7 @@ struct WelcomeView: View {
             row("memorychip", "Building large projects", "PocketBuild can use \(memory) of memory now. If a large project makes it close, sign PocketBuild again with Increased Memory Limit turned on.")
         case .example:
             Text("Try the small example first. It shows that everything works, and it builds in seconds.")
-            if library.sdkVersion == nil {
+            if library.sdkVersions[.iPhone] == nil {
                 Label("There's no SDK yet. The example works without it, but most other projects need it. You can add it later in Settings.", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.orange)
             }
@@ -129,21 +130,25 @@ struct WelcomeView: View {
 
 /// How to get the SDK. Apple's license doesn't let PocketBuild come with it.
 struct SDKInstructions: View {
-    static let command = "cd \"$(xcode-select -p)/Platforms/iPhoneOS.platform/Developer/SDKs\" && zip -qry ~/Desktop/iPhoneOS.sdk.zip iPhoneOS.sdk"
+    var platform = Platform.iPhone
+    private var command: String {
+        let file = platform.sdkFile
+        return "cd \"$(xcode-select -p)/Platforms/\(file.replacingOccurrences(of: ".sdk", with: ".platform"))/Developer/SDKs\" && zip -qry ~/Desktop/\(file).zip \(file)"
+    }
     @State private var isCopied = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("How to get it").font(.headline)
             Text("The SDK is part of Xcode, so you need a Mac for a few minutes, once. A borrowed one is fine.")
-            Text("1. Install Xcode on the Mac and open it once.\n2. Open Terminal and run this:")
-            Text(Self.command).font(.caption.monospaced()).textSelection(.enabled)
+            Text("1. Install Xcode on the Mac and open it once.\(platform == .appleTV ? " In its settings, under Components, get tvOS if it is missing." : "")\n2. Open Terminal and run this:")
+            Text(command).font(.caption.monospaced()).textSelection(.enabled)
                 .padding(10).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
             Button(isCopied ? "Copied" : "Copy Command", systemImage: isCopied ? "checkmark" : "doc.on.doc") {
-                UIPasteboard.general.string = Self.command
+                UIPasteboard.general.string = command
                 isCopied = true
             }
-            Text("3. Send iPhoneOS.sdk.zip from the Desktop to this iPhone, for example with AirDrop.\n4. Save it in Files, and choose it here. Keep it zipped.")
+            Text("3. Send \(platform.sdkFile).zip from the Desktop to this iPhone, for example with AirDrop.\n4. Save it in Files, and choose it here. Keep it zipped.")
             Text("Keep a copy of the zip outside PocketBuild's own folder. Deleting PocketBuild deletes everything in there.")
                 .font(.callout).foregroundStyle(.secondary)
         }

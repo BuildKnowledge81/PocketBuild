@@ -52,15 +52,15 @@ struct Podspec {
 
     static func runsOnPhones(_ spec: [String: Any]) -> Bool {
         guard let platforms = spec["platforms"] else { return true }
-        if let platforms = platforms as? [String: Any] { return platforms.isEmpty || platforms["ios"] != nil }
-        return list(platforms).isEmpty || list(platforms).contains("ios")
+        if let platforms = platforms as? [String: Any] { return platforms.isEmpty || platforms[Platform.current.shortName] != nil }
+        return list(platforms).isEmpty || list(platforms).contains(Platform.current.shortName)
     }
-    var minimumOS: String? { (attributes["platforms"] as? [String: Any])?["ios"] as? String }
+    var minimumOS: String? { (attributes["platforms"] as? [String: Any])?[Platform.current.shortName] as? String }
 
-    /// All the values of an attribute, from a part, its iPhone section and the parts around it.
+    /// All the values of an attribute, from a part, the section for its system and the parts around it.
     /// - Parameter names: the ways it can be written, such as `resource` and `resources`.
     static func values(_ names: [String], in chain: [[String: Any]]) -> [Any] {
-        chain.flatMap { spec in ([spec, spec["ios"] as? [String: Any] ?? [:]]).flatMap { place in names.compactMap { place[$0] } } }
+        chain.flatMap { spec in ([spec, spec[Platform.current.shortName] as? [String: Any] ?? [:]]).flatMap { place in names.compactMap { place[$0] } } }
     }
     static func texts(_ names: [String], in chain: [[String: Any]]) -> [String] {
         var seen: Set<String> = []
@@ -124,23 +124,23 @@ struct Podspec {
             func store(_ key: String, _ value: Any) {
                 guard let node = owner.node else { return }
                 guard path.count > 1 else { node.values[key] = value; return }
-                guard path[0] == "ios" else { return }
-                var place = node.values["ios"] as? [String: Any] ?? [:]
+                guard path[0] == Platform.current.shortName else { return }
+                var place = node.values[Platform.current.shortName] as? [String: Any] ?? [:]
                 place[key] = value
-                node.values["ios"] = place
+                node.values[Platform.current.shortName] = place
             }
             if ruby.take("="), let (values, options) = try? ruby.arguments() {
                 let value: Any = !options.isEmpty ? options : values.count == 1 ? values[0] : values
-                if attribute == "deployment_target", let value = value as? String { if path[0] == "ios" { owner.node?.values["platforms"] = ["ios": value] } }
+                if attribute == "deployment_target", let value = value as? String { if path[0] == Platform.current.shortName { owner.node?.values["platforms"] = [Platform.current.shortName: value] } }
                 else if attribute == "platform" {
                     let list = Self.list(value)
                     if let first = (options.first.map { ($0.key, Self.list($0.value).first ?? "") }) ?? list.first.map({ ($0, list.dropFirst().first ?? "") }) { owner.node?.values["platforms"] = [first.0: first.1] }
                 } else { store(attribute, value) }
                 if path.count == 1 { ruby.variables[word] = value }
             } else if attribute == "dependency", let (values, _) = try? ruby.arguments(), let name = values.first as? String {
-                let old = (path.count > 1 ? owner.node?.values["ios"] as? [String: Any] : owner.node?.values)?["dependencies"] as? [String: Any] ?? [:]
+                let old = (path.count > 1 ? owner.node?.values[Platform.current.shortName] as? [String: Any] : owner.node?.values)?["dependencies"] as? [String: Any] ?? [:]
                 store("dependencies", old.merging([name: values.dropFirst().compactMap { $0 as? String }]) { _, new in new })
-            } else if important.contains(attribute), path.count == 1 || path[0] == "ios" { unreadable.append(attribute) }
+            } else if important.contains(attribute), path.count == 1 || path[0] == Platform.current.shortName { unreadable.append(attribute) }
             ruby.skipStatement()
         }
         guard let root else { throw ImportError("A pod's description can't be read") }

@@ -25,15 +25,15 @@ struct PrebuiltLibrary {
             throw ImportError("\(name) doesn't describe what's inside it")
         }
         guard let library = contents.AvailableLibraries.first(where: {
-            $0.SupportedPlatform == "ios" && $0.SupportedPlatformVariant == nil && $0.SupportedArchitectures.contains("arm64")
-        }) else { throw ImportError("\(name) has no iPhone version") }
+            $0.SupportedPlatform == Platform.current.shortName && $0.SupportedPlatformVariant == nil && $0.SupportedArchitectures.contains("arm64")
+        }) else { throw ImportError("\(name) has no version for \(Platform.current.name)") }
         let folder = url.appendingPathComponent(library.LibraryIdentifier)
         file = folder.appendingPathComponent(library.LibraryPath)
         headers = library.HeadersPath.map { folder.appendingPathComponent($0) }
         // The names come from a downloaded file, so make sure they stay inside it.
         let base = url.standardizedFileURL.path + "/"
         guard [file, headers ?? file].allSatisfy({ $0.standardizedFileURL.path.hasPrefix(base) }) else { throw ImportError("\(name) isn't valid") }
-        guard FileManager.default.fileExists(atPath: file.path) else { throw ImportError("\(name) is missing its iPhone version") }
+        guard FileManager.default.fileExists(atPath: file.path) else { throw ImportError("\(name) is missing its version for \(Platform.current.name)") }
     }
 
     /// The program inside a framework, or the library file itself.

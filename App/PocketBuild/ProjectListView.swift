@@ -1,4 +1,5 @@
 import ProjectBuilder
+import ProjectImporter
 import SwiftUI
 
 struct ProjectListView: View {
@@ -93,10 +94,12 @@ struct ProjectListView: View {
                     }
                 }
             }
-            if let version = library.sdkVersion, !isSelecting {
+            if !library.sdkVersions.isEmpty, !isSelecting {
                 Section("Apple's SDK") {
-                    LabeledContent("iPhone SDK", value: version)
-                        .swipeActions { Button("Delete", role: .destructive) { attempt { try library.deleteSDK() } } }
+                    ForEach(Platform.allCases.filter { library.sdkVersions[$0] != nil }, id: \.self) { platform in
+                        LabeledContent("\(platform.name) SDK", value: library.sdkVersions[platform] ?? "")
+                            .swipeActions { Button("Delete", role: .destructive) { attempt { try library.deleteSDK(for: platform) } } }
+                    }
                 }
             }
         }
@@ -106,7 +109,7 @@ struct ProjectListView: View {
         if library.isImporting {
             ProgressView(library.importProgress.isEmpty ? "Importing…" : "Importing \(library.importProgress)…")
                 .padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-        } else if library.projects.isEmpty && library.waitingZips.isEmpty && library.sdkVersion == nil {
+        } else if library.projects.isEmpty && library.waitingZips.isEmpty && library.sdkVersions.isEmpty {
             ContentUnavailableView {
                 Label("No Projects", systemImage: "shippingbox")
             } description: {

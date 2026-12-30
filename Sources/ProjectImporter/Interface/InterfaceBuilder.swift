@@ -16,7 +16,7 @@ public struct CompiledInterface {
         do {
             let document = try XMLNode.parse(Data(contentsOf: file))
             guard document.name == "document" else { throw ImportError("isn't an interface file") }
-            guard document["targetRuntime"]?.hasPrefix("iOS") ?? true else { throw ImportError("isn't for the iPhone") }
+            guard ["iOS", "AppleTV"].contains(where: { document["targetRuntime"]?.hasPrefix($0) ?? true }) else { throw ImportError("isn't for an iPhone or Apple TV") }
             let builder = InterfaceBuilder(document, module: module, isLocalized: isLocalized)
             builder.namedColors = colors
             files = document.first("scenes") != nil || file.pathExtension == "storyboard"

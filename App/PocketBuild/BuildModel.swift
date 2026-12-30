@@ -32,7 +32,9 @@ final class BuildModel: ObservableObject {
     var plan: BuildPlan? { plans.indices.contains(selected) ? plans[selected] : nil }
 
     /// The person's own SDK if they've imported one, or the small one that comes with PocketBuild.
-    static var sdk: URL { ProjectLibrary.importedSDK?.folder ?? Bundle.main.bundleURL.appendingPathComponent("MiniSDK") }
+    static func sdk(for platform: Platform) -> URL {
+        ProjectLibrary.importedSDK(for: platform)?.folder ?? Bundle.main.bundleURL.appendingPathComponent(platform == .iPhone ? "MiniSDK" : "None")
+    }
 
     /// Loaded once, because the compiler can't be unloaded.
     private nonisolated static let engine = Result {
@@ -57,7 +59,8 @@ final class BuildModel: ObservableObject {
     private nonisolated static var cacheFolder: URL { URL.cachesDirectory.appendingPathComponent("Built") }
 
     /// What was compiled before. It's only used again with the same PocketBuild, compiler and SDK.
-    private static var cache: BuildCache {
+    private static func cache(for platform: Platform) -> BuildCache {
+        let sdk = sdk(for: platform)
         let info = Bundle.main.infoDictionary ?? [:]
         var parts = [info["CFBundleShortVersionString"] as? String ?? "", info["CFBundleVersion"] as? String ?? ""]
         for file in [Bundle.main.executableURL, Bundle.main.bundleURL.appendingPathComponent("Frameworks/libPocketCompiler.dylib"), sdk.appendingPathComponent("SDKSettings.plist"), sdk] {
@@ -142,7 +145,7 @@ final class BuildModel: ObservableObject {
     var currentVersion: String? { source.map { Self.describe(plan?.settings["MARKETING_VERSION"], commit: $0.commit) } }
 
     /// Libraries the project needs but doesn't have.
-    var missingLibraries: [String] { plan.map { ProjectBuilder.missingLibraries(for: $0, sdk: Self.sdk) } ?? [] }
+    var missingLibraries: [String] { plan.map { ProjectBuilder.missingLibraries(for: $0, sdk: Self.sdk(for: $0.platform)) } ?? [] }
 
     private var leavingOutKey: String { "Left out of " + project.name }
     /// Whether to build without those.
@@ -152,7 +155,7 @@ final class BuildModel: ObservableObject {
     }
 
     var obstacle: String? {
-        plan.flatMap { ProjectBuilder.obstacle(for: $0, sdk: Self.sdk, leavingOut: isLeavingOut ? Set(missingLibraries) : []) }
+        plan.flatMap { ProjectBuilder.obstacle(for: $0, sdk: Self.sdk(for: $0.platform), leavingOut: isLeavingOut ? Set(missingLibraries) : []) }
     }
 
     /// Builds another one of the projects in the folder.
@@ -277,17 +280,19 @@ final class BuildModel: ObservableObject {
             log = "Loading the compiler\n"
             // It's large, so loading it here would freeze the screen.
             let engine = try await Task.detached(priority: .userInitiated) { try Self.engine.get() }.value
-            var builder = ProjectBuilder(engine: engine, sdk: Self.sdk,
+            var builder = ProjectBuilder(engine: engine, sdk: Self.sdk(for: plan.platform),
                                          swiftResources: Bundle.main.bundleURL.appendingPathComponent("SwiftResources"),
                                          moduleCache: URL.cachesDirectory.appendingPathComponent("Modules"))
-            builder.cache = Self.cache
+            builder.cache = Self.cache(for: plan.platform)
             builder.macroFolder = Self.macroFolder
             builder.progress = tracker
             if isLeavingOut { builder.leftOutLibraries = Set(missingLibraries) }
             builder.ownCompiler = OwnCompiler(app: Bundle.main.bundleURL)
             builder.swiftLibraries = Bundle.main.bundleURL.appendingPathComponent("Frameworks")
             let folder = project.folder
-            let name = plan.target.replacingOccurrences(of: "/", with: "-")
+            // An app can be for both, with the same name.
+            let isShared = plans.contains { $0.target == plan.target && $0.platform != plan.platform }
+            let name = plan.target.replacingOccurrences(of: "/", with: "-") + (isShared && plan.platform != .iPhone ? " (\(plan.platform.name))" : "")
             let output = URL.documentsDirectory.appendingPathComponent("\(name).ipa")
             let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("build")
             // Appending is safe from several threads at once.
@@ -300,7 +305,7 @@ final class BuildModel: ObservableObject {
                     Task { @MainActor in
                         self?.log += text
                         // Lines that start with a space are about the step before them.
-                        if ["Package ", "Framework ", "Extension ", "Compiling ", "Linking", "Packaging"].contains(where: text.hasPrefix) {
+                        if ["Macro ", "Package ", "Framework ", "Extension ", "Compiling ", "Linking", "Packaging"].contains(where: text.hasPrefix) {
                             self?.step = text.trimmingCharacters(in: .newlines)
                         }
                     }

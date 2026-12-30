@@ -131,7 +131,7 @@ public struct AssetCatalog {
     private mutating func addImage(_ name: String, _ folder: URL, _ contents: Contents?) {
         let all = (contents?.images ?? []).filter { $0.filename != nil }
         guard !all.isEmpty else { return } // An empty slot, which Xcode ignores too.
-        func isUsable(_ image: Contents.Image) -> Bool { ["universal", "iphone", nil].contains(image.idiom) }
+        func isUsable(_ image: Contents.Image) -> Bool { ["universal", Platform.current.idiom, nil].contains(image.idiom) }
         let normal = Self.versions(all, \.appearances).light, (usable, dark) = Self.versions(all.filter(isUsable), \.appearances)
         guard addFiles(name, folder, usable.isEmpty ? normal : usable) else { return }
         images.append(name)
@@ -181,20 +181,20 @@ public struct AssetCatalog {
             guard let name = color?.color?.reference else { return nil }
             return name.hasSuffix("Color") ? String(name.dropLast(5)) : name
         }
-        let all = (contents?.colors ?? []).filter { ["universal", "iphone", nil].contains($0.idiom) }
+        let all = (contents?.colors ?? []).filter { ["universal", Platform.current.idiom, nil].contains($0.idiom) }
         let (lights, darks) = Self.versions(all, \.appearances), light = lights.first, dark = darks.first
         // An empty color is normal, and Xcode ignores those too. An empty AccentColor means the system's blue.
         guard light?.color != nil else { return }
         let names = (system(light), system(dark)), values = SystemColors.values
+        func known(_ name: String?) -> String? { name.flatMap { values[$0] == nil || !SystemColors.isInSystem($0) ? nil : $0 } }
         if let newer = names.0.flatMap({ SystemColors.newer[$0] }) {
-            colors.append(NamedColor(name: name, light: newer.0, dark: value(dark) ?? names.1.flatMap { SystemColors.newer[$0]?.1 ?? values[$0] } ?? newer.1, darkSystem: names.1.flatMap { values[$0] == nil ? nil : $0 }))
+            colors.append(NamedColor(name: name, light: newer.0, dark: value(dark) ?? names.1.flatMap { SystemColors.newer[$0]?.1 ?? values[$0] } ?? newer.1, darkSystem: known(names.1)))
             return
         }
         guard let main = value(light) ?? names.0.flatMap({ values[$0] }) else {
             problems.append("Color \(name) uses a format that isn't supported")
             return
         }
-        func known(_ name: String?) -> String? { name.flatMap { values[$0] == nil ? nil : $0 } }
         colors.append(NamedColor(name: name, light: main, dark: value(dark) ?? names.1.flatMap { SystemColors.newer[$0]?.1 ?? values[$0] },
                                  system: known(names.0), darkSystem: known(names.1)))
     }
@@ -411,7 +411,7 @@ public struct AssetCatalog {
         var lines = ["// Made by PocketBuild from the asset catalog.", "import Foundation", "import UIKit"]
         for (names, suffix, resource, type) in [(colors.map(\.name), "Color", "ColorResource", "UIColor"), (images, "Image", "ImageResource", "UIImage")] where !names.isEmpty {
             let symbols = Self.symbols(names, dropping: suffix)
-            lines += ["", "@available(iOS 17.0, *)", "extension \(resource) {"]
+            lines += ["", "@available(iOS 17.0, tvOS 17.0, *)", "extension \(resource) {"]
             lines += symbols.map { "    nonisolated static var \($0.symbol): \(resource) { \(resource)(name: \(Self.literal($0.name)), bundle: \(bundle)) }" } + ["}"]
             guard extending else { continue }
             lines += ["", "extension \(type) {"]
@@ -447,21 +447,21 @@ public struct AssetCatalog {
         func color(_ v: [Double], _ system: String?) -> String { system.map { "UIColor.\($0)" } ?? "UIColor(red: \(v[0]), green: \(v[1]), blue: \(v[2]), alpha: \(v[3]))" }
         var lines = ["// Made by PocketBuild from the asset catalog.", "import Foundation", "import SwiftUI", "import UIKit"]
         if !colors.isEmpty {
-            lines += ["", "@available(iOS 13.0, *)", "nonisolated private let pocketBuildColors: [String: UIColor] = ["]
+            lines += ["", "@available(iOS 13.0, tvOS 13.0, *)", "nonisolated private let pocketBuildColors: [String: UIColor] = ["]
             for c in colors {
                 let value = c.dark.map { "UIColor { $0.userInterfaceStyle == .dark ? \(color($0, c.darkSystem)) : \(color(c.light, c.system)) }" } ?? color(c.light, c.system)
                 lines.append("    \(literal(c.name)): \(value),")
             }
             // `Color(uiColor:)` needs iOS 15, but it's the same without the label.
-            lines += ["]", "", "@available(iOS 13.0, *)", "nonisolated private func pocketBuildColor(_ name: String, _ bundle: Bundle?) -> UIColor {",
+            lines += ["]", "", "@available(iOS 13.0, tvOS 13.0, *)", "nonisolated private func pocketBuildColor(_ name: String, _ bundle: Bundle?) -> UIColor {",
                       "    pocketBuildColors[name] ?? UIColor(named: name, in: bundle, compatibleWith: nil) ?? .clear", "}",
-                      "", "@available(iOS 13.0, *)", "extension Color {",
+                      "", "@available(iOS 13.0, tvOS 13.0, *)", "extension Color {",
                       "    @usableFromInline nonisolated init(_ name: String, bundle: Bundle? = nil) {",
                       "        self.init(pocketBuildColor(name, bundle))",
                       "    }", "}"]
             let named = Self.symbols(colors.map(\.name), dropping: "Color").filter { !used.contains($0.symbol) }
             for (header, type) in [("extension Color", "Color"), ("extension ShapeStyle where Self == Color", "Color"), ("extension UIColor", "UIColor")] {
-                lines += ["", "@available(iOS 13.0, *)", "\(header) {"]
+                lines += ["", "@available(iOS 13.0, tvOS 13.0, *)", "\(header) {"]
                 for (symbol, name) in named where type == "Color" || !SystemColors.has(symbol) {
                     let value = type == "Color" ? "Color(\(literal(name)))" : "pocketBuildColors[\(literal(name))]!"
                     lines.append("    nonisolated static var \(symbol): \(type) { \(value) }")
@@ -470,7 +470,7 @@ public struct AssetCatalog {
             }
         }
         if !images.isEmpty {
-            lines += ["", "@available(iOS 17.0, *)", "extension ImageResource {"]
+            lines += ["", "@available(iOS 17.0, tvOS 17.0, *)", "extension ImageResource {"]
             for (symbol, name) in Self.symbols(images, dropping: "Image") {
                 lines.append("    nonisolated static var \(symbol): ImageResource { ImageResource(name: \(literal(name)), bundle: \(bundle)) }")
             }
@@ -488,20 +488,20 @@ public struct AssetCatalog {
                 print("PocketBuild: there's no image named \\(name)")
                 return UIImage()
             }
-            @available(iOS 13.0, *)
+            @available(iOS 13.0, tvOS 13.0, *)
             extension Image {
                 @usableFromInline nonisolated init(_ name: String, bundle: Bundle? = nil) { self.init(uiImage: pocketBuildImage(name, bundle)) }
                 @usableFromInline nonisolated init(decorative name: String, bundle: Bundle? = nil) { self.init(uiImage: pocketBuildImage(name, bundle)) }
-                @available(iOS 17.0, *)
+                @available(iOS 17.0, tvOS 17.0, *)
                 nonisolated init(_ resource: ImageResource) { self.init(uiImage: pocketBuildImage(pocketBuildNames[resource] ?? "", \(bundle))) }
             }
-            @available(iOS 14.0, *)
+            @available(iOS 14.0, tvOS 14.0, *)
             extension Label where Title == Text, Icon == Image {
                 init(_ title: LocalizedStringKey, image name: String) { self.init { Text(title) } icon: { Image(name) } }
                 @_disfavoredOverload init<S: StringProtocol>(_ title: S, image name: String) { self.init { Text(title) } icon: { Image(name) } }
             }
             // A resource keeps its name to itself.
-            @available(iOS 17.0, *)
+            @available(iOS 17.0, tvOS 17.0, *)
             nonisolated private let pocketBuildNames: [ImageResource: String] = Dictionary([String]([\(images.map(literal).joined(separator: ", "))]).map { (ImageResource(name: $0, bundle: \(bundle)), $0) }) { a, _ in a }
             """]
         return lines.joined(separator: "\n") + "\n"

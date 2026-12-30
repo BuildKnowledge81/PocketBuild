@@ -53,7 +53,7 @@ public enum IPAPackager {
     private static func add(_ plan: BuildPlan, in parent: String, suffix: String, program executable: URL, frameworks: [URL], intents: [String: Data]?,
                             importedFolder: URL, zip: inout ZipWriter, appID: inout String) throws -> [String] {
         guard let program = try? Data(contentsOf: executable) else { throw ImportError("Can't read the compiled program") }
-        try checkProgram(program)
+        try checkProgram(program, for: plan.platform)
         var assets = try plan.assets(importedFolder: importedFolder), skipped = plan.draw(&assets, importedFolder: importedFolder, with: pictures)
         var info = try infoPlist(for: plan, importedFolder: importedFolder).merging(assets.infoPlist) { mine, _ in mine }
         guard let name = info["CFBundleExecutable"] as? String, isSafeName(name) else {
@@ -164,14 +164,14 @@ public enum IPAPackager {
         !name.isEmpty && !name.hasPrefix(".") && !name.contains("/") && !name.contains("\0")
     }
 
-    /// Checks that the program is a 64-bit ARM iPhone executable, since a wrong one only fails later, on the phone.
-    static func checkProgram(_ data: Data) throws {
+    /// Checks that the program is a 64-bit ARM program for the right device, since a wrong one only fails later, on the phone.
+    static func checkProgram(_ data: Data, for platform: Platform = .iPhone) throws {
         let bytes = [UInt8](data)
         func u32(_ o: Int) -> Int {
             o >= 0 && o + 4 <= bytes.count ? (0..<4).reduce(0) { $0 | Int(bytes[o + $1]) << (8 * $1) } : 0
         }
         guard u32(0) == 0xFEED_FACF, u32(4) == 0x0100_000C, u32(12) == 2 else {
-            throw ImportError("The compiled program isn't an iPhone app")
+            throw ImportError("The compiled program isn't an app for \(platform.name)")
         }
         var offset = 32
         for _ in 0..<u32(16) {
@@ -179,7 +179,7 @@ public enum IPAPackager {
             guard size >= 8, offset + size <= bytes.count else { break }
             // LC_BUILD_VERSION for iOS, or the older LC_VERSION_MIN_IPHONEOS.
             if u32(offset) == 0x32 {
-                guard u32(offset + 8) == 2 else { throw ImportError("The program was compiled for something other than an iPhone") }
+                guard u32(offset + 8) == platform.number else { throw ImportError("The program was compiled for something other than \(platform.name)") }
                 return
             }
             if u32(offset) == 0x25 { return }
@@ -232,10 +232,10 @@ public enum IPAPackager {
         if !plan.isExtension { defaults.merge(["LSRequiresIPhoneOS": true, "UIRequiredDeviceCapabilities": ["arm64"]]) { $1 } }
         for (key, value) in defaults where info[key] == nil || info[key] as? String == "" { info[key] = value }
         // Xcode always sets these itself.
-        info["CFBundleSupportedPlatforms"] = ["iPhoneOS"]
-        info["DTPlatformName"] = "iphoneos"
+        info["CFBundleSupportedPlatforms"] = [plan.platform == .iPhone ? "iPhoneOS" : "AppleTVOS"]
+        info["DTPlatformName"] = plan.platform.sdkName
         info["MinimumOSVersion"] = plan.minimumOS.isEmpty ? "15.0" : plan.minimumOS
-        info["UIDeviceFamily"] = families.isEmpty ? [1] : families
+        info["UIDeviceFamily"] = plan.platform == .appleTV ? [3] : families.isEmpty ? [1] : families
         return info
     }
 

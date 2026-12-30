@@ -556,7 +556,7 @@ final class ImporterTests: XCTestCase {
             return try CompiledInterface(file, module: "App")
         }
         XCTAssertThrowsError(try convert("<document")) { XCTAssertTrue("\($0)".contains("Main.storyboard"), "\($0)") }
-        XCTAssertThrowsError(try convert(#"<document type="x" targetRuntime="MacOSX.Cocoa"/>"#)) { XCTAssertTrue("\($0)".contains("isn't for the iPhone"), "\($0)") }
+        XCTAssertThrowsError(try convert(#"<document type="x" targetRuntime="MacOSX.Cocoa"/>"#)) { XCTAssertTrue("\($0)".contains("isn't for an iPhone or Apple TV"), "\($0)") }
         let odd = try convert(#"<document targetRuntime="iOS.CocoaTouch"><scenes><scene sceneID="1"><objects><viewController id="2"><view key="view" id="3"><subviews><holodeck id="4"/></subviews></view></viewController></objects></scene></scenes></document>"#)
         XCTAssertEqual(odd.unsupported, ["holodeck"])
     }

@@ -79,7 +79,7 @@ public struct PackageManifest {
         }
         if case .list(let modes)? = package["swiftLanguageModes"] ?? package["swiftLanguageVersions"],
            let newest = modes.compactMap(Self.languageMode).max() { language = newest }
-        for case .call("iOS", let platform) in list(package["platforms"], "platforms") {
+        for case .call(Platform.current.system, let platform) in list(package["platforms"], "platforms") {
             switch platform.unnamed.first {
             case .member(let name)?: minimumOS = name.dropFirst().split(separator: "_").joined(separator: ".") + (name.contains("_") ? "" : ".0")
             case .text(let version)?: minimumOS = version
@@ -156,10 +156,10 @@ public struct PackageManifest {
         return ["4", "5", "6"].first { text.hasPrefix($0) }
     }
 
-    /// Whether a condition such as `.when(platforms: [.iOS], configuration: .release)` is true for an iPhone app.
+    /// Whether a condition such as `.when(platforms: [.iOS], configuration: .release)` is true for the app.
     fileprivate static func applies(_ condition: ManifestReader.Value?, traits: Set<String>) -> Bool {
         guard case .call("when", let c)? = condition else { return true }
-        if case .list(let platforms)? = c["platforms"] ?? c.unnamed.first, !platforms.contains(.member("iOS")) { return false }
+        if case .list(let platforms)? = c["platforms"] ?? c.unnamed.first, !platforms.contains(.member(Platform.current.system)) { return false }
         if case .list(let wanted)? = c["traits"], !wanted.contains(where: { traits.contains($0.string ?? "") }) { return false }
         return c["configuration"].map { $0 == .member("release") } ?? true
     }

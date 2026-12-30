@@ -134,7 +134,7 @@ public struct IntentDefinition {
         var functions: [String] = []
         func add(_ function: String, _ selector: String, _ arguments: String, handler: String, result: String, throwing: String? = nil, optional isOptional: Bool = false) {
             let isAsync = Self.styles(of: function, intent: name, in: code), start = "    \(isOptional ? "optional " : "")func \(function)(\(arguments)"
-            let available = function.hasSuffix("OptionsCollection") ? ["    @available(iOS 14.0, *)"] : []
+            let available = function.hasSuffix("OptionsCollection") ? ["    @available(iOS 14.0, tvOS 14.0, *)"] : []
             if isAsync.closure || !isAsync.async {
                 functions += available + ["    @objc(\(selector))", start + ", \(handler): @escaping (\(throwing.map { $0 + "?, Error?" } ?? result)) -> Swift.Void)", ""]
             }

@@ -420,12 +420,12 @@ public struct PackageDownloader {
         return "\(received * 100 / expected)% of \(megabytes(expected))"
     }
 
-    /// Libraries come with versions for Macs, TVs and simulators, which are most of the download.
+    /// Libraries come with versions for Macs, watches and simulators, which are most of the download.
     static func isUseful(_ path: String) -> Bool {
         let parts = path.split(separator: "/")
         guard let library = parts.firstIndex(where: { $0.hasSuffix(".xcframework") }), parts.count > library + 1 else { return true }
         let version = parts[library + 1]
-        return version == "Info.plist" || version.hasPrefix("ios-") && !version.hasSuffix("-simulator") && !version.hasSuffix("-maccatalyst")
+        return version == "Info.plist" || (version.hasPrefix("ios-") || version.hasPrefix("tvos-")) && !version.hasSuffix("-simulator") && !version.hasSuffix("-maccatalyst")
     }
 
     static func isSafeName(_ name: String) -> Bool {

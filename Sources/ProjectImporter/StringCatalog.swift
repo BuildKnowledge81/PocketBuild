@@ -55,9 +55,9 @@ public enum StringCatalog {
         try PropertyListSerialization.data(fromPropertyList: value, format: .binary, options: 0)
     }
 
-    /// Text can differ by device. This picks the iPhone's.
+    /// Text can differ by device. This picks what's for the app's device.
     private static func forPhone(_ text: Localization) -> Localization {
-        guard let devices = text.variations?.device, let choice = devices["iphone"] ?? devices["other"] else { return text }
+        guard let devices = text.variations?.device, let choice = devices[Platform.current == .iPhone ? "iphone" : "appletv"] ?? devices["other"] else { return text }
         return choice
     }
 

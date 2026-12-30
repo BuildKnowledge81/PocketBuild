@@ -62,7 +62,9 @@ final class BuilderTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: module.path), ["arm64-apple-ios.swiftinterface"])
         XCTAssertFalse(FileManager.default.fileExists(atPath: place.appendingPathComponent("usr/share").path))
         // A wrong one is refused, and the good one stays.
-        XCTAssertThrowsError(try PhoneSDK.install(zip: try zip("macosx26.5", "MacOSX.sdk/"), location: "MacOSX.sdk/", to: place))
+        XCTAssertEqual(try PhoneSDK.platform(inZip: good, location: location), .iPhone)
+        XCTAssertEqual(try PhoneSDK.platform(inZip: try zip("appletvos26.5", "A/AppleTVOS.sdk/"), location: "A/AppleTVOS.sdk/"), .appleTV)
+        XCTAssertThrowsError(try PhoneSDK.platform(inZip: try zip("macosx26.5", "MacOSX.sdk/"), location: "MacOSX.sdk/"))
         XCTAssertEqual(PhoneSDK(folder: place)?.version, "26.5")
         var project = ZipWriter()
         try project.add("App/App.xcodeproj/project.pbxproj", Data("x".utf8))
@@ -663,6 +665,59 @@ final class BuilderTests: XCTestCase {
         try write("Hello/Kit/Sources/KitMacros/Plugin.swift", plugin.replacingOccurrences(of: "throw Problem.noText", with: "fatalError()").replacingOccurrences(of: "guard let text", with: "guard false, let text"))
         log = try build()
         XCTAssertTrue(log.contains("Hello/Kit/Sources/Kit/Kit.swift:4:19: error: The macro KitMacros stopped") && log.contains("FAILED"), log)
+    }
+
+    /// The same project for both, with an SDK for Apple TVs that's made from the small one for iPhones.
+    func testBuildsForAppleTV() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let engine = environment["BUILD_ENGINE"], environment["SWIFT_FRONTEND"] != nil, let library = environment["SWIFT_LIBRARY"] else {
+            throw XCTSkip("The Swift compiler isn't set up")
+        }
+        let folder = self.folder!, files = FileManager.default, stdlib = URL(fileURLWithPath: library)
+        try files.removeItem(at: folder.appendingPathComponent("Hello"))
+        try files.copyItem(at: repo.appendingPathComponent("Examples/HelloSwift"), to: folder.appendingPathComponent("Hello"))
+        let projectFile = folder.appendingPathComponent("Hello/HelloSwift.xcodeproj/project.pbxproj")
+        try Data(String(contentsOf: projectFile, encoding: .utf8)
+            .replacingOccurrences(of: "SDKROOT = iphoneos;", with: #"SDKROOT = auto; SUPPORTED_PLATFORMS = "appletvos appletvsimulator iphoneos iphonesimulator"; TVOS_DEPLOYMENT_TARGET = 18.0; "OTHER_SWIFT_FLAGS[sdk=appletvos*]" = "-D ON_TV"; "#).utf8).write(to: projectFile)
+        try Data("""
+        #if os(tvOS) && !ON_TV || !os(tvOS) && ON_TV
+        #error("Wrong settings")
+        #endif
+        public func newer() -> Int { if #available(iOS 26, tvOS 26, *) { return 1 }; return 2 }
+        """.utf8).write(to: folder.appendingPathComponent("Hello/HelloSwift/Newer.swift"))
+        let phone = folder.appendingPathComponent("Phone"), tv = folder.appendingPathComponent("TV")
+        try files.copyItem(at: miniSDK, to: phone)
+        try files.copyItem(at: stdlib.appendingPathComponent("lib"), to: phone.appendingPathComponent("usr/lib/swift"))
+        try files.copyItem(at: phone, to: tv)
+        let all = files.enumerator(at: tv, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? []
+        for file in all where file.pathExtension == "tbd" {
+            try Data(String(contentsOf: file, encoding: .utf8).replacingOccurrences(of: "arm64-ios", with: "arm64-tvos").utf8).write(to: file)
+        }
+        let module = tv.appendingPathComponent("usr/lib/swift/Swift.swiftmodule")
+        try Data(String(contentsOf: module.appendingPathComponent("arm64-apple-ios.swiftinterface"), encoding: .utf8)
+            .replacingOccurrences(of: "-target arm64-apple-ios", with: "-target arm64-apple-tvos").utf8).write(to: module.appendingPathComponent("arm64-apple-tvos.swiftinterface"))
+        for type in ["swiftinterface", "swiftmodule"] { try files.removeItem(at: module.appendingPathComponent("arm64-apple-ios." + type)) }
+        let project = try XCTUnwrap(ProjectImporter.findProjects(in: folder).first), plans = try ProjectImporter.plans(for: project, importedFolder: folder)
+        XCTAssertEqual(plans.map(\.platform), [.iPhone, .appleTV])
+        XCTAssertEqual(plans.map(\.minimumOS), ["17.0", "18.0"])
+        for plan in plans {
+            let builder = ProjectBuilder(engine: try BuildEngine(library: URL(fileURLWithPath: engine)), sdk: plan.platform == .iPhone ? phone : tv,
+                                         swiftResources: stdlib.appendingPathComponent("resources"), moduleCache: folder.appendingPathComponent("cache"))
+            let output = folder.appendingPathComponent("Hello.ipa"), scratch = folder.appendingPathComponent("scratch")
+            final class Text: @unchecked Sendable { var value = "" }
+            let text = Text()
+            do {
+                try builder.build(plan, importedFolder: folder, scratch: scratch, output: output) { text.value += $0 }
+            } catch { text.value += "FAILED: \(error)" }
+            XCTAssertTrue(text.value.contains("Done in") && !text.value.contains("warning"), text.value)
+            XCTAssertNoThrow(try IPAPackager.checkProgram(try Data(contentsOf: scratch.appendingPathComponent("program")), for: plan.platform))
+            let unpacked = folder.appendingPathComponent(plan.platform.name)
+            try ZipArchive.extract(Data(contentsOf: output), to: unpacked)
+            let info = try XCTUnwrap(NSDictionary(contentsOf: unpacked.appendingPathComponent("Payload/HelloSwift.app/Info.plist")) as? [String: Any])
+            XCTAssertEqual(info["UIDeviceFamily"] as? [Int], plan.platform == .iPhone ? [1] : [3])
+            XCTAssertEqual(info["CFBundleSupportedPlatforms"] as? [String], [plan.platform == .iPhone ? "iPhoneOS" : "AppleTVOS"])
+            XCTAssertEqual(info["MinimumOSVersion"] as? String, plan.minimumOS)
+        }
     }
 
     func testSystemMessagesAreLeftOut() {

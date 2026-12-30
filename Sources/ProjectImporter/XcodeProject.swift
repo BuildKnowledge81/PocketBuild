@@ -73,7 +73,7 @@ public struct XcodeProject {
         return targets.filter { target in
             guard target.extensionFolder != nil, listed.contains(target.id) || target.object["productReference"]?.string.map(copied.contains) == true else { return false }
             let platforms = settings(for: target)["SUPPORTED_PLATFORMS"] ?? ""
-            return platforms.isEmpty || platforms.contains("$") || platforms.contains("iphoneos")
+            return platforms.isEmpty || platforms.contains("$") || platforms.contains(Platform.current.sdkName)
         }
     }
 
@@ -245,13 +245,13 @@ public struct XcodeProject {
 
     // MARK: Build settings
 
-    /// Release settings for a target when building for an iPhone, with `$(VARIABLES)` filled in.
+    /// Release settings for a target when building for the current platform, with `$(VARIABLES)` filled in.
     func settings(for target: Target) -> [String: String] {
         var result = [
             "TARGET_NAME": target.name, "PROJECT_NAME": name, "PROJECT": name, "PRODUCT_NAME": target.name,
             "SRCROOT": root.path, "PROJECT_DIR": root.path, "CONFIGURATION": "Release",
-            "RECOMMENDED_IPHONEOS_DEPLOYMENT_TARGET": "15.0",
-            "SDKROOT": "iphoneos", "PLATFORM_NAME": "iphoneos",
+            "RECOMMENDED_IPHONEOS_DEPLOYMENT_TARGET": "15.0", "RECOMMENDED_TVOS_DEPLOYMENT_TARGET": "15.0",
+            "SDKROOT": Platform.current.sdkName, "PLATFORM_NAME": Platform.current.sdkName,
             "EXECUTABLE_NAME": "$(PRODUCT_NAME)", "PRODUCT_MODULE_NAME": "$(PRODUCT_NAME:c99extidentifier)",
             "PRODUCT_BUNDLE_PACKAGE_TYPE": "APPL", "DEVELOPMENT_LANGUAGE": project["developmentRegion"]?.string ?? "en",
         ]
@@ -290,7 +290,7 @@ public struct XcodeProject {
     /// A setting's name without its condition, such as CODE_SIGN_IDENTITY[sdk=iphoneos*], or nil if that doesn't describe a phone build.
     static func phoneKey(_ key: String) -> String? {
         guard let bracket = key.firstIndex(of: "[") else { return key }
-        return ["[sdk=iphoneos*]", "[sdk=*]", "[arch=arm64]", "[arch=*]"].contains(String(key[bracket...])) ? String(key[..<bracket]) : nil
+        return ["[sdk=\(Platform.current.sdkName)*]", "[sdk=*]", "[arch=arm64]", "[arch=*]"].contains(String(key[bracket...])) ? String(key[..<bracket]) : nil
     }
 
     /// Intent files that this target doesn't need classes for, because another one makes them.

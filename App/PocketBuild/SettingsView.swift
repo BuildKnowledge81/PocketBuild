@@ -5,7 +5,7 @@ struct SettingsView: View {
     @EnvironmentObject private var library: ProjectLibrary
     @Environment(\.dismiss) private var dismiss
     @State private var isPicking = false
-    @State private var asksToDelete = false
+    @State private var toDelete: Platform?
     @State private var problem: String?
     @State private var savedSize: Int?
     @State private var hasMacroTools = MacroKit.isInstalled
@@ -15,15 +15,19 @@ struct SettingsView: View {
         NavigationStack {
             List {
                 Section {
-                    LabeledContent("iPhone SDK", value: library.sdkVersion ?? "Not added")
-                    Button(library.sdkVersion == nil ? "Add SDK" : "Replace SDK") { isPicking = true }.disabled(library.isImporting)
-                    if library.sdkVersion != nil { Button("Delete SDK", role: .destructive) { asksToDelete = true }.disabled(library.isImporting) }
+                    ForEach(Platform.allCases, id: \.self) { platform in
+                        LabeledContent("\(platform.name) SDK", value: library.sdkVersions[platform] ?? "Not added")
+                            .swipeActions { if library.sdkVersions[platform] != nil { Button("Delete", role: .destructive) { toDelete = platform }.disabled(library.isImporting) } }
+                    }
+                    Button("Add or Replace an SDK") { isPicking = true }.disabled(library.isImporting)
                     if library.isImporting { HStack { Text("Importing…").foregroundStyle(.secondary); Spacer(); ProgressView() } }
                     if let problem { Text(problem).foregroundStyle(.red) }
-                    NavigationLink("How to Get the SDK") {
-                        ScrollView { SDKInstructions().padding() }.navigationTitle("Apple's SDK").navigationBarTitleDisplayMode(.inline)
+                    ForEach(Platform.allCases, id: \.self) { platform in
+                        NavigationLink("How to Get the \(platform.name) SDK") {
+                            ScrollView { SDKInstructions(platform: platform).padding() }.navigationTitle("Apple's SDK").navigationBarTitleDisplayMode(.inline)
+                        }
                     }
-                } header: { Text("Apple's SDK") }
+                } header: { Text("Apple's SDK") } footer: { Text("The Apple TV SDK is only needed for Apple TV apps. Swipe left on an SDK to delete it.") }
                 Section {
                     LabeledContent("Compiled parts", value: savedSize.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? "…")
                     Button("Clear") {
@@ -61,8 +65,8 @@ struct SettingsView: View {
                 }
                 .ignoresSafeArea()
             }
-            .alert("Delete the SDK?", isPresented: $asksToDelete) {
-                Button("Delete", role: .destructive) { do { try library.deleteSDK() } catch { problem = error.localizedDescription } }
+            .alert("Delete the SDK?", isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } })) {
+                Button("Delete", role: .destructive) { do { if let toDelete { try library.deleteSDK(for: toDelete) } } catch { problem = error.localizedDescription } }
                 Button("Cancel", role: .cancel) {}
             } message: { Text("Most projects can't be built without it. You can add it again from its zip.") }
             .task { savedSize = await BuildModel.savedSize() }
@@ -79,8 +83,9 @@ struct HelpView: View {
 
     private static let topics: [(name: String, answers: [Answer])] = [
         ("Getting started", [
-            Answer(question: "What can PocketBuild build?", text: "iPhone apps from Xcode projects, written in Swift, Objective-C, C or C++. Widgets and other extensions, Swift packages and CocoaPods work too."),
-            Answer(question: "What can't it build?", text: "Apple Watch apps, App Clips, Mac and Apple TV apps, and apps made with React Native, Expo or Flutter."),
+            Answer(question: "What can PocketBuild build?", text: "iPhone and Apple TV apps from Xcode projects, written in Swift, Objective-C, C or C++. Widgets and other extensions, Swift packages and CocoaPods work too."),
+            Answer(question: "What can't it build?", text: "Apple Watch apps, App Clips, Mac apps, and apps made with React Native, Expo or Flutter."),
+            Answer(question: "How do I build an Apple TV app?", text: "Add the Apple TV SDK in Settings, which is a separate one. Then import the project as usual. If a project is for both, choose under App on its page. It makes an IPA too. Installing that on an Apple TV needs a signing service that supports it."),
             Answer(question: "How do I import a project?", text: "Tap + and choose a zip, a folder or a GitHub link. The project needs its .xcodeproj file. Loose Swift files aren't enough."),
             Answer(question: "Does it need the internet?", text: "Only to import from GitHub, check for updates and download packages. After that, building works offline."),
             Answer(question: "Is my code sent anywhere?", text: "No. The compiler runs on this iPhone."),

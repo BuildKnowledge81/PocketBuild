@@ -359,3 +359,33 @@ final class PackageCodeTests: XCTestCase {
         XCTAssertEqual(PackageDownloader.Repository("https://github.com/a/b.git")?.details(sha, "web")?.absoluteString, "https://api.github.com/repos/a/b/contents/web?ref=\(sha)")
     }
 }
+
+final class AppleTVTests: XCTestCase {
+    func testReadsWhatIsForAppleTV() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("pbtv-" + UUID().uuidString).standardizedFileURL
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        try FileManager.default.copyItem(at: repo.appendingPathComponent("Examples/TVCheck"), to: folder)
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("A.xcodeproj/xcuserdata"), withIntermediateDirectories: true)
+        let projects = ProjectImporter.findProjects(in: folder)
+        XCTAssertEqual(projects.map(\.lastPathComponent), ["TVCheck.xcodeproj", "A.xcodeproj"])
+        let plans = try ProjectImporter.plans(for: projects[0], importedFolder: folder)
+        XCTAssertEqual(plans.map(\.platform), [.appleTV])
+        XCTAssertEqual(plans[0].minimumOS, "17.0")
+        XCTAssertEqual(plans[0].packageModules.first?.options.swiftDefines, ["FOR_TV"])
+        // Outside of Apple TV projects, the same package has the settings for iPhones.
+        XCTAssertEqual(try PackageManifest(source: String(contentsOf: folder.appendingPathComponent("Shared/Package.swift"), encoding: .utf8)).targets[0].options.swiftDefines, [])
+        // These colors aren't in tvOS.
+        func color(_ name: String) throws -> String {
+            let catalog = folder.appendingPathComponent("\(name).xcassets"), set = catalog.appendingPathComponent("Mine.colorset")
+            try FileManager.default.createDirectory(at: set, withIntermediateDirectories: true)
+            try Data(#"{"colors":[{"idiom":"universal","color":{"platform":"ios","reference":"\#(name)Color"}}]}"#.utf8).write(to: set.appendingPathComponent("Contents.json"))
+            return try AssetCatalog(catalogs: [catalog], icon: nil).swiftSource()
+        }
+        XCTAssertTrue(try color("systemBackground").contains("UIColor.systemBackground"))
+        try Platform.$current.withValue(.appleTV) {
+            XCTAssertFalse(try color("systemBackground").contains("UIColor.systemBackground"))
+            XCTAssertTrue(try color("label").contains("UIColor.label"))
+        }
+    }
+}

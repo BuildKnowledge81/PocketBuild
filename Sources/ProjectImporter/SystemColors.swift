@@ -26,6 +26,12 @@ enum SystemColors {
         "systemCyan": ([50 / 255, 173 / 255, 230 / 255, 1], [100 / 255, 210 / 255, 1, 1]),
     ]
 
+    /// Apple TVs don't have the colors for backgrounds and fills, so there they're only numbers.
+    static func isInSystem(_ name: String) -> Bool {
+        Platform.current == .iPhone || !name.lowercased().hasSuffix("background") && !name.lowercased().hasSuffix("fill")
+            && !["systemGray2", "systemGray3", "systemGray4", "systemGray5", "systemGray6", "lightText", "darkText"].contains(name)
+    }
+
     static func has(_ name: String) -> Bool { values[name] != nil || newer[name] != nil }
 
     /// The same color as numbers for sRGB, which is what `UIColor(red:green:blue:alpha:)` takes. They can be below 0 or above 1.

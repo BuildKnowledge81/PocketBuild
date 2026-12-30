@@ -71,7 +71,7 @@ do {
         print(String(decoding: try encoder.encode(plans), as: UTF8.self))
     } else {
         for plan in plans {
-            print("\(plan.target)  (\(plan.bundleID), iOS \(plan.minimumOS)+, Swift \(plan.swiftVersion))")
+            print("\(plan.target)  (\(plan.bundleID), \(plan.platform.system) \(plan.minimumOS)+, Swift \(plan.swiftVersion))")
             print("  \(plan.swiftFiles.count) Swift files, \(plan.clangFiles.count) C/Objective-C files, \(plan.resources.count) resources")
             print("  Uses: \(plan.imports.joined(separator: ", "))")
             switch plan.worst {

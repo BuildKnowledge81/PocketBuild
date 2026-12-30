@@ -42,7 +42,7 @@ public struct ProjectBuilder {
         let isApples = FileManager.default.fileExists(atPath: sdk.appendingPathComponent("usr/include").path)
         let own = Set(plan.packageModules.map(\.name) + plan.frameworks.map(\.moduleName))
         let missing = isApples ? [] : plan.imports.filter { !own.contains($0) && !hasModule($0, in: sdk) }
-        if !missing.isEmpty { return "This project needs \(missing.joined(separator: ", ")), which comes with Apple's SDK. Import your copy of iPhoneOS.sdk as a zip." }
+        if !missing.isEmpty { return "This project needs \(missing.joined(separator: ", ")), which comes with Apple's SDK. Import your copy of \(plan.platform.sdkFile) as a zip." }
         if isApples, let library = missingLibraries(for: plan, sdk: sdk).first(where: { !leavingOut.contains($0) }) {
             return "The library lib\(library).a isn't in the project, and it isn't a package that can be downloaded. A script on a computer probably makes it. Add the file to the project, or turn on Build without lib\(library)."
         }
@@ -92,7 +92,11 @@ public struct ProjectBuilder {
 
     /// Builds in a scratch folder that is emptied first. Call from a thread with a large stack; see `runWithLargeStack`.
     public func build(_ plan: BuildPlan, importedFolder: URL, scratch: URL, output: URL, log: @escaping (String) -> Void) throws {
-        let plan = Self.settingMinimumOS(of: plan, sdk: PhoneSDK.version(of: sdk), phone: Self.phoneVersion)
+        try Platform.$current.withValue(plan.platform) { try buildForPlatform(plan, importedFolder: importedFolder, scratch: scratch, output: output, log: log) }
+    }
+
+    private func buildForPlatform(_ plan: BuildPlan, importedFolder: URL, scratch: URL, output: URL, log: @escaping (String) -> Void) throws {
+        let plan = Self.settingMinimumOS(of: plan, sdk: PhoneSDK.version(of: sdk), phone: plan.platform == .iPhone ? Self.phoneVersion : nil)
         if let obstacle = Self.obstacle(for: plan, sdk: sdk, leavingOut: leftOutLibraries) { throw ImportError(obstacle) }
         guard let memory else {
             var builder = self
@@ -234,7 +238,7 @@ public struct ProjectBuilder {
                       tidy: @escaping (String) -> Void) throws {
         log("Linking\n")
         var arguments = [
-            "-arch", "arm64", "-platform_version", "ios", minimumOS, PhoneSDK.version(of: sdk) ?? "17.0", "-headerpad", "0x1000", "-dead_strip",
+            "-arch", "arm64", "-platform_version", plan.platform.shortName, minimumOS, PhoneSDK.version(of: sdk) ?? "17.0", "-headerpad", "0x1000", "-dead_strip",
             "-syslibroot", sdk.path, "-o", program.path,
         ] + products.objects + ["-L" + sdk.appendingPathComponent("usr/lib/swift").path, "-lSystem", "-lobjc"]
         arguments += products.linkerArguments + plan.linkerArguments
@@ -298,7 +302,8 @@ public struct ProjectBuilder {
         func folders(_ key: String) -> [String] {
             Self.words(settings[key] ?? "").map { folder in
                 // Some projects look inside Apple's SDK themselves, for example for libxml2.
-                if folder.hasPrefix("iphoneos/usr/") { return sdk.path + folder.dropFirst(8) }
+                let name = Platform.current.sdkName
+                if folder.hasPrefix(name + "/usr/") { return sdk.path + folder.dropFirst(name.count) }
                 return folder.hasPrefix("/usr/include") ? sdk.path + folder : folder
             }.map { $0.hasPrefix("/") ? $0 : root.appendingPathComponent($0).standardizedFileURL.path }
                 .map { $0.hasSuffix("/**") ? String($0.dropLast(3)) : $0 }
@@ -535,7 +540,7 @@ public struct ProjectBuilder {
     /// Compiles all the files together, which uses less memory than one at a time and needs no helper programs.
     func swiftArguments(module: String, language: String, files: [String], minimumOS: String, object: String, extra: [String]) -> [String] {
         var arguments = [
-            "-c", "-target", "arm64-apple-ios\(minimumOS)", "-sdk", sdk.path, "-resource-dir", swiftResources.path,
+            "-c", "-target", Platform.current.triple(minimumOS), "-sdk", sdk.path, "-resource-dir", swiftResources.path,
             "-module-name", module, "-module-cache-path", moduleCache.path, "-swift-version", language,
             // The helper code for older versions of iOS comes with Xcode, not with the SDK.
             "-runtime-compatibility-version", "none",

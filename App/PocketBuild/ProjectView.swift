@@ -21,7 +21,7 @@ struct ProjectView: View {
             }
             if model.plans.count > 1 {
                 Picker("App", selection: $model.selected) {
-                    ForEach(model.plans.indices, id: \.self) { Text(model.plans[$0].target).tag($0) }
+                    ForEach(model.plans.indices, id: \.self) { Text(model.plans[$0].target + (Set(model.plans.map(\.platform)).count > 1 ? " (\(model.plans[$0].platform.name))" : "")).tag($0) }
                 }
             }
             if let plan = model.plan {
@@ -35,7 +35,8 @@ struct ProjectView: View {
                 }
                 Section("App") {
                     LabeledContent("Bundle ID", value: plan.bundleID)
-                    LabeledContent("Needs iOS", value: plan.minimumOS.isEmpty ? "Same as the SDK" : plan.minimumOS)
+                    LabeledContent("For", value: plan.platform.name)
+                    LabeledContent("Needs \(plan.platform.system)", value: plan.minimumOS.isEmpty ? "Same as the SDK" : plan.minimumOS)
                     LabeledContent("Swift files", value: "\(plan.swiftFiles.count)")
                     LabeledContent("Resources", value: "\(plan.resources.count)")
                 }

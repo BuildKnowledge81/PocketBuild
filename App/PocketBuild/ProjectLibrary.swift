@@ -23,15 +23,15 @@ final class ProjectLibrary: ObservableObject {
         URL.documentsDirectory.appendingPathComponent("Projects", isDirectory: true)
     }
 
-    @Published private(set) var sdkVersion: String?
+    @Published private(set) var sdkVersions: [Platform: String] = [:]
 
-    private nonisolated static var sdkFolder: URL { URL.applicationSupportDirectory.appendingPathComponent("SDK/iPhoneOS.sdk") }
-    nonisolated static var importedSDK: PhoneSDK? { PhoneSDK(folder: sdkFolder) }
+    private nonisolated static func sdkFolder(for platform: Platform) -> URL { URL.applicationSupportDirectory.appendingPathComponent("SDK/" + platform.sdkFile) }
+    nonisolated static func importedSDK(for platform: Platform) -> PhoneSDK? { PhoneSDK(folder: sdkFolder(for: platform)) }
 
     init() { reload() }
 
-    func deleteSDK() throws {
-        try FileManager.default.removeItem(at: Self.sdkFolder)
+    func deleteSDK(for platform: Platform) throws {
+        try FileManager.default.removeItem(at: Self.sdkFolder(for: platform))
         reload()
     }
 
@@ -43,7 +43,7 @@ final class ProjectLibrary: ObservableObject {
             .map { SavedProject(folder: $0.standardizedFileURL) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         let files = (try? FileManager.default.contentsOfDirectory(at: .documentsDirectory, includingPropertiesForKeys: nil)) ?? []
-        sdkVersion = Self.importedSDK?.version
+        sdkVersions = Dictionary(uniqueKeysWithValues: Platform.allCases.compactMap { platform in Self.importedSDK(for: platform).map { (platform, $0.version) } })
         waitingZips = files.filter { $0.pathExtension.lowercased() == "zip" }
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
     }
@@ -147,14 +147,15 @@ final class ProjectLibrary: ObservableObject {
             } else {
                 let data = try Data(contentsOf: source, options: .mappedIfSafe)
                 if let location = try PhoneSDK.location(inZip: data) {
-                    var folder = try PhoneSDK.install(zip: data, location: location, to: Self.sdkFolder).folder
+                    let platform = try PhoneSDK.platform(inZip: data, location: location)
+                    var folder = try PhoneSDK.install(zip: data, location: location, to: Self.sdkFolder(for: platform)).folder
                     // It can be imported again, so it doesn't belong in backups.
                     var values = URLResourceValues()
                     values.isExcludedFromBackup = true
                     try? folder.setResourceValues(values)
                     return
                 }
-                if isSDK { throw ImportError("There's no iPhone SDK in that zip. It should be iPhoneOS.sdk.zip, from a Mac with Xcode.") }
+                if isSDK { throw ImportError("There's no SDK in that zip. It should be iPhoneOS.sdk.zip or AppleTVOS.sdk.zip, from a Mac with Xcode.") }
                 try files.createDirectory(at: temporary, withIntermediateDirectories: true)
                 try ZipArchive.extract(data, to: temporary)
             }

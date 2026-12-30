@@ -2,6 +2,12 @@
 #include <stdint.h>
 #include <stddef.h>
 
+#if __is_target_os(tvos)
+#define PLATFORM 3
+#else
+#define PLATFORM 2
+#endif
+
 typedef struct { uint32_t platform, version; } build_version;
 void *dlsym(void *, const char *);
 int sysctlbyname(const char *, void *, size_t *, void *, size_t);
@@ -22,7 +28,7 @@ int32_t __isPlatformVersionAtLeast(uint32_t platform, uint32_t major, uint32_t m
     return ((parts[0] & 0xFFFF) << 16 | (parts[1] & 0xFF) << 8 | (parts[2] & 0xFF)) >= wanted.version;
 }
 
-/// What older compilers call. 2 means iOS.
+/// What older compilers call. 2 means iOS, and 3 means tvOS.
 int32_t __isOSVersionAtLeast(int32_t major, int32_t minor, int32_t patch) {
-    return __isPlatformVersionAtLeast(2, major, minor, patch);
+    return __isPlatformVersionAtLeast(PLATFORM, major, minor, patch);
 }

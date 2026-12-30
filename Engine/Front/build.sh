@@ -25,8 +25,10 @@ T
 "$(tool ld64.lld)" -dylib -arch arm64 -platform_version ios 16.0 17.0 -headerpad 0x1000 \
     -install_name @rpath/BuildEngine.framework/BuildEngine -rpath @executable_path/Frameworks \
     -o "$app/Frameworks/BuildEngine.framework/BuildEngine" "$work/front.o" "$here/../MiniSDK/usr/lib/libSystem.tbd" -needed_library "$work/compiler.tbd"
-"$(tool clang)" -target arm64-apple-ios12.0 -ffreestanding -fno-builtin -Os -Wall -Werror -c "$here/Runtime.c" -o "$work/runtime.o"
-rm -f "$app/SwiftResources/libPocketRuntime.a"
-"$(tool llvm-ar)" --format=darwin rcs "$app/SwiftResources/libPocketRuntime.a" "$work/runtime.o"
+for system in ios: tvos:TV; do
+    "$(tool clang)" -target arm64-apple-${system%:*}12.0 -ffreestanding -fno-builtin -Os -Wall -Werror -c "$here/Runtime.c" -o "$work/runtime.o"
+    rm -f "$app/SwiftResources/libPocketRuntime${system#*:}.a"
+    "$(tool llvm-ar)" --format=darwin rcs "$app/SwiftResources/libPocketRuntime${system#*:}.a" "$work/runtime.o"
+done
 cp "$here/PocketBuildImages.swift" "$app/SwiftResources/"
 echo "Added to $app"

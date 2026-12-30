@@ -67,7 +67,9 @@ public struct BuildPlan: Codable {
     public var project: String
     public var target: String
     public var bundleID: String
-    /// The oldest version of iOS that this is for. If it's empty, the project leaves it to the SDK.
+    /// What it's for. The same project can be for several.
+    public var platform = Platform.current
+    /// The oldest version of its system that this is for. If it's empty, the project leaves it to the SDK.
     public var minimumOS: String
     public var swiftVersion: String
     public var swiftFiles: [String] = []
@@ -116,7 +118,7 @@ public struct BuildPlan: Codable {
     public var settings: [String: String] = [:]
 
     private enum CodingKeys: String, CodingKey {
-        case project, target, bundleID, minimumOS, swiftVersion, swiftFiles, clangFiles, resources, shaders
+        case project, target, platform, bundleID, minimumOS, swiftVersion, swiftFiles, clangFiles, resources, shaders
         case infoPlist, entitlements, imports, macros, packageProducts, packages, packageModules, packageMacros, frameworks, publicHeaders, pod, fileFlags, resourceBundles, intentsWithoutCode, downloads, extensions, extensionFolder, linkerArguments, libraries, headerFolders, issues
     }
 
@@ -237,7 +239,10 @@ public enum ProjectImporter {
 
     /// Finds `.xcodeproj` folders, skipping dependencies. The chosen one is first, and then the nearest to the top.
     public static func findProjects(in folder: URL) -> [URL] {
-        var found = findProjects(in: folder, depth: 0)
+        let all = findProjects(in: folder, depth: 0)
+        // Some are left behind with only someone's own window settings in them, or are made by a tool. Those are last.
+        func isComplete(_ file: URL) -> Bool { FileManager.default.fileExists(atPath: file.appendingPathComponent("project.pbxproj").path) }
+        var found = all.filter(isComplete) + all.filter { !isComplete($0) }
         if let data = FileManager.default.contents(atPath: folder.appendingPathComponent(choiceFile).path) {
             let choice = String(decoding: data, as: UTF8.self)
             if let index = found.firstIndex(where: { relativePath(of: $0, in: folder) == choice }) { found.insert(found.remove(at: index), at: 0) }
@@ -255,16 +260,28 @@ public enum ProjectImporter {
         return (here + below).sorted { ($0.pathComponents.count, $0.path) < ($1.pathComponents.count, $1.path) }
     }
 
-    /// Makes a plan for each iPhone app in the project.
+    /// Makes a plan for each iPhone and Apple TV app in the project. One that's for both has two.
     public static func plans(for projectFile: URL, importedFolder: URL) throws -> [BuildPlan] {
-        let project = try XcodeProject(projectFile: projectFile)
+        var name = ""
+        let found = try Platform.allCases.flatMap { platform in
+            try Platform.$current.withValue(platform) {
+                let project = try XcodeProject(projectFile: projectFile)
+                name = project.name
+                return plans(in: project, projectFile: projectFile, importedFolder: importedFolder)
+            }
+        }
+        guard !found.isEmpty else { throw ImportError("\(name) has no iPhone or Apple TV app in it") }
+        return found
+    }
+
+    private static func plans(in project: XcodeProject, projectFile: URL, importedFolder: URL) -> [BuildPlan] {
+        let sdk = Platform.current.sdkName
         let apps = project.targets.filter { target in
             guard target.isApp else { return false }
-            let s = project.settings(for: target)
-            let platforms = s["SUPPORTED_PLATFORMS"] ?? ""
-            return platforms.isEmpty || platforms.contains("$") ? ["iphoneos", "auto"].contains(s["SDKROOT"] ?? "") : platforms.contains("iphoneos")
+            let s = project.settings(for: target), platforms = s["SUPPORTED_PLATFORMS"] ?? "", root = s["SDKROOT"] ?? ""
+            if !platforms.isEmpty, !platforms.contains("$") { return platforms.contains(sdk) }
+            return root == sdk || root == "auto" && Platform.current == .iPhone
         }
-        guard !apps.isEmpty else { throw ImportError("\(project.name) has no iPhone app in it") }
         // An app and its extensions often share these.
         var made: [String: BuildPlan] = [:]
         func complete(_ program: XcodeProject.Target) -> BuildPlan {
@@ -336,7 +353,7 @@ public enum ProjectImporter {
 
         let settings = project.settings(for: target)
         // Swift is part of iOS since 12.2. Apps for older versions need their own copy of it, and other files from Xcode.
-        let wanted = settings["IPHONEOS_DEPLOYMENT_TARGET"] ?? "", oldestOS = "12.2"
+        let wanted = settings[Platform.current.deploymentSetting] ?? "", oldestOS = "12.2"
         let isTooOld = wanted.compare(oldestOS, options: .numeric) == .orderedAscending
         var plan = BuildPlan(project: project.name, target: target.name,
                              bundleID: settings["PRODUCT_BUNDLE_IDENTIFIER"] ?? "",
@@ -349,7 +366,7 @@ public enum ProjectImporter {
         func add(_ level: Issue.Level, _ title: String, _ detail: String) {
             plan.issues.append(Issue(level: level, title: title, detail: detail))
         }
-        if !wanted.isEmpty, isTooOld { add(.note, "Old iOS version", "The project is for iOS \(wanted) and later. It's built for iOS \(oldestOS) and later instead, the first version with Swift in it.") }
+        if !wanted.isEmpty, isTooOld { add(.note, "Old \(Platform.current.system) version", "The project is for \(Platform.current.system) \(wanted) and later. It's built for \(Platform.current.system) \(oldestOS) and later instead, the first version with Swift in it.") }
         func list(_ names: [String], limit: Int = 5) -> String {
             let shown = names.prefix(limit).joined(separator: ", ")
             return names.count > limit ? "\(shown) and \(names.count - limit) more" : shown
@@ -502,7 +519,9 @@ public enum ProjectImporter {
         if let problems = try? plan.assets(importedFolder: importedFolder, includingIcon: false).problems, !problems.isEmpty {
             add(.note, "Images and colors", "Some will look different: \(list(problems)).")
         }
-        if byType["icon"] != nil {
+        if plan.platform == .appleTV, target.isApp, settings["ASSETCATALOG_COMPILER_APPICON_NAME"]?.isEmpty == false {
+            add(.note, "App icon", "Icons for Apple TV have layers that PocketBuild can't put together yet, so the app has none.")
+        } else if byType["icon"] != nil {
             add(.note, "App icon", "It was made with Icon Composer. PocketBuild draws it flat, without the look of glass.")
         }
         if byType["atlas"] != nil {
@@ -527,7 +546,7 @@ public enum ProjectImporter {
             }
         }
         if !frameworkNames.isEmpty {
-            add(.risky, "Prebuilt libraries", "Must include an iPhone version: \(list(frameworkNames)).")
+            add(.risky, "Prebuilt libraries", "Must include one for \(Platform.current.name): \(list(frameworkNames)).")
         }
         let bridge = setting(settings, file: "SWIFT_OBJC_BRIDGING_HEADER")
         if let bridge, !plan.swiftFiles.isEmpty, !exists(bridge) {

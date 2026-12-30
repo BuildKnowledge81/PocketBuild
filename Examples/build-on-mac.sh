@@ -10,8 +10,10 @@ cd "$work"
 echo "Getting the $name example"
 curl -fsSL https://codeload.github.com/BuildKnowledge81/PocketBuild/tar.gz/refs/heads/phone-compiler-next | tar xz
 cd PocketBuild-*/Examples/"$name"
+system=iOS sdk=iphoneos
+grep -q appletvos "$name.xcodeproj/project.pbxproj" && system=tvOS sdk=appletvos
 echo "Building, which can take a few minutes"
-if ! xcodebuild -project "$name.xcodeproj" -scheme "$name" -configuration Release -destination 'generic/platform=iOS' \
+if ! xcodebuild -project "$name.xcodeproj" -scheme "$name" -configuration Release -destination "generic/platform=$system" \
     -derivedDataPath build CODE_SIGNING_ALLOWED=NO build > build.log 2>&1; then
     cp build.log ~/Desktop/"$name"-errors.txt
     grep -E 'error:' build.log | sort -u | head -20 || tail -20 build.log
@@ -19,7 +21,7 @@ if ! xcodebuild -project "$name.xcodeproj" -scheme "$name" -configuration Releas
     exit 1
 fi
 mkdir -p Payload details
-cp -R "build/Build/Products/Release-iphoneos/$name.app" Payload/
+cp -R "build/Build/Products/Release-$sdk/$name.app" Payload/
 rm -f ~/Desktop/"$name"-xcode.ipa ~/Desktop/"$name"-xcode-details.zip
 zip -qry ~/Desktop/"$name"-xcode.ipa Payload
 sed -e "s|$HOME|~|g" -e "s|$(id -un)|user|g" build.log > details/build-log.txt

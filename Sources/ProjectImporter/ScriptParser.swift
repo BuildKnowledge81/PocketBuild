@@ -325,8 +325,9 @@ struct ScriptParser {
     static func withRoom<T>(_ work: @escaping () throws -> T) throws -> T {
         let box = ScriptResult<T>()
         let done = DispatchSemaphore(value: 0)
+        let platform = Platform.current
         let thread = Thread {
-            box.result = Result(catching: work)
+            box.result = Platform.$current.withValue(platform) { Result(catching: work) }
             done.signal()
         }
         thread.stackSize = 128 << 20

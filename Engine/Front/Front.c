@@ -181,7 +181,9 @@ EXPORT int pb_link(const char *const *arguments, int count, pb_log log, void *co
     for (; total < count; total++) all[total] = arguments[total];
     // Xcode adds a library like this to every app.
     if (app_folder(folder, sizeof folder)) {
-        snprintf(runtime, sizeof runtime, "%s/SwiftResources/libPocketRuntime.a", folder);
+        const char *system = "";
+        for (int i = 0; i + 1 < count; i++) if (strcmp(arguments[i], "-platform_version") == 0 && strcmp(arguments[i + 1], "tvos") == 0) system = "TV";
+        snprintf(runtime, sizeof runtime, "%s/SwiftResources/libPocketRuntime%s.a", folder, system);
         if (access(runtime, 4) == 0) all[total++] = runtime;
     }
     // Some parts of UIKit are in a second folder of frameworks.
