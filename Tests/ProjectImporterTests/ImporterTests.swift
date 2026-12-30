@@ -1348,6 +1348,10 @@ final class ImporterTests: XCTestCase {
         XCTAssertEqual(assets.files.first?.data, Data("[1]".utf8))
     }
 
+    func testErrorsSayWhatIsWrong() {
+        XCTAssertEqual((ImportError("It's too large") as Error).localizedDescription, "It's too large")
+    }
+
     func testAssetSymbolNames() {
         let names = AssetCatalog.symbols(["AccentColor", "brand-blue", "Red", "2nd", "Default", "Brand Blue", "--"], dropping: "Color")
         XCTAssertEqual(names.map(\.symbol), ["accent", "brandBlue", "_2nd", "`default`"])

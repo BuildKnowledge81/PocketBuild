@@ -1,7 +1,9 @@
 import Foundation
 
-public struct ImportError: Error, CustomStringConvertible, Equatable {
+public struct ImportError: LocalizedError, CustomStringConvertible, Equatable {
     public let description: String
+    /// What pages show. Without this, iOS only says that the operation couldn't be completed.
+    public var errorDescription: String? { description }
     /// A repository that isn't there, or that needs a key. GitHub gives the same answer for both.
     public let isHidden: Bool
     public init(_ description: String, isHidden: Bool = false) { (self.description, self.isHidden) = (description, isHidden) }
