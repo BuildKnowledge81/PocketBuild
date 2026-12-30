@@ -22,6 +22,7 @@ After a project is imported and its packages are downloaded, building works offl
 - Widgets and other extensions
 - Storyboards, asset catalogs, app icons (also Apple TV's layered ones), translations, Core Data, SwiftData and Core ML models
 - Public and private projects from GitHub, with updates
+- Projects that only have a `project.yml`, which [XcodeGen](https://github.com/yonaskolb/XcodeGen) makes an Xcode project from
 - A queue that builds several apps one after another
 - Build in the background, and keep your latest IPAs and logs
 
@@ -185,4 +186,5 @@ None of these projects are part of PocketBuild, and their makers have nothing to
 
 PocketBuild is built on [Swift](https://github.com/swiftlang/swift), [LLVM](https://github.com/swiftlang/llvm-project) and
 [swift-syntax](https://github.com/swiftlang/swift-syntax), which use the Apache 2.0 license, and [wasm3](https://github.com/wasm3/wasm3).
+How it reads a `project.yml` follows [XcodeGen](https://github.com/yonaskolb/XcodeGen) by Yonas Kolb, which uses the MIT license.
 [Licenses.txt](Engine/Macros/Licenses.txt) has the licenses of the other code it includes. PocketBuild isn't made or approved by Apple.

@@ -145,7 +145,7 @@ final class ProjectLibrary: ObservableObject {
             let folder = place.appendingPathComponent("Project")
             let notes = try await RepositoryImporter.download(source, to: folder, token: key, progress: progress)
             guard !ProjectImporter.findProjects(in: folder).isEmpty else {
-                throw ImportError("There's no Xcode project (.xcodeproj) in \(source.name), or on this branch. Some projects make theirs with a tool that only runs on a Mac.")
+                throw ImportError("There's no Xcode project (.xcodeproj) or XcodeGen file (project.yml) in \(source.name), or on this branch. Some projects make theirs with a tool that only runs on a Mac, such as Tuist.")
             }
             let target = Self.freePlace(for: source.name)
             try FileManager.default.moveItem(at: folder, to: target)
@@ -194,7 +194,7 @@ final class ProjectLibrary: ObservableObject {
                 try ZipArchive.extract(data, to: temporary)
             }
             guard let project = ProjectImporter.findProjects(in: temporary).first else {
-                throw ImportError("There's no .xcodeproj in there. Zip the whole project folder, then try again.")
+                throw ImportError("There's no .xcodeproj or project.yml in there. Zip the whole project folder, then try again.")
             }
             try files.moveItem(at: temporary, to: Self.freePlace(for: project.deletingPathExtension().lastPathComponent))
         }.value

@@ -302,7 +302,10 @@ struct PackageResolver {
     private func isInside(_ url: URL, _ folder: String) -> Bool { url.path == folder || url.path.hasPrefix(folder + "/") }
 
     private func sourceFolder(of target: PackageManifest.Target, in package: Package) -> URL? {
-        let choices = target.path.map { [$0] } ?? ["Sources", "Source", "src", "srcs"].map { "\($0)/\(target.name)" }
+        let places = ["Sources", "Source", "src", "srcs"]
+        // The code of a package's only target can also be in there without a folder of its own.
+        let isOnlyOne = package.manifest.targets.filter { $0.kind == target.kind }.count == 1
+        let choices = target.path.map { [$0] } ?? places.map { "\($0)/\(target.name)" } + (isOnlyOne ? places : [])
         for choice in choices {
             // A package mustn't reach files outside the folder the person imported.
             let folder = package.folder.appendingPathComponent(choice).standardizedFileURL.resolvingSymlinksInPath()

@@ -53,7 +53,7 @@ do {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try ZipArchive.extract(Data(contentsOf: input), to: folder)
     }
-    guard let project = ProjectImporter.findProjects(in: folder).first else { throw ImportError("No .xcodeproj found in there") }
+    guard let project = ProjectImporter.findProjects(in: folder).first else { throw ImportError("No .xcodeproj or project.yml found in there") }
     if downloading {
         try await PackageDownloader.run(importedFolder: folder, log: { print($0, terminator: "") }, progress: { print("  \($0)") }) {
             try ProjectImporter.plans(for: project, importedFolder: folder).flatMap(\.downloads)

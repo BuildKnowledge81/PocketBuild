@@ -280,12 +280,11 @@ public enum ProjectImporter {
         try? choice.write(to: new.appendingPathComponent(choiceFile))
     }
 
-    /// Finds `.xcodeproj` folders, skipping dependencies. The chosen one is first, and then the nearest to the top.
+    /// Finds `.xcodeproj` folders, skipping dependencies, and the ones that XcodeGen would make. The chosen one is first, and then the nearest to the top.
     public static func findProjects(in folder: URL) -> [URL] {
         let all = findProjects(in: folder, depth: 0)
         // Some are left behind with only someone's own window settings in them, or are made by a tool. Those are last.
-        func isComplete(_ file: URL) -> Bool { FileManager.default.fileExists(atPath: file.appendingPathComponent("project.pbxproj").path) }
-        var found = all.filter(isComplete) + all.filter { !isComplete($0) }
+        var found = all.filter(\.isComplete).map(\.file) + all.filter { !$0.isComplete }.map(\.file)
         if let data = FileManager.default.contents(atPath: folder.appendingPathComponent(choiceFile).path) {
             let choice = String(decoding: data, as: UTF8.self)
             if let index = found.firstIndex(where: { relativePath(of: $0, in: folder) == choice }) { found.insert(found.remove(at: index), at: 0) }
@@ -293,14 +292,20 @@ public enum ProjectImporter {
         return found
     }
 
-    private static func findProjects(in folder: URL, depth: Int) -> [URL] {
+    private static func findProjects(in folder: URL, depth: Int) -> [(file: URL, isComplete: Bool)] {
         guard depth < 6 else { return [] }
         let skip: Set<String> = ["Pods", "Carthage", "node_modules", "DerivedData", "SourcePackages", "build", PackageDownloader.folderName]
         let names = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted()
             .filter { !$0.hasPrefix(".") && !skip.contains($0) }
-        let here = names.filter { $0.hasSuffix(".xcodeproj") }.map { folder.appendingPathComponent($0) }
+        var here = names.filter { $0.hasSuffix(".xcodeproj") }.map { folder.appendingPathComponent($0) }
+            .map { (file: $0, isComplete: FileManager.default.fileExists(atPath: $0.appendingPathComponent("project.pbxproj").path)) }
+        // Many people only keep the file that XcodeGen makes their project from.
+        if !here.contains(where: \.isComplete), let made = XcodeGenProject.projectFile(in: folder, names: names) {
+            here.removeAll { $0.file.lastPathComponent == made.lastPathComponent }
+            here.append((made, true))
+        }
         let below = names.filter { !$0.contains(".xc") }.flatMap { findProjects(in: folder.appendingPathComponent($0), depth: depth + 1) }
-        return (here + below).sorted { ($0.pathComponents.count, $0.path) < ($1.pathComponents.count, $1.path) }
+        return (here + below).sorted { ($0.file.pathComponents.count, $0.file.path) < ($1.file.pathComponents.count, $1.file.path) }
     }
 
     /// Makes a plan for each iPhone and Apple TV app in the project. One that's for both has two.

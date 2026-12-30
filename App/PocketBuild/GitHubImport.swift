@@ -31,7 +31,7 @@ struct GitHubImportView: View {
                         Button("Find Project") { find() }.disabled(text.isEmpty || isWorking)
                     }
                 } footer: {
-                    Text("Paste the link of a GitHub or GitLab project. It needs an Xcode project (.xcodeproj) in it.")
+                    Text("Paste the link of a GitHub or GitLab project. It needs an Xcode project (.xcodeproj or project.yml) in it.")
                 }
                 if asksForKey, found == nil {
                     Section {

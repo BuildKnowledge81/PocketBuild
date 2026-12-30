@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.25.0 (30 December 2026)
+- Builds projects that only have a project.yml, which other people turn into an Xcode project with XcodeGen
+- That also works for parts of a project that only have a project.yml
+- Finds the code of Swift packages that keep it right in their Sources folder
+
 ## 0.24.1 (30 December 2026)
 - The time left during a build is more accurate. It learns from your earlier builds and knows which parts are used again
 

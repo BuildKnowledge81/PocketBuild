@@ -160,7 +160,7 @@ struct HelpView: View {
             Answer(question: "How do I build an Apple TV app?", text: "Add the Apple TV SDK in Settings, which is a separate one. Then import the project as usual. If a project is for both, switch to Apple TV on its page. It makes an IPA too. Installing that on an Apple TV needs a signing service that supports it."),
             Answer(question: "How do I get the iPhone SDK?", sdk: .iPhone),
             Answer(question: "How do I get the Apple TV SDK?", sdk: .appleTV),
-            Answer(question: "How do I import a project?", text: "Tap + and choose a zip, a folder or a GitHub link. The project needs its .xcodeproj file. Loose Swift files aren't enough."),
+            Answer(question: "How do I import a project?", text: "Tap + and choose a zip, a folder or a GitHub link. The project needs its .xcodeproj file, or the project.yml of XcodeGen. Loose Swift files aren't enough."),
             Answer(question: "How do I start over?", text: "Tap Start Fresh at the bottom of Settings. It deletes your projects, IPAs, SDKs, keys and settings, and shows the welcome guide. Keep your SDK zips somewhere else first."),
             Answer(question: "Does it need the internet?", text: "Only to import from GitHub, check for updates and download packages. After that, building works offline."),
             Answer(question: "Is my code sent anywhere?", text: "No. The compiler runs on this iPhone."),
@@ -182,7 +182,7 @@ struct HelpView: View {
             Answer(question: "How do I import a private project?", text: "Paste its link. When GitHub can't find it, PocketBuild asks for a key and shows how to make one. Each project keeps its own key, which you can change on the project page under GitHub → Key."),
             Answer(question: "How do I import someone else's private project?", text: "Ask them for a key that can only read that project. They can cancel it at any time. Or ask for a zip of the project, which needs no key."),
             Answer(question: "Why can't my project be found?", text: "Check the link. If the project is private, its key may have expired. Replace it on the project page under GitHub → Key."),
-            Answer(question: "Why is there no Xcode project in it?", text: "Some projects make their .xcodeproj with a tool such as XcodeGen or Tuist. PocketBuild can't run those. Ask the author for a copy with the .xcodeproj file, or make one on a Mac."),
+            Answer(question: "Why is there no Xcode project in it?", text: "Some projects make their .xcodeproj with a tool. PocketBuild reads the project.yml of XcodeGen, but it can't run others, such as Tuist. Ask the author for a copy with the .xcodeproj file, or make one on a Mac."),
             Answer(question: "What happens to files I edited?", text: "Updating replaces them with the version from GitHub. PocketBuild asks you first."),
         ]),
         ("Installing", [

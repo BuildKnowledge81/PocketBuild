@@ -1,6 +1,6 @@
 import Foundation
 
-/// Reads an `.xcodeproj` and answers questions about its targets and files.
+/// Reads an `.xcodeproj`, or the `project.yml` that XcodeGen makes one from, and answers questions about its targets and files.
 public struct XcodeProject {
     typealias Object = [String: PlistValue]
 
@@ -19,10 +19,10 @@ public struct XcodeProject {
 
     public init(projectFile: URL) throws {
         let pbxproj = projectFile.appendingPathComponent("project.pbxproj")
-        guard let data = try? Data(contentsOf: pbxproj) else {
+        let plist: PlistValue
+        if let data = try? Data(contentsOf: pbxproj) { plist = try OpenStepPlistParser.parse(data) } else if let made = try XcodeGenProject.contents(of: projectFile) { plist = made } else {
             throw ImportError("\(projectFile.lastPathComponent) has no project.pbxproj inside")
         }
-        let plist = try OpenStepPlistParser.parse(data)
         guard let all = plist["objects"]?.dict, let rootID = plist["rootObject"]?.string,
               let project = all[rootID]?.dict else {
             throw ImportError("\(projectFile.lastPathComponent) is not a valid Xcode project")
