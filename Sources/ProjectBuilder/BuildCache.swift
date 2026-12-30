@@ -10,7 +10,7 @@ import CryptoKit
 /// if anything is different, so is the fingerprint, and the code is compiled as if there was no cache.
 public struct BuildCache: Sendable {
     let folder: URL
-    /// Something that changes with the compiler, the SDK or this app.
+    /// Something that changes with the compiler or the SDK.
     let tools: String
     /// The most to keep, in bytes. The results that weren't used for the longest time go first.
     var limit = 700 << 20
@@ -81,18 +81,21 @@ public struct BuildCache: Sendable {
 /// for. The compiler never deletes any of it, so each version has its own folder, and the ones that weren't used for the longest time go.
 public enum ModuleFolders {
     /// The folder for a build, after making space for it.
-    /// - Parameter limit: the most to keep for other versions, in bytes.
-    public static func prepare(in folder: URL, for plan: BuildPlan, sdk: URL, limit: Int = 1 << 30) -> URL {
+    /// - Parameters:
+    ///   - compiler: what tells this compiler apart from others, which can't use the same files.
+    ///   - limit: the most to keep for other versions, in bytes.
+    public static func prepare(in folder: URL, for plan: BuildPlan, sdk: URL, compiler: String, limit: Int = 1 << 30) -> URL {
         let version = PhoneSDK.version(of: sdk) ?? "", files = FileManager.default
-        let name = "\(plan.platform.system) \(plan.minimumOS) SDK \(version)".replacingOccurrences(of: "/", with: "-"), chosen = folder.appendingPathComponent(name, isDirectory: true)
+        let ending = " with " + compiler.prefix(8)
+        let name = "\(plan.platform.system) \(plan.minimumOS) SDK \(version)\(ending)".replacingOccurrences(of: "/", with: "-"), chosen = folder.appendingPathComponent(name, isDirectory: true)
         try? files.createDirectory(at: chosen, withIntermediateDirectories: true)
         try? files.setAttributes([.modificationDate: Date()], ofItemAtPath: chosen.path)
         var left = limit
         let others = ((try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []).filter { $0.lastPathComponent != name }
             .map { (url: $0, date: ((try? files.attributesOfItem(atPath: $0.path))?[.modificationDate] as? Date) ?? .distantPast) }
         for other in others.sorted(by: { $0.date > $1.date }) {
-            // Older versions of PocketBuild had everything together, which can't be used anymore.
-            let isKnown = other.url.lastPathComponent.contains(" SDK ")
+            // What another compiler made can't be used anymore.
+            let isKnown = other.url.lastPathComponent.hasSuffix(ending)
             left -= isKnown ? size(of: other.url) : 0
             if !isKnown || left < 0 { try? files.removeItem(at: other.url) }
         }

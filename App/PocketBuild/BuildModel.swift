@@ -90,13 +90,15 @@ final class BuildModel: ObservableObject {
         }.value
     }
 
-    /// What was compiled before. It's only used again with the same PocketBuild, compiler and SDK.
-    private static func cache(for platform: Platform) -> BuildCache {
+    /// The compiler and its files, which stay the same in most updates of PocketBuild.
+    private nonisolated static let toolchain = Toolchain(app: Bundle.main.bundleURL, folder: URL.applicationSupportDirectory.appendingPathComponent("Compiler"))
+
+    /// What was compiled before. It's only used again with the same compiler and SDK.
+    private static func cache(for platform: Platform, with toolchain: Toolchain) -> BuildCache {
         let sdk = sdk(for: platform)
-        let info = Bundle.main.infoDictionary ?? [:]
-        var parts = [info["CFBundleShortVersionString"] as? String ?? "", info["CFBundleVersion"] as? String ?? ""]
-        for file in [Bundle.main.executableURL, Bundle.main.bundleURL.appendingPathComponent("Frameworks/libPocketCompiler.dylib"), sdk.appendingPathComponent("SDKSettings.plist"), sdk] {
-            let values = try? file?.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        var parts = [toolchain.id]
+        for file in [sdk.appendingPathComponent("SDKSettings.plist"), sdk] {
+            let values = try? file.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
             parts.append("\(values?.fileSize ?? 0) \(values?.contentModificationDate?.timeIntervalSince1970 ?? 0)")
         }
         return BuildCache(folder: cacheFolder, tools: parts.joined(separator: "\n"))
@@ -361,13 +363,14 @@ final class BuildModel: ObservableObject {
             // It's large, so loading it here would freeze the screen.
             let engine = try await Task.detached(priority: .userInitiated) { try Self.engine.get() }.value
             let sdk = Self.sdk(for: plan.platform)
-            let modules = await Task.detached(priority: .userInitiated) {
-                ModuleFolders.prepare(in: URL.cachesDirectory.appendingPathComponent("Modules"), for: plan, sdk: sdk)
+            let (toolchain, modules) = await Task.detached(priority: .userInitiated) {
+                let toolchain = Self.toolchain
+                return (toolchain, ModuleFolders.prepare(in: URL.cachesDirectory.appendingPathComponent("Modules"), for: plan, sdk: sdk, compiler: toolchain.id))
             }.value
             var builder = ProjectBuilder(engine: engine, sdk: sdk,
-                                         swiftResources: Bundle.main.bundleURL.appendingPathComponent("SwiftResources"),
+                                         swiftResources: toolchain.resources,
                                          moduleCache: modules)
-            builder.cache = Self.cache(for: plan.platform)
+            builder.cache = Self.cache(for: plan.platform, with: toolchain)
             builder.macroFolder = Self.macroFolder
             builder.progress = tracker
             if isLeavingOut { builder.leftOutLibraries = Set(missingLibraries) }

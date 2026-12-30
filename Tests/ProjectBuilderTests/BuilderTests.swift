@@ -985,10 +985,45 @@ final class BuilderTests: XCTestCase {
                                                                   extra: ["-Wall", "-Werror"])) { log += $0 }, log)
     }
 
+    /// What was compiled has to stay usable after an update, but not with another compiler.
+    func testKnowsTheCompiler() throws {
+        let files = FileManager.default, kept = folder.appendingPathComponent("kept")
+        /// A library with a number, and something at the end that's different each time, like a signature.
+        func library(_ number: UInt8, _ end: String) -> Data {
+            var data = Data(count: 32)
+            data.replaceSubrange(0..<4, with: [0xcf, 0xfa, 0xed, 0xfe])
+            data[20] = 40
+            return data + [0x1d, 0, 0, 0, 16, 0, 0, 0] + Data(count: 8) + [0x1b, 0, 0, 0, 24, 0, 0, 0] + Data(repeating: number, count: 16) + Data(end.utf8)
+        }
+        func app(_ name: String, number: UInt8 = 1, resource: String = "a") throws -> Toolchain {
+            let app = folder.appendingPathComponent(name)
+            for (path, data) in [("Frameworks/BuildEngine.framework/BuildEngine", library(number, name)), ("Frameworks/libPocketCompiler.dylib", library(7, name)),
+                                 ("Frameworks/Injected.dylib", Data(name.utf8)), ("SwiftResources/clang/a.h", Data(resource.utf8)), ("Info.plist", Data(name.utf8))] {
+                let file = app.appendingPathComponent(path)
+                try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: file)
+            }
+            return Toolchain(app: app, folder: kept)
+        }
+        let first = try app("1"), header = first.resources.appendingPathComponent("clang/a.h")
+        XCTAssertTrue(first.resources.path.hasPrefix(kept.path))
+        let date = try files.attributesOfItem(atPath: header.path)[.modificationDate] as? Date
+        let update = try app("2")
+        XCTAssertEqual([update.id, update.resources.path], [first.id, first.resources.path])
+        XCTAssertEqual(try files.attributesOfItem(atPath: header.path)[.modificationDate] as? Date, date)
+        for other in [try app("3", number: 2), try app("4", resource: "b")] {
+            XCTAssertNotEqual(other.id, first.id)
+            XCTAssertEqual(try files.contentsOfDirectory(atPath: kept.path).count, 1)
+        }
+        // Assembly is rewritten before it's compiled. If this fails, raise Toolchain.format and put in the new number.
+        let code = try Data(contentsOf: repo.appendingPathComponent("Sources/ProjectBuilder/Assembly.swift"))
+        XCTAssertEqual("\(Toolchain.format) \(ZipArchive.crc32(code))", "1 3054649918")
+    }
+
     func testKeepsOnlyRecentModules() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), files = FileManager.default
         defer { try? files.removeItem(at: folder) }
-        for (index, name) in ["iOS 15.0 SDK 1", "iOS 16.0 SDK 1", "iOS 17.0 SDK 1", "clang"].enumerated() {
+        for (index, name) in ["iOS 15.0 SDK 1 with a", "iOS 16.0 SDK 1 with a", "iOS 17.0 SDK 1 with a", "iOS 18.0 SDK 1 with b", "clang"].enumerated() {
             let place = folder.appendingPathComponent(name)
             try files.createDirectory(at: place.appendingPathComponent("a"), withIntermediateDirectories: true)
             try Data(count: 100).write(to: place.appendingPathComponent("a/x.pcm"))
@@ -996,12 +1031,12 @@ final class BuilderTests: XCTestCase {
         }
         let plan = BuildPlan(project: "A", target: "A", bundleID: "a", minimumOS: "18.0", swiftVersion: "6.0")
         let sdk = folder.appendingPathComponent("a.sdk")
-        let chosen = ModuleFolders.prepare(in: folder, for: plan, sdk: sdk, limit: 150)
+        let chosen = ModuleFolders.prepare(in: folder, for: plan, sdk: sdk, compiler: "a", limit: 150)
         XCTAssertTrue(files.fileExists(atPath: chosen.path))
-        XCTAssertEqual(try files.contentsOfDirectory(atPath: folder.path).sorted(), [chosen.lastPathComponent, "iOS 17.0 SDK 1"].sorted())
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: folder.path).sorted(), [chosen.lastPathComponent, "iOS 17.0 SDK 1 with a"].sorted())
         // It's used again.
         try Data(count: 500).write(to: chosen.appendingPathComponent("y"))
-        XCTAssertEqual(ModuleFolders.prepare(in: folder, for: plan, sdk: sdk, limit: 150), chosen)
+        XCTAssertEqual(ModuleFolders.prepare(in: folder, for: plan, sdk: sdk, compiler: "a", limit: 150), chosen)
         XCTAssertTrue(files.fileExists(atPath: chosen.appendingPathComponent("y").path))
     }
 
@@ -1174,6 +1209,14 @@ final class BuilderTests: XCTestCase {
         try files.createDirectory(at: again, withIntermediateDirectories: true)
         try files.copyItem(at: folder.appendingPathComponent("Hello"), to: again.appendingPathComponent("Hello"))
         try check("The place", reused: 10, in: again)
+        // An update of PocketBuild puts the compiler's files in another folder, or in the same one with new dates.
+        let resources = folder.appendingPathComponent(".resources")
+        try files.copyItem(at: stdlib.appendingPathComponent("resources").resolvingSymlinksInPath(), to: resources)
+        let saved = builder
+        builder = ProjectBuilder(engine: try BuildEngine(library: URL(fileURLWithPath: engine)), sdk: saved.sdk, swiftResources: resources, moduleCache: folder.appendingPathComponent(".modules"))
+        builder.cache = saved.cache
+        try check("An update", reused: 10, in: again)
+        builder = saved
         // A damaged result isn't used.
         for name in try files.contentsOfDirectory(atPath: folder.appendingPathComponent(".built").path) {
             try Data("x".utf8).write(to: folder.appendingPathComponent(".built/\(name)/0"))

@@ -102,7 +102,7 @@ public struct ProjectBuilder {
             var builder = self
             builder.memory = BuildMemory(cache: cache, project: importedFolder, downloads: importedFolder.appendingPathComponent(PackageDownloader.folderName), scratch: scratch,
                                          places: [(scratch.path, "<scratch>"), (sdk.path, "<sdk>"), (swiftResources.path, "<swift>"),
-                                                  (moduleCache.path, "<modules>"), (importedFolder.path, "<project>")])
+                                                  (moduleCache.path, "<modules>"), (macroFolder?.path ?? scratch.path, "<macros>"), (importedFolder.path, "<project>")])
             return try builder.build(plan, importedFolder: importedFolder, scratch: scratch, output: output, log: log)
         }
         defer { cache?.trim() }
