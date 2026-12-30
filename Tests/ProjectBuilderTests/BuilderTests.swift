@@ -1226,6 +1226,11 @@ final class BuilderTests: XCTestCase {
             try Data("x".utf8).write(to: folder.appendingPathComponent(".built/\(name)/0"))
         }
         try check("The results", reused: 0, in: folder)
+        // Older iPhones only use one core, with everything in one result.
+        var one = ProjectBuilder(engine: builder.engine, sdk: builder.sdk, swiftResources: builder.swiftResources, moduleCache: builder.moduleCache)
+        one.cores = 1
+        XCTAssertEqual([one, builder].map { $0.swiftObjects("a/b.o", files: 3) }, [["a/b.o"], ["a/b.o", "a/b.1.o", "a/b.2.o"]])
+        XCTAssertTrue(try program(one, in: folder).log.contains("Done in"))
         builder.cache?.limit = 0
         builder.cache?.trim()
         XCTAssertEqual(try files.contentsOfDirectory(atPath: folder.appendingPathComponent(".built").path), [])

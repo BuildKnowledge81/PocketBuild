@@ -21,6 +21,8 @@ public struct ProjectBuilder {
     var memory: BuildMemory?
     /// What a new version of PocketBuild gets, if that's what is being built.
     public var ownCompiler: OwnCompiler?
+    /// How many of the chip's cores turn Swift code into a program together. Every one of them needs some memory.
+    public var cores = 4
     /// Libraries that aren't in the project, which the person chose to do without. Their functions do nothing.
     public var leftOutLibraries: Set<String> = []
     /// A folder with parts of Swift that apps need inside them on older versions of iOS.
@@ -408,7 +410,7 @@ public struct ProjectBuilder {
             }
             products.fingerprints.append(result.key)
             guard result.worked else { throw ImportError(isFramework ? "The framework \(plan.target) didn't compile" : "The Swift code didn't compile") }
-            products.objects.append(object)
+            products.objects += swiftObjects(object, files: sources.count)
             if let peak = Self.peakMemory() { log("  Most memory used so far: \(peak >> 20) MB\n") }
         }
 
@@ -575,7 +577,16 @@ public struct ProjectBuilder {
         for module in ["_Concurrency", "_StringProcessing"] where !Self.hasModule(module, in: sdk) {
             arguments.append(module == "_Concurrency" ? "-disable-implicit-concurrency-module-import" : "-disable-implicit-string-processing-module-import")
         }
-        return arguments + extra + files + ["-o", object]
+        let objects = swiftObjects(object, files: files.count)
+        // The files are still compiled together, but each has its own result, so several cores can work on them.
+        if objects.count > 1 { arguments += ["-num-threads", String(cores)] }
+        return arguments + extra + files + objects.flatMap { ["-o", $0] }
+    }
+
+    /// What Swift files are compiled to. The first one has the name that's asked for.
+    func swiftObjects(_ object: String, files: Int) -> [String] {
+        guard cores > 1, files > 1 else { return [object] }
+        return [object] + (1..<files).map { object.dropLast(2) + ".\($0).o" }
     }
 
     /// Where the compiler writes what it knows about App Intents, next to the object file.
@@ -637,6 +648,8 @@ public struct ProjectBuilder {
             }
             // Apple's modules import each other many levels deep.
             thread.stackSize = 64 << 20
+            // Someone is waiting for it, so the fast cores can be used.
+            thread.qualityOfService = .userInitiated
             thread.start()
         }
     }

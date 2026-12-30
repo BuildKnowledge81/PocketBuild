@@ -153,7 +153,7 @@ extension ProjectBuilder {
                                       outputs: [modules.appendingPathComponent(module.name + ".swiftmodule").path], object: object, log: log)
             guard result.worked else { throw ImportError("The package \(module.name) didn't compile") }
             products.fingerprints.append(result.key)
-            products.objects.append(object)
+            products.objects += swiftObjects(object, files: sources.count)
             return
         }
 
@@ -220,7 +220,7 @@ extension ProjectBuilder {
         guard !progress.isCancelled else { return (false, "") }
         guard let memory else { return (engine.swift(arguments, log: log), "") }
         return progress.run(BuildProgress.swift(sources)) {
-            memory.run(arguments, sources: sources, context: context, outputs: [object, Self.intentValues(object: object)] + outputs, object: object,
+            memory.run(arguments, sources: sources, context: context, outputs: swiftObjects(object, files: sources.count) + [Self.intentValues(object: object)] + outputs, object: object,
                        log: log, willCompile: willCompile) { engine.swift(arguments, log: $0) }
         }
     }

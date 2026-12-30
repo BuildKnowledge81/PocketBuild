@@ -305,7 +305,8 @@ struct AppHero: View {
             AppIcon(image: image, size: 92).padding(.bottom, 6)
             Text(title).font(.title2.bold()).multilineTextAlignment(.center)
             Text(text).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            if let fraction { ProgressBar(fraction: fraction).padding(.top, 10).padding(.horizontal, 16) }
+            // iOS cuts off the corners at the bottom, so the bar has to stay away from them.
+            if let fraction { ProgressBar(fraction: fraction).padding(.top, 10).padding(.horizontal, 16).padding(.bottom, 14) }
         }
         .frame(maxWidth: .infinity)
         .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)

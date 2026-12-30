@@ -372,6 +372,8 @@ final class BuildModel: ObservableObject {
                                          moduleCache: modules)
             builder.cache = Self.cache(for: plan.platform, with: toolchain)
             builder.macroFolder = Self.macroFolder
+            // Older iPhones don't have the memory to do several things at once. It stays the same, because results are only reused with the same number.
+            builder.cores = ProcessInfo.processInfo.physicalMemory > 5 << 30 ? 4 : 1
             builder.progress = tracker
             if isLeavingOut { builder.leftOutLibraries = Set(missingLibraries) }
             builder.ownCompiler = OwnCompiler(app: Bundle.main.bundleURL)
