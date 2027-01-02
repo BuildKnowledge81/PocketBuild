@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.26.0 (2 January 2027)
+- Warns about empty API keys, which projects often leave out on purpose. It says which ones and where they belong, never what's in them. You see it before you build, after the build, and in the log
+
 ## 0.25.3 (30 December 2026)
 - Colors and pictures in a catalog folder with a name of its own work like in Xcode, such as `Image(.Box.lid)`
 - Names like `Color(.sky)` and `UIImage(resource: .logo)` also work in apps for iOS 16 and earlier

@@ -1260,6 +1260,33 @@ final class ImporterTests: XCTestCase {
         XCTAssertNil(settings["SWIFT_VERSION"])
     }
 
+    func testEmptyKeys() throws {
+        func names(_ code: String, _ file: String = "A.swift") -> [String] { EmptyKeys.names(in: code, file: file) }
+        for (code, name) in [
+            (#"    static let weatherToken = """#, "weatherToken"), (#"let apiKey: String = "YOUR_API_KEY" // from the site"#, "apiKey"), (#"enum A { static let clientID = "" }"#, "clientID"),
+            (#"public static let `mapSecret`: String? = "<your secret>";"#, "mapSecret"), (#"private let API_KEY = "xxxxxxxx""#, "API_KEY"), (#"let sdkKey = "insert-key-here""#, "sdkKey"), (#"let token = "<api-key>""#, "token"),
+        ] { XCTAssertEqual(names(code), [name], code) }
+        for code in [#"let apiKey = "a1b2c3""#, #"// let apiKey = """#, #"var token = """#, "let token = \"\"\"\n a\n\"\"\"", #"let apiKeyTitle = """#, #"let imageToken = "<|image|>""#, #"let mockToken = """#,
+                     #"let apiKey = "Enter your key""#, #"let token = "" + other"#, #"let name = """#, #"let secret = "addison""#] { XCTAssertEqual(names(code), [], code) }
+        // In a file for keys, everything is one.
+        XCTAssertEqual(names(#"static let weather = """#, "App/Secrets.swift"), ["weather"])
+        XCTAssertEqual(names("static NSString *const kAPIKey = @\"\";\n#define MAP_TOKEN @\"\"\n#define OTHER @\"\"\nNSString *token = @\"a\";", "A.m"), ["kAPIKey", "MAP_TOKEN"])
+
+        try writeProject(extra: "", project: "")
+        try write("Demo/Demo/Info.plist", """
+        <plist version="1.0"><dict><key>MapKey</key><string>$(MAP_API_KEY)</string><key>Full</key><string>$(FULL_TOKEN)</string><key>WeatherToken</key><string></string>
+        <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>app-$(LOGIN_CLIENT_ID)</string></array></dict></array></dict></plist>
+        """)
+        let file = folder.appendingPathComponent("Demo/Demo.xcodeproj/project.pbxproj")
+        try Data(String(contentsOf: file, encoding: .utf8).replacingOccurrences(of: "SWIFT_VERSION = 6.0;", with: "SWIFT_VERSION = 6.0; MAP_API_KEY = \"\"; FULL_TOKEN = do-not-show-me;").utf8).write(to: file)
+        try write("Demo/Demo/Services/Secrets.swift", "enum Secrets {\n    static let listings = \"\"\n    static let real = \"do-not-show-me\"\n}")
+        try write("Demo/Demo/Keys.plist", #"<plist version="1.0"><dict><key>Stats</key><string>YOUR_KEY</string></dict></plist>"#)
+        let warning = try XCTUnwrap(plan().issues.first { $0.title == Issue.emptyKeys })
+        XCTAssertEqual(warning.level, .risky)
+        XCTAssertTrue(warning.detail.hasPrefix("LOGIN_CLIENT_ID in the build settings, MAP_API_KEY in the build settings, WeatherToken in Demo/Demo/Info.plist, Stats in Demo/Demo/Keys.plist, listings in Demo/Demo/Services/Secrets.swift. "), warning.detail)
+        XCTAssertFalse(warning.detail.contains("do-not-show-me"))
+    }
+
     func testPermissions() throws {
         func names(_ code: String) -> [String] { SourceScanner.usedPermissions(code).sorted().map { SourceScanner.permissions[$0].name } }
         // A pattern with a mistake in it would never find anything.

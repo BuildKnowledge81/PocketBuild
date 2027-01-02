@@ -73,6 +73,7 @@ struct ProjectView: View {
             }
             if model.update == .installing { Section { UpdateRow(model: model) } footer: { Text("The new version is built after this.") } }
             if model.phase != .building, model.phase != .downloading { details }
+            if model.phase == .finished, let keys = model.plan?.issues.first(where: { $0.title == Issue.emptyKeys }) { Section("If Something Doesn't Work") { IssueRow(issue: keys) } }
             if let plan = model.plan, !model.isBuilding, model.phase != .finished, !plan.issues.isEmpty {
                 Section("Before You Build") { ForEach(Array(plan.issues.enumerated()), id: \.offset) { IssueRow(issue: $0.element) } }
             }

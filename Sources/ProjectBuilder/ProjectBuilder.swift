@@ -115,6 +115,8 @@ public struct ProjectBuilder {
         try files.createDirectory(at: scratch, withIntermediateDirectories: true)
         try? files.removeItem(at: output)
         let start = Date()
+        // Also in the log, because that's what people look at when something in the app doesn't work.
+        if let keys = plan.issues.first(where: { $0.title == Issue.emptyKeys }) { log("\(keys.title): \(keys.detail)\n") }
 
         func url(_ path: String) -> URL { path.hasPrefix("/") ? URL(fileURLWithPath: path) : importedFolder.appendingPathComponent(path) }
         // Compiler messages include the long path of the project folder, which only gets in the way.

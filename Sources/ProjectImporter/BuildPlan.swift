@@ -9,6 +9,9 @@ public struct Issue: Codable, Equatable {
         /// Can't be built on the phone yet.
         case blocked
     }
+    /// The title of the warning about API keys that have no value.
+    public static let emptyKeys = "Empty keys"
+
     public let level: Level
     public let title: String
     public let detail: String
@@ -236,7 +239,7 @@ public struct BuildPlan: Codable {
 /// What was found in Swift files. Several apps in a project often share their files, and a project is read many times, so a file is only
 /// read again after it changed.
 private struct SwiftFacts {
-    let imports: Set<String>, macros: Set<String>, permissions: Set<Int>, usesShaders: Bool
+    let imports: Set<String>, macros: Set<String>, permissions: Set<Int>, usesShaders: Bool, emptyKeys: [String]
 
     private struct Stamp: Equatable { let size: Int, date: Date, number: Int }
     private final class Store: @unchecked Sendable {
@@ -260,7 +263,7 @@ private struct SwiftFacts {
         if let stamp, let known = store.facts(for: file.path, stamp) { return known }
         guard let data = try? Data(contentsOf: file) else { return nil }
         let text = String(decoding: data, as: UTF8.self), found = SourceScanner.scan(text)
-        let facts = SwiftFacts(imports: found.imports, macros: found.macros, permissions: found.permissions, usesShaders: text.contains("makeDefaultLibrary") && Shaders.areUsed(in: text))
+        let facts = SwiftFacts(imports: found.imports, macros: found.macros, permissions: found.permissions, usesShaders: text.contains("makeDefaultLibrary") && Shaders.areUsed(in: text), emptyKeys: EmptyKeys.names(in: text, file: file.path))
         if let stamp { store.save(facts, for: file.path, stamp) }
         return facts
     }
@@ -362,6 +365,7 @@ public enum ProjectImporter {
             var result = complete(app)
             let extensions = project.extensions(of: app), known = Set(extensions.map(\.id) + group.frameworks(for: app, in: project).parts.filter { $0.project.file == project.file }.map(\.target.id))
             for part in extensions { result.add(extension: complete(part)) }
+            checkKeys(of: &result, importedFolder: importedFolder)
             for other in project.dependencies(of: app) where !known.contains(other.id) && !other.isTest { result.leaveOut(other.name) }
             return result
         }
@@ -380,6 +384,33 @@ public enum ProjectImporter {
         let missing = SourceScanner.permissions.enumerated().filter { used.contains($0.offset) && !$0.element.keys.contains(where: isThere) }.map(\.element)
         guard !missing.isEmpty else { return }
         plan.issues.append(Issue(level: .risky, title: "Missing permission settings", detail: "The app has code for \(missing.map(\.name).joined(separator: ", ")), but its settings don't have what iOS asks for. It may close when it uses that, also if it was built with Xcode. To fix it, add \(missing.map { $0.keys[0] }.joined(separator: ", ")) to the project."))
+    }
+
+    /// Finds keys without a value in the app and its extensions, and in the project's own frameworks and packages.
+    private static func checkKeys(of plan: inout BuildPlan, importedFolder: URL) {
+        var found: [String] = []
+        func add(_ names: [String], _ file: String) { for name in names where !found.contains("\(name) in \(file)") { found.append("\(name) in \(file)") } }
+        for part in [plan] + plan.extensions {
+            if let path = part.infoPlist, let info = try? IPAPackager.plist(at: path, settings: part.settings, importedFolder: importedFolder) {
+                func value(_ name: String) -> String { XcodeProject.expand("$(\(name))", using: part.settings) }
+                let names = EmptyKeys.names(in: info, file: path, setting: value)
+                let settings = names.filter { part.settings[$0] != nil || info[$0] == nil }
+                add(settings, "the build settings")
+                add(names.filter { !settings.contains($0) }, path)
+            }
+            for path in part.resources where path.hasSuffix(".plist") && !path.hasPrefix("/") {
+                guard let data = try? Data(contentsOf: importedFolder.file(path)), let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) else { continue }
+                add(EmptyKeys.names(in: plist, file: path) { _ in "-" }, path)
+            }
+            let own = [part] + part.frameworks.filter { $0.pod == nil }, packages = part.packageModules.filter { !$0.folder.hasPrefix(PackageDownloader.folderName + "/") }
+            for path in own.flatMap(\.swiftFiles) + packages.flatMap(\.swiftFiles) { add(SwiftFacts.of(importedFolder.file(path))?.emptyKeys ?? [], path) }
+            for path in own.flatMap(\.clangFiles) where path.hasSuffix(".m") || path.hasSuffix(".mm") {
+                if let data = try? Data(contentsOf: importedFolder.file(path)) { add(EmptyKeys.names(in: String(decoding: data, as: UTF8.self), file: path), path) }
+            }
+        }
+        guard !found.isEmpty else { return }
+        let shown = found.prefix(6).joined(separator: ", ") + (found.count > 6 ? " and \(found.count - 6) more" : "")
+        plan.issues.append(Issue(level: .risky, title: Issue.emptyKeys, detail: "\(shown). Without a value, the app builds, but the parts that need it may not work. Projects often leave keys out on purpose. Fill them in before you build, or ask the developer how to get them."))
     }
 
     private static func addPods(to plan: inout BuildPlan, for targets: [XcodeProject.Target], project: URL, importedFolder: URL) {

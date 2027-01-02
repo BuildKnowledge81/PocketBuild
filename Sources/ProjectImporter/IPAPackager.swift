@@ -200,17 +200,20 @@ public enum IPAPackager {
 
     // MARK: Info.plist
 
+    /// An Info.plist as it's written, with the names of build settings in it.
+    static func plist(at path: String, settings: [String: String], importedFolder: URL) throws -> [String: Any] {
+        let file = importedFolder.file(path)
+        guard let data = try? Data(contentsOf: file) else { throw ImportError("\(path) can't be read") }
+        let ready: Data
+        do { ready = try PlistPreprocessor.text(of: file, data: data, settings: settings) ?? data } catch { throw ImportError("\(path) can't be read. \(error)") }
+        guard let source = try? PropertyListSerialization.propertyList(from: ready, format: nil) as? [String: Any] else { throw ImportError("\(path) can't be read") }
+        return source
+    }
+
     static func infoPlist(for plan: BuildPlan, importedFolder: URL) throws -> [String: Any] {
         let settings = plan.settings
         var info: [String: Any] = [:]
-        if let path = plan.infoPlist {
-            let file = path.hasPrefix("/") ? URL(fileURLWithPath: path) : importedFolder.appendingPathComponent(path)
-            guard let data = try? Data(contentsOf: file) else { throw ImportError("\(path) can't be read") }
-            let ready: Data
-            do { ready = try PlistPreprocessor.text(of: file, data: data, settings: settings) ?? data } catch { throw ImportError("\(path) can't be read. \(error)") }
-            guard let source = try? PropertyListSerialization.propertyList(from: ready, format: nil) as? [String: Any] else { throw ImportError("\(path) can't be read") }
-            info = source.mapValues { expand($0, settings) }
-        }
+        if let path = plan.infoPlist { info = try plist(at: path, settings: settings, importedFolder: importedFolder).mapValues { expand($0, settings) } }
         if settings["GENERATE_INFOPLIST_FILE"] == "YES" {
             for (key, value) in settings where key.hasPrefix("INFOPLIST_KEY_") {
                 let (name, converted) = generated(String(key.dropFirst(14)), value)
